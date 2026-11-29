@@ -73,11 +73,11 @@ cd tests/scenarios/23_amp_mcore_sfs
 ```
 
 **自動検証される 5 項目:**
-1. FPGA ハードウェアタイマー割り込み（`TIMER_HW_CNT >= 2`）が M コア ISR を駆動し、`FRCC_TICKS >= 2`・`HEARTBEAT_CNT >= 1` が進むこと
-2. `CMD_SM_START` により Matrix が `IDLE -> ACTIVE` へ遷移し、Ring Buffer 経由で `LAST_TRANSITION`（`0x00000001`）が記録・回収されること
-3. `Pause`（`SUSPENDED`）中に 3 件連続 `CMD_ENQUEUE_DATA` すると `FIFO_DEPTH == 3` で滞留し、`Resume` 後に `FIFO_PROCESSED == 3`、`DATA_OUT == 91`（`30 * 3 + 1`）へ消化されること
-4. `MODE_DIAGNOSTIC` へ切り替え後、入力 `42` が `420`（`42 * 10`）として処理されること
-5. `CMD_SM_STOP` で `STATE_IDLE` へ戻り、`CMD_SHUTDOWN` で全タスクがクリーン終了すること
+1. M コア起動後、FPGA ハードウェアタイマー割り込み（`TIMER_HW_CNT >= 2`）が M コア ISR を駆動し、`STATUS & STATUS_RUNNING`・`FRCC_TICKS >= 2`・`HEARTBEAT_CNT >= 1` が進むこと
+2. `CMD_SM_START` により Matrix が `IDLE -> ACTIVE` へ遷移し、Ring Buffer 経由で `RB_DRAINED_CNT >= 1` および `LAST_TRANSITION`（`0x00000001`）が記録・回収されること
+3. `Pause`（`SUSPENDED`）中に 3 件連続 `CMD_ENQUEUE_DATA`（`10, 20, 30`）すると `FIFO_DEPTH == 3` で滞留し、`Resume` 後に `FIFO_PROCESSED == 3`・`FIFO_DEPTH == 0`・`DATA_OUT == 91`（`30 * 3 + 1`）へ消化されること
+4. `MODE_DIAGNOSTIC` へ切り替え後、入力 `42` が `420`（`42 * 10`）として処理されること（`FIFO_PROCESSED == 4`）
+5. `CMD_SM_STOP` で `STATE_IDLE` へ戻り（`RB_DRAINED_CNT >= 4`）、`CMD_SHUTDOWN` で `STATUS & STATUS_SHUTDOWN` がセットされ全タスクがクリーン終了すること
 
 ### ② Web ダッシュボードで対話操作＆Time-Travel 観察（Lab モード）
 
@@ -85,7 +85,7 @@ cd tests/scenarios/23_amp_mcore_sfs
 ./bin/fbb lab tests/scenarios/23_amp_mcore_sfs/
 ```
 
-ブラウザで `http://localhost:8080` を開くと、**UART コンソール**・**Register Monitor**・**Register State Tracer**・**DTS Visualizer** の 4 ペインが表示されます。UART コンソールから以下の操作を行えます：
+ブラウザで `http://localhost:8080` を開くと、[fbb_layout.json](fbb_layout.json) で定義された **UART コンソール（`uartTerminal_vfpga_uart`）**・**Register Monitor（`registerMonitor`）**・**Register State Tracer（`registerTracer`）**・**DTS Visualizer & AI（`dtsVisualizer`）**・**Chaos & Fault Injection（`chaosEngine`）** の 5 ペインが表示されます。UART コンソールから以下の操作を行えます：
 
 | キー | 分類 | 操作内容 |
 | :---: | :--- | :--- |
@@ -113,33 +113,57 @@ Web ダッシュボードの `Register State Tracer` を使って、タイマー
 
 ## 3. メモリマップ＆コマンド早見表
 
+ハードウェアトポロジは [config.dts](config.dts)、仮想レジスタ契約は [config.gtr](config.gtr) に分離定義されています（対話コンソール用 UART として `vfpga_uart@40002000` / `compatible = "xlnx,xps-uartlite-1.00.a"` / `/dev/ttyUL0` / `port = <2000>` も定義）。
+
 ### `vfpga_timer@40000000`（`/dev/uio0` — FPGA RTL タイマー IP）
 
-| オフセット | レジスタ名 | 属性 | 用途 |
-| :--- | :--- | :---: | :--- |
-| `0x00` | `TIMER_CTRL` | `RW` | Bit 0: `ENABLE`（初期値 `0`。M コアが ISR 登録後に `1` を設定） |
-| `0x04` | `TIMER_PERIOD` | `RW` | 割り込み周期（RTL クロック数） |
-| `0x08` | `TIMER_STATUS` | `RO` | Bit 0: `IRQ_PENDING`（`mcore_irq_out` と直結） |
-| `0x0C` | `TIMER_INT_ACK` | `WO` | Bit 0 に `1` 書込で割り込みフラグ解除（Read は常に `0`） |
-| `0x10` | `TIMER_HW_CNT` | `RO` | FPGA ハードウェア側での累計割り込み発行回数 |
+| オフセット | 物理アドレス | レジスタ名 | 属性 | 用途 |
+| :--- | :--- | :--- | :---: | :--- |
+| `0x00` | `0x40000000` | `TIMER_CTRL` | `RW` | Bit 0: `ENABLE`（初期値 `0`。M コアが ISR 登録後に `1` を設定） |
+| `0x04` | `0x40000004` | `TIMER_PERIOD` | `RW` | 割り込み周期（RTL クロック数。自動テスト初期値 `500` / Lab モード `1500`） |
+| `0x08` | `0x40000008` | `TIMER_STATUS` | `RO` | Bit 0: `IRQ_PENDING`（`mcore_irq_out` と直結） |
+| `0x0C` | `0x4000000C` | `TIMER_INT_ACK` | `WO` | Bit 0 に `1` 書込で割り込みフラグ解除（Read は常に `0`） |
+| `0x10` | `0x40000010` | `TIMER_HW_CNT` | `RO` | FPGA ハードウェア側での累計割り込み発行回数 |
 
 ### `amp_shared_mem@40001000`（`/dev/uio1` — AMP 共有メモリ）
 
-| オフセット | レジスタ名 | 用途 |
-| :--- | :--- | :--- |
-| `0x00`〜`0x0C` | `CMD`, `STATUS`, `DATA_IN`, `DATA_OUT` | A コア ↔ M コア間のコマンドハンドシェイク＆入出力データ |
-| `0x10`〜`0x14` | `FRCC_TICKS`, `HEARTBEAT_CNT` | ISR 駆動の `FRCC` カウント値と `HEARTBEAT` タスク更新回数 |
-| `0x18`〜`0x1C` | `SM_MODE`, `SM_STATE` | Matrix 状態機械の現在モード（`0`/`1`）および状態（`0:IDLE`/`1:ACTIVE`/`2:SUSPENDED`） |
-| `0x20`〜`0x24` | `FIFO_DEPTH`, `FIFO_PROCESSED` | 現在の FIFO 滞留件数と累計処理完了件数 |
-| `0x28`〜`0x30` | `LAST_TRANSITION`, `RB_USED_BYTES`, `RB_DRAINED_CNT` | Ring Buffer から回収された最新遷移ログ・使用量・累計回収数 |
+| オフセット | 物理アドレス | レジスタ名 | 属性 | 用途 |
+| :--- | :--- | :--- | :---: | :--- |
+| `0x00` | `0x40001000` | `CMD` | `RW` | A コア → M コア コマンド指示（M コア受理後に `0` クリア） |
+| `0x04` | `0x40001004` | `STATUS` | `RW` | M コア状態ビット（Bit 0: `READY`, Bit 1: `BUSY`, Bit 2: `RUNNING`, Bit 3: `SHUTDOWN`, Bit 4: `FIFO_OVERFLOW`） |
+| `0x08` | `0x40001008` | `DATA_IN` | `RW` | A コア → M コア 入力データ（演算引数・タイマー周期設定値など） |
+| `0x0C` | `0x4000100C` | `DATA_OUT` | `RW` | M コア → A コア 演算結果出力 |
+| `0x10` | `0x40001010` | `FRCC_TICKS` | `RW` | `GetFreeRunCounter()` の現在値（`TIMER_HW_CNT` と照合可能） |
+| `0x14` | `0x40001014` | `HEARTBEAT_CNT` | `RW` | `TELEM_HB` が `FRCGapCheck` 周期で更新するカウンタ |
+| `0x18` | `0x40001018` | `SM_MODE` | `RW` | Matrix 状態機械の現在モード（`0: NORMAL`, `1: DIAGNOSTIC`） |
+| `0x1C` | `0x4000101C` | `SM_STATE` | `RW` | Matrix 状態機械の現在状態（`0: IDLE`, `1: ACTIVE`, `2: SUSPENDED`） |
+| `0x20` | `0x40001020` | `FIFO_DEPTH` | `RW` | 現在の `FIFO` 滞留件数（`FIFO_TYPE_LONG`、静的容量 `16`） |
+| `0x24` | `0x40001024` | `FIFO_PROCESSED` | `RW` | `FIFO` 経由で処理完了した累計件数 |
+| `0x28` | `0x40001028` | `LAST_TRANSITION` | `RW` | Ring Buffer（64 バイト静的バッファ、`overwrite_on_full = RB_TRUE`）から回収された最新遷移ログ |
+| `0x2C` | `0x4000102C` | `RB_USED_BYTES` | `RW` | Ring Buffer の現在使用バイト数（`rb_get_used_space()`） |
+| `0x30` | `0x40001030` | `RB_DRAINED_CNT` | `RW` | Ring Buffer から読み出し完了した遷移イベント累計数 |
 
-**`CMD` コマンドコード**: `0x01` Start / `0x02` Pause / `0x03` Resume / `0x04` Stop / `0x05` Mode 変更 / `0xA1` FIFO データ投入 / `0xB1` タイマー周期変更 / `0xFF` 終了
+> [!NOTE]
+> **所有権と属性の設計根拠**: `vfpga_timer` は M コアが排他制御するハードウェア IP であり、A コアは `/dev/uio0` を読み取り監視のみ行います（タイマー周期変更も `amp_shared_mem` の `CMD_SET_TIMER_PERIOD` 経由で M コアへ依頼します）。プロトコル・アサーション有効化のため `vfpga_timer` の読み取り専用／書き込み専用レジスタには `RO` / `WO` 属性を付与し、共有 RAM 領域である `amp_shared_mem` は全フィールドを `RW` としています。
+
+**`CMD` コマンドコード一覧:**
+
+| コード | マクロ名 | 動作 |
+| :---: | :--- | :--- |
+| `0x01` | `CMD_SM_START` | Matrix へ `EVENT_START` を投入 |
+| `0x02` | `CMD_SM_PAUSE` | Matrix へ `EVENT_PAUSE` を投入 |
+| `0x03` | `CMD_SM_RESUME` | Matrix へ `EVENT_RESUME` を投入 |
+| `0x04` | `CMD_SM_STOP` | Matrix へ `EVENT_STOP` を投入 |
+| `0x05` | `CMD_SET_MODE` | `DATA_IN` の値（`0` / `1`）で `SM_setMode()` を切替 |
+| `0xA1` | `CMD_ENQUEUE_DATA` | `DATA_IN` を `FIFO`（容量 16）へ投入（満杯時は `STATUS_FIFO_OVERFLOW` をセット） |
+| `0xB1` | `CMD_SET_TIMER_PERIOD` | `DATA_IN` の値を M コア経由で `REG_TIMER_PERIOD` へ反映 |
+| `0xFF` | `CMD_SHUTDOWN` | タイマー停止・全 SFS タスク終了（`STATUS_SHUTDOWN`） |
 
 ### Matrix 状態遷移表（2 次元マトリクス：`g_sm_table`）
 
-[mcore_sfs.c](mcore_sfs.c) の 3 次元状態機械テーブル `g_sm_table[mode][state][event]` における状態遷移表（行：現在状態 × 列：受信イベント → 次状態）です。`MODE_NORMAL` と `MODE_DIAGNOSTIC` で共通の遷移規則を持ち、遷移発生時に `on_sm_transition()` が 4 バイト記録 `(mode, old_state, event, new_state)` を Ring Buffer へ書き込みます。
+[mcore_sfs.c](mcore_sfs.c) の 3 次元状態機械テーブル `g_sm_table[mode][state][event]` における状態遷移表（行：現在状態 × 列：受信イベント → 次状態）です。`MODE_NORMAL` と `MODE_DIAGNOSTIC` で共通の遷移規則を持ち、遷移発生時に `on_sm_transition()` が 4 バイト記録 `(mode, old_state, event, new_state)` を Ring Buffer（64 バイト静的バッファ、`overwrite_on_full = RB_TRUE`）へ書き込みます。
 
-| 現在状態 ＼ イベント | `EVENT_START` (`0x01`) | `EVENT_STOP` (`0x04`) | `EVENT_PAUSE` (`0x02`) | `EVENT_RESUME` (`0x03`) | `SM_WORKER` の振る舞い |
+| 現在状態 ＼ イベント | `EVENT_START` (`0`) | `EVENT_STOP` (`1`) | `EVENT_PAUSE` (`2`) | `EVENT_RESUME` (`3`) | `SM_WORKER` の振る舞い |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **`STATE_IDLE` (`0`)** | **`ACTIVE` (`1`)** | `IDLE` (`0`) | `IDLE` (`0`) | `IDLE` (`0`) | 待機（FIFO を消費しない） |
 | **`STATE_ACTIVE` (`1`)** | `ACTIVE` (`1`) | **`IDLE` (`0`)** | **`SUSPENDED` (`2`)** | `ACTIVE` (`1`) | FIFO から 1 件取得し 2 ティック待機後に `DATA_OUT` 更新 |
@@ -158,6 +182,23 @@ Web ダッシュボードの `Register State Tracer` を使って、タイマー
 
 - **チャレンジ 1（処理待ち時間の変更）**: [mcore_sfs.c](mcore_sfs.c) の `FRCGapCheckStart(&g_work_frc, 2UL);` の `2UL` を `5UL` に変えて、Lab モードで Burst 4x 実行時の階段間隔がゆっくり変化する様子を Tracer で観察してみましょう。
 - **チャレンジ 2（Matrix 遷移テーブル拡張）**: [mcore_sfs.c](mcore_sfs.c) の `g_sm_table` に遷移時アクション関数を設定し、状態遷移時のイベント処理を拡張してみてください。
+- **チャレンジ 3（演算式・タイマー周期の変更）**: [mcore_sfs.c](mcore_sfs.c) の `task_sm_worker()` 内のモード別演算式や、UART メニューキー `8`（`CMD_SET_TIMER_PERIOD`）の周期を変更し、`DATA_OUT` と `TIMER_HW_CNT` / `FRCC_TICKS` の傾きの変化を Tracer で比較してみてください。
+
+---
+
+## 5. ファイル構成と外部 SFS ビルド仕様
+
+- **主要ファイル構成**:
+  - [config.dts](config.dts) / [config.gtr](config.gtr): Linux 標準 DTS（`vfpga_timer` / `amp_shared_mem` / `vfpga_uart`）と仮想レジスタ契約
+  - [vfpga_top.v](vfpga_top.v): 純粋な FPGA プログラマブルタイマー IP（`mcore_irq_out` 出力）
+  - [main.c](main.c): A コア（Linux）側アプリケーション（自動回帰テスト＋UART 対話モード）
+  - [mcore_sfs.c](mcore_sfs.c): M コアファームウェア本体（`SFS_fork` で `CMD_POLL` / `SM_WORKER` / `TELEM_HB` の 3 タスク登録）
+  - [mcore_irq_bsp.h](mcore_irq_bsp.h) / [bsp_sim_irq.c](bsp_sim_irq.c): リンク時多態による割り込み抽象化ヘッダとシミュレーション用 BSP
+  - [CMakeLists.txt](CMakeLists.txt) / [run.sh](run.sh) / [fbb_layout.json](fbb_layout.json) / [vfpga_device_config.h](vfpga_device_config.h) / [.gitignore](.gitignore): ビルド・実行・レイアウト定義
+- **外部ソース取得と上流無改変原則**:
+  - [CMakeLists.txt](CMakeLists.txt) にて `git clone --depth 1` で `simple-functions-scheduler`（最新 `master`、SHA 固定なし）を取得し、`sfs.c`, `libs/frcc/frcc.c`, `libs/fifo/fifo.c`, `libs/matrix/state_machine.c`, `libs/ring_buffer/ring_buffer.c` を `mcore_sfs.elf` に組み込みます。
+  - 上流 SFS ソースは改変せず、C89 文字列リテラル等の警告抑制は `CMakeLists.txt` 側の `target_compile_options(... PRIVATE -Wno-write-strings)` で吸収しています。
+  - 取得された `simple-functions-scheduler/` は Git 管理対象外であり、`./tests/run_tests.sh --clean --cleanall`（または `--distclean`）で一括削除できます。
 
 ---
 

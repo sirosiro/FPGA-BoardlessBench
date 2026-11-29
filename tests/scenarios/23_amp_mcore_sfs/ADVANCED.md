@@ -40,7 +40,7 @@ sequenceDiagram
    - `vfpga_top.v` が `mcore_irq_out` 出力ポートを持つシナリオのビルド時だけ有効化され、持ち合わせない既存シナリオにはコンパイル負荷も実行時オーバーヘッドも一切与えません。
    - `sim_main.cpp` が `mcore_irq_out` の立ち上がりエッジを検知すると `/tmp/fbb/sys/class/remoteproc/remoteproc0/pid` を参照して `kill(pid, SIGUSR1)` を発行するため、FW 内に `/tmp` パスや `kill()` が露出することはありません。
 2. **割り込み禁止／許可（`di` / `ei`）のペンディング保持再現**:
-   - [bsp_sim_irq.c](bsp_sim_irq.c) は `mcore_bsp_di()` / `mcore_bsp_ei()` を `sigprocmask(SIG_BLOCK / SIG_UNBLOCK, &g_irq_mask, NULL)` で実装しています（ネスト対応カウンタ `g_irq_nest` 付き）。
+   - [bsp_sim_irq.c](bsp_sim_irq.c) は `sigaction(SIGUSR1, ..., SA_RESTART)` により非同期 ISR を直接実行し、`mcore_bsp_di()` / `mcore_bsp_ei()` を `sigprocmask(SIG_BLOCK / SIG_UNBLOCK, &g_irq_mask, NULL)` で実装しています（ネスト対応カウンタ `g_irq_nest` 付き）。
    - `FRCC` の `GetFreeRunCounter()` が `(_di)()` 〜 `(_ei)()` でクリティカルセクションに入っている間にタイマー割り込みが到着しても、Linux カーネルが `SIGUSR1` をペンディング保持し、`(_ei)()` によるブロック解除直後に ISR を発火させるため、実機 ARM NVIC / GIC と等価な振る舞いを再現できます。
 
 ### 1.2 Zynq 実機（Cortex-R5 / Cortex-M）への移植方針
@@ -60,24 +60,25 @@ sequenceDiagram
 2. **毎サイクル Write → Read 順序**:
    - まず **Write-to-RTL**（`if (shm[off] != old_shm[off])`）が M コアの `1` 書き込みを検知し、`w_en=1` で RTL へ渡して `TIMER_STATUS[0] <= 0` にクリア、`old_shm[off] = 1` に更新します。
    - 続いて **Read-from-RTL**（`if (top->r_data != old_shm[off])`）が `0` を読み出し、`shm[off] = 0`・`old_shm[off] = 0` へ自動戻しします。
-   - これにより次の割り込みでも M コアが同じ `REG_TIMER_INT_ACK = 1U;` を書くだけで確実に差分検知されます。
+   - これにより次の割り込みでも M コアが同じ `REG_TIMER_INT_ACK = 1U;` を書くだけで確実に差分検知されます（将来さらに高頻度な割り込み環境で SHM 上書き耐性を強める場合も、Bit 0 を `1` に保ったまま上位ビットへシーケンス番号を載せる `((seq++) << 1) | 1U` 方式へ、実機 W1C 互換性を保ったまま拡張可能です）。
 3. **単一 `always` ブロック設計**: `TIMER_CTRL`・`TIMER_PERIOD`・`TIMER_STATUS`・`TIMER_HW_CNT`・`timer_div` を単一の `always @(posedge clk or negedge rst_n)` にまとめることで Verilator `-Wall` でのマルチドライバ警告を排除しています。
 
 ### 2.2 ISR の非同期シグナル安全性
 `on_timer_isr()` 内では `gFreeRunCounter++`、`gFreeRunCounterMini++`、および MMIO マッピング済みアドレスへの単一 32bit volatile 書き込み（`REG_TIMER_INT_ACK = 1U`）のみを実行し、`printf` やミューテックスを伴う標準ライブラリ呼び出しを完全に排除しています。
 
-### 2.3 A コア ↔ M コア間コマンドハンドシェイク (`send_cmd_sync`)
-[main.c](main.c) の全コマンド送信は `send_cmd_sync()` に統一しています：
-1. 送信前：`CMD == 0` になるまで待機（前回コマンド未処理のままの上書きを防止）。
-2. 書込順：`DATA_IN` を先に書き込み、`__sync_synchronize()` メモリバリア後に `CMD` を書き込む（ARM 実機の弱いメモリオーダリングでも順序逆転を防止）。
-3. 送信後：M コアの `task_cmd_poll()` が処理完了して `CMD = 0` に戻すまで待機。これにより Burst 4x 投入でもパケットを取りこぼしません。
+### 2.3 A コア ↔ M コア間コマンドハンドシェイク (`send_cmd_sync` / `task_cmd_poll`)
+[main.c](main.c) の全コマンド送信は `send_cmd_sync()` に、[mcore_sfs.c](mcore_sfs.c) の受信処理は `task_cmd_poll()` に統一しています：
+1. **A コア送信前**：`CMD == 0` になるまで待機（タイムアウト `timeout_ms` 超過時は `-1` を返却し、前回コマンド未処理のままの上書きを防止）。
+2. **A コア書込順**：`DATA_IN` を先に書き込み、`__sync_synchronize()` メモリバリア後に `CMD` を書き込む（ARM 実機の弱いメモリオーダリングでも順序逆転を防止）。
+3. **M コア受信側バリア (`task_cmd_poll`)**：`REG_CMD != 0` を検知したら `__sync_synchronize()` 後に `REG_DATA_IN` を読み取り、各処理完了後に再び `__sync_synchronize()` を挟んで `REG_CMD = 0U` へクリアします。
+4. **A コア送信後**：M コアが処理完了して `CMD = 0` に戻すまで待機。これにより Burst 4x 投入でもパケットを取りこぼしません。
 
 ---
 
 ## 3. HW/SW 境界分離の実装原理
 
 - `vfpga_top.v` は `vfpga_timer@40000000`（`0x40000000`〜`0x40000010`）のみをデコードし、それ以外のアドレスの Read には `32'hdeadbeef` を返します。
-- `sim_main.cpp` は `top->r_data == 0xdeadbeef` のアドレスでは共有メモリを上書きしない仕様であるため、[config.dts](config.dts) で別ノード `amp_shared_mem@40001000` を定義しても、**Verilog を一切書かずに純粋な A コア ↔ M コア共有メモリ（Zynq OCM / AXI BRAM 相当）** として機能します。
+- `sim_main.cpp` は `top->r_data == 0xdeadbeef` のアドレスでは共有メモリを上書きしない仕様であるため、[config.dts](config.dts) および [config.gtr](config.gtr) で別ノード `amp_shared_mem@40001000` を定義しても、**Verilog を一切書かずに純粋な A コア ↔ M コア共有メモリ（Zynq OCM / AXI BRAM 相当）** として機能します。
 - さらに `libfpgashim.c` の `init_mcore_mapping()` は隣接する `/dev/uio0`（`0x40000000`）と `/dev/uio1`（`0x40001000`）を検知して間のガードページ生成を回避しつつ両方を `MAP_FIXED_NOREPLACE` で連続マッピングするため、M コアから物理アドレスそのままのポインタアクセスが透過的に成立します。
 
 ---
