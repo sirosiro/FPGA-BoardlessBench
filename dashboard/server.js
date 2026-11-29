@@ -63,6 +63,9 @@ function setupHdmiWatcher() {
 // Register State Tracer 状態
 let traceHistory = [];
 let lastRegState = null;
+let lastRegData = null;
+let lastGhostSignature = '';
+let lastGhostMetas = [];
 let traceIndex = 0;
 const MAX_TRACE_HISTORY = 500;
 let cachedScenarioTelemetry = null;
@@ -858,6 +861,7 @@ function broadcastRegisters(force = false) {
 
     const regData = [];
     const currentState = {};
+    const ghostMetas = [];
 
     uioGpioDevs.forEach(dev => {
         const devBaseAddr = dev.base_addr || 0;
@@ -936,16 +940,32 @@ function broadcastRegisters(force = false) {
                             group: 'Undeclared (Ghost)'
                         });
                         currentState[ghostKey] = value;
+                        ghostMetas.push({
+                            key: ghostKey,
+                            deviceName: dev.name,
+                            name: `GHOST_${hexOff}`,
+                            offset: `0x${off.toString(16).padStart(2, '0')}`,
+                            group: 'Undeclared (Ghost)',
+                            isUndeclared: true
+                        });
                     }
                 }
             }
         }
     });
 
+    const ghostSignature = ghostMetas.map(g => g.key).join(',');
+    if (ghostSignature !== lastGhostSignature) {
+        lastGhostSignature = ghostSignature;
+        lastGhostMetas = ghostMetas;
+        io.emit('register-catalog', { ghostMetas });
+    }
+
     // 変化検知と履歴への記録（値が実際に変化した時のみ完全スナップショットを追記し、UI強制再送による重複記録を防止）
-    let hasChanged = !lastRegState;
+    const currentKeys = Object.keys(currentState);
+    let hasChanged = !lastRegState || currentKeys.length !== Object.keys(lastRegState).length;
     if (!hasChanged && lastRegState) {
-        for (const key in currentState) {
+        for (const key of currentKeys) {
             if (currentState[key] !== lastRegState[key]) {
                 hasChanged = true;
                 break;
@@ -954,9 +974,10 @@ function broadcastRegisters(force = false) {
     }
 
     if (hasChanged) {
+        const now = new Date();
         const snapshot = {
             index: traceIndex++,
-            time: new Date().toLocaleTimeString('ja-JP', { hour12: false }) + '.' + String(new Date().getMilliseconds()).padStart(3, '0'),
+            time: now.toLocaleTimeString('ja-JP', { hour12: false }) + '.' + String(now.getMilliseconds()).padStart(3, '0'),
             ...currentState,
             telemetry: cachedScenarioTelemetry ? { ...cachedScenarioTelemetry } : null
         };
@@ -966,10 +987,40 @@ function broadcastRegisters(force = false) {
         }
         io.emit('trace-history-update', snapshot);
         lastRegState = { ...currentState };
+
+        // 選択的購読中の Tracer ソケットへは、購読対象キーに変化があった場合のみ最小ペイロードを配信
+        for (const [, sock] of io.sockets.sockets) {
+            const sub = sock.data && sock.data.tracerSub;
+            if (!sub || !sub.active || !Array.isArray(sub.keys) || sub.keys.length === 0) continue;
+
+            let subChanged = false;
+            for (let i = 0; i < sub.keys.length; i++) {
+                const k = sub.keys[i];
+                if (snapshot[k] !== sub.lastSentValues[k]) {
+                    subChanged = true;
+                    break;
+                }
+            }
+            if (subChanged) {
+                const slim = { index: snapshot.index, time: snapshot.time };
+                const nextSent = {};
+                for (let i = 0; i < sub.keys.length; i++) {
+                    const k = sub.keys[i];
+                    if (snapshot[k] !== undefined) {
+                        slim[k] = snapshot[k];
+                        nextSent[k] = snapshot[k];
+                    }
+                }
+                sub.lastSentValues = nextSent;
+                sock.emit('tracer:update', slim);
+            }
+        }
     }
 
-    console.log("[Backend Debug] Broadcasting registers, count:", regData.length);
-    io.emit('registers', regData);
+    if (hasChanged || force || !lastRegData) {
+        lastRegData = regData;
+        io.emit('registers', regData);
+    }
 }
 
 const net = require('net');
@@ -1144,9 +1195,14 @@ const lastTelemetryMtime = {};
 
 // Socket.io
 io.on('connection', (socket) => {
+    socket.data.tracerSub = { active: false, keys: [], lastSentValues: {} };
     socket.emit('uart-init', uartLogs);
     socket.emit('uart-settings', uartSettings);
     socket.emit('trace-history-init', traceHistory);
+    socket.emit('register-catalog', { ghostMetas: lastGhostMetas });
+    if (lastRegData) {
+        socket.emit('registers', lastRegData);
+    }
     const initialCores = getDiscoveredCores();
     socket.emit('scenario:status', {
         running: initialCores.some(c => c.running),
@@ -1210,11 +1266,38 @@ io.on('connection', (socket) => {
         }
     }
 
+    socket.on('tracer:subscribe', ({ active = false, keys = [] } = {}) => {
+        const cleanKeys = Array.isArray(keys)
+            ? Array.from(new Set(keys.filter(k => typeof k === 'string' && k.length > 0)))
+            : [];
+        const latestSnap = traceHistory.length > 0 ? traceHistory[traceHistory.length - 1] : lastRegState;
+        const seeded = {};
+        if (active && latestSnap) {
+            for (let i = 0; i < cleanKeys.length; i++) {
+                const k = cleanKeys[i];
+                if (latestSnap[k] !== undefined) {
+                    seeded[k] = latestSnap[k];
+                }
+            }
+        }
+        socket.data.tracerSub = {
+            active: Boolean(active),
+            keys: cleanKeys,
+            lastSentValues: seeded
+        };
+    });
+
     socket.on('trace-history-clear', () => {
         traceHistory = [];
         traceIndex = 0;
         lastRegState = null;
+        for (const [, sock] of io.sockets.sockets) {
+            if (sock.data && sock.data.tracerSub) {
+                sock.data.tracerSub.lastSentValues = {};
+            }
+        }
         io.emit('trace-history-init', []);
+        io.emit('tracer:reset', { reload: false });
     });
 
     socket.on('uart-send', ({ name, text }) => {
@@ -1290,11 +1373,18 @@ io.on('connection', (socket) => {
                 if (traceHistory.length > MAX_TRACE_HISTORY) {
                     traceHistory.shift();
                 }
-                lastRegState = { ...snapshot };
+                const { index: _idx, time: _time, telemetry: _tlm, ...regOnlyState } = snapshot;
+                lastRegState = { ...(lastRegState || {}), ...regOnlyState };
             });
 
+            for (const [, sock] of io.sockets.sockets) {
+                if (sock.data && sock.data.tracerSub) {
+                    sock.data.tracerSub.lastSentValues = {};
+                }
+            }
             io.emit('trace-history-init', traceHistory);
-            broadcastRegisters(false);
+            io.emit('tracer:reset', { reload: true });
+            broadcastRegisters(true);
         } catch (e) {
             console.error(`[Backend Error] Safe caught mmio:write_batch exception: ${e.message}`);
         }
@@ -2286,7 +2376,34 @@ Provide your response in JSON format using clear, technical English:
 // =============================================================================
 app.get('/api/trace-history', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(traceHistory);
+    const { keys, includeTelemetry } = req.query || {};
+    if (!keys && includeTelemetry === undefined) {
+        return res.json(traceHistory);
+    }
+
+    const includeTlm = includeTelemetry !== '0' && includeTelemetry !== 'false';
+    if (!keys) {
+        if (includeTlm) {
+            return res.json(traceHistory);
+        }
+        return res.json(traceHistory.map(({ telemetry: _t, ...rest }) => rest));
+    }
+
+    const keyList = String(keys).split(',').map(s => s.trim()).filter(Boolean);
+    const slimHistory = traceHistory.map((snap) => {
+        const out = { index: snap.index, time: snap.time };
+        if (includeTlm && snap.telemetry !== undefined) {
+            out.telemetry = snap.telemetry;
+        }
+        for (let i = 0; i < keyList.length; i++) {
+            const k = keyList[i];
+            if (snap[k] !== undefined) {
+                out[k] = snap[k];
+            }
+        }
+        return out;
+    });
+    return res.json(slimHistory);
 });
 
 // =============================================================================

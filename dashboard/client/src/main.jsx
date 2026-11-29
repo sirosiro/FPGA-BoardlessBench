@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import * as ReactDOM from 'react-dom'
 import * as LucideIcons from 'lucide-react'
 import * as THREE from 'three'
-import { useDashboard, useScenarioTelemetry, socket } from './components/DashboardContext'
+import { useDashboard, useScenarioTelemetry, useRegisters, socket } from './components/DashboardContext'
 import './index.css'
 import App from './App.jsx'
 
@@ -21,6 +21,7 @@ window.FBB = {
   icons: LucideIcons,
   useDashboard,
   useScenarioTelemetry,
+  useRegisters,
   socket
 };
 

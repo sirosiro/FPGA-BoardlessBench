@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 
 const DashboardContext = createContext(null);
 const TelemetryContext = createContext(null);
+const RegistersContext = createContext(null);
 
 export const socket = io('http://' + window.location.hostname + ':8080', {
   transports: ['websocket']
@@ -42,13 +43,53 @@ export const TelemetryProvider = ({ children, isTimeTravelActive, timeTravelSnap
   );
 };
 
-export const DashboardProvider = ({ children }) => {
+export const RegistersProvider = ({ children, isTimeTravelActive, timeTravelSnapshot }) => {
   const [registers, setRegisters] = useState([]);
+
+  useEffect(() => {
+    const handleRegisters = (data) => setRegisters(data);
+    socket.on('registers', handleRegisters);
+    return () => {
+      socket.off('registers', handleRegisters);
+    };
+  }, []);
+
+  const effectiveRegisters = useMemo(() => {
+    if (!isTimeTravelActive || !timeTravelSnapshot) return registers;
+    const snap = timeTravelSnapshot;
+    return registers.map(reg => {
+      const regKey = `${reg.deviceName}_${reg.name}`;
+      if (snap[regKey] !== undefined) {
+        const val = snap[regKey];
+        return {
+          ...reg,
+          decimal: val,
+          value: `0x${(Number(val) >>> 0).toString(16).padStart(8, '0')}`,
+          isHistorical: true
+        };
+      }
+      return { ...reg, isHistorical: true };
+    });
+  }, [registers, isTimeTravelActive, timeTravelSnapshot]);
+
+  const value = useMemo(() => ({
+    registers,
+    effectiveRegisters
+  }), [registers, effectiveRegisters]);
+
+  return (
+    <RegistersContext.Provider value={value}>
+      {children}
+    </RegistersContext.Provider>
+  );
+};
+
+export const DashboardProvider = ({ children }) => {
   const [connected, setConnected] = useState(false);
   const [manifest, setManifest] = useState(null);
+  const [ghostMetas, setGhostMetas] = useState([]);
   const [uartLogs, setUartLogs] = useState({});
   const [uartSettings, setUartSettings] = useState({});
-  const [traceHistory, setTraceHistory] = useState([]);
   const [hdmiFrame, setHdmiFrame] = useState(null);
   const [displayFrame, setDisplayFrame] = useState(null);
   const [display7SegFrame, setDisplay7SegFrame] = useState(null);
@@ -74,8 +115,10 @@ export const DashboardProvider = ({ children }) => {
   useEffect(() => {
     socket.on('connect', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
-    socket.on('registers', (data) => {
-      setRegisters(data);
+    socket.on('register-catalog', (data) => {
+      if (Array.isArray(data?.ghostMetas)) {
+        setGhostMetas(data.ghostMetas);
+      }
     });
     socket.on('uart-init', (data) => {
       setUartLogs(data);
@@ -90,10 +133,6 @@ export const DashboardProvider = ({ children }) => {
       setMemoryError(data);
     });
 
-    socket.on('trace-history-init', (data) => setTraceHistory(data));
-    socket.on('trace-history-update', (snapshot) => {
-      setTraceHistory(prev => [...prev, snapshot].slice(-500));
-    });
     socket.on('hdmi-frame', (data) => setHdmiFrame(data));
     socket.on('display-frame', (data) => setDisplayFrame(data));
     socket.on('display-7seg-frame', (data) => setDisplay7SegFrame(data));
@@ -107,13 +146,11 @@ export const DashboardProvider = ({ children }) => {
     return () => {
       socket.off('connect');
       socket.off('disconnect');
-      socket.off('registers');
+      socket.off('register-catalog');
       socket.off('uart-data');
       socket.off('uart-init');
       socket.off('uart-settings');
       socket.off('memory-error');
-      socket.off('trace-history-init');
-      socket.off('trace-history-update');
       socket.off('hdmi-frame');
       socket.off('display-frame');
       socket.off('display-7seg-frame');
@@ -196,24 +233,6 @@ export const DashboardProvider = ({ children }) => {
   };
 
   const isTimeTravelActive = !timeTravelState.isLive && !!timeTravelState.snapshot;
-
-  const effectiveRegisters = useMemo(() => {
-    if (!isTimeTravelActive) return registers;
-    const snap = timeTravelState.snapshot;
-    return registers.map(reg => {
-      const regKey = `${reg.deviceName}_${reg.name}`;
-      if (snap[regKey] !== undefined) {
-        const val = snap[regKey];
-        return {
-          ...reg,
-          decimal: val,
-          value: `0x${(Number(val) >>> 0).toString(16).padStart(8, '0')}`,
-          isHistorical: true
-        };
-      }
-      return { ...reg, isHistorical: true };
-    });
-  }, [registers, isTimeTravelActive, timeTravelState.snapshot]);
 
   const handleSpiAdcInject = (channel, value) => {
     socket.emit('spi-adc-inject', { channel, value });
@@ -312,13 +331,11 @@ export const DashboardProvider = ({ children }) => {
 
   const contextValue = useMemo(() => ({
     socket,
-    registers,
-    effectiveRegisters,
     connected,
     manifest,
+    ghostMetas,
     uartLogs,
     uartSettings,
-    traceHistory,
     timeTravelState,
     isTimeTravelActive,
     scrubTo,
@@ -345,13 +362,11 @@ export const DashboardProvider = ({ children }) => {
     memoryError,
     setMemoryError,
   }), [
-    registers,
-    effectiveRegisters,
     connected,
     manifest,
+    ghostMetas,
     uartLogs,
     uartSettings,
-    traceHistory,
     timeTravelState,
     isTimeTravelActive,
     gpioDevices,
@@ -367,12 +382,17 @@ export const DashboardProvider = ({ children }) => {
 
   return (
     <DashboardContext.Provider value={contextValue}>
-      <TelemetryProvider
+      <RegistersProvider
         isTimeTravelActive={isTimeTravelActive}
         timeTravelSnapshot={timeTravelState.snapshot}
       >
-        {children}
-      </TelemetryProvider>
+        <TelemetryProvider
+          isTimeTravelActive={isTimeTravelActive}
+          timeTravelSnapshot={timeTravelState.snapshot}
+        >
+          {children}
+        </TelemetryProvider>
+      </RegistersProvider>
     </DashboardContext.Provider>
   );
 };
@@ -387,4 +407,12 @@ export const useDashboard = () => {
 
 export const useScenarioTelemetry = () => {
   return useContext(TelemetryContext);
+};
+
+export const useRegisters = () => {
+  const context = useContext(RegistersContext);
+  if (!context) {
+    throw new Error('useRegisters must be used within a RegistersProvider');
+  }
+  return context;
 };

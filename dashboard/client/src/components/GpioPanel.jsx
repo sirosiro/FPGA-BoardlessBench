@@ -1,8 +1,9 @@
 import { ToggleRight } from 'lucide-react';
-import { useDashboard } from './DashboardContext';
+import { useDashboard, useRegisters } from './DashboardContext';
 
 function GpioPanel() {
-  const { gpioDevices, effectiveRegisters: registers, manifest, handleGpioToggle, isTimeTravelActive } = useDashboard();
+  const { effectiveRegisters: registers } = useRegisters();
+  const { gpioDevices, manifest, handleGpioToggle, isTimeTravelActive } = useDashboard();
   const isGpioDev = (d) => {
     if (!d) return false;
     if (d.type === 'gpio') return true;

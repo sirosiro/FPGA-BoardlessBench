@@ -13,11 +13,13 @@ import {
   GripVertical,
   RotateCcw
 } from 'lucide-react';
-import { useDashboard } from './DashboardContext';
+import { useDashboard, useRegisters } from './DashboardContext';
 
 function RegisterMonitor() {
+  const {
+    effectiveRegisters: registers
+  } = useRegisters();
   const { 
-    effectiveRegisters: registers, 
     hiddenTraceKeys, 
     toggleTraceKey, 
     isTimeTravelActive, 

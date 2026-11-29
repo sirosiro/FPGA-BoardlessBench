@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef, memo } from 'react';
+import { useMemo, useState, useEffect, useRef, useCallback, memo } from 'react';
 import {
   LineChart,
   Line,
@@ -21,15 +21,42 @@ const TRACE_COLORS = [
   '#c6ff00', '#f50057', '#00c853', '#aa00ff', '#2979ff', '#ff6d00'
 ];
 
-const RegisterTracer = () => {
+const MAX_TRACE_POINTS = 500;
+
+function sliceByTimebaseSpan(data, timebaseSpan, snapshot) {
+  if (!data || data.length === 0) return [];
+  if (timebaseSpan === 'all' || data.length <= timebaseSpan) return data;
+
+  let centerIdx = -1;
+  if (snapshot) {
+    centerIdx = data.findIndex(d => d.index === snapshot.index);
+  }
+  if (centerIdx === -1) {
+    centerIdx = data.length - 1;
+  }
+
+  const half = Math.floor(timebaseSpan / 2);
+  let start = centerIdx - half;
+  let end = start + timebaseSpan;
+  if (start < 0) {
+    start = 0;
+    end = Math.min(data.length, timebaseSpan);
+  } else if (end > data.length) {
+    end = data.length;
+    start = Math.max(0, end - timebaseSpan);
+  }
+  return data.slice(start, end);
+}
+
+const RegisterTracer = ({ api }) => {
   const { 
-    traceHistory: historyData, 
+    socket,
     handleClearTrace: onClear, 
     hiddenTraceKeys: hiddenKeys, 
     toggleTraceKey,
     setTraceKeysVisibility,
-    effectiveRegisters,
     manifest,
+    ghostMetas,
     timeTravelState,
     isTimeTravelActive,
     scrubTo,
@@ -39,6 +66,22 @@ const RegisterTracer = () => {
   } = useDashboard();
   
   const rootRef = useRef(null);
+  const [historyData, setHistoryData] = useState([]);
+  const [fullHistory, setFullHistory] = useState(null);
+  const [extraMetaMap, setExtraMetaMap] = useState({});
+  const [dockVisible, setDockVisible] = useState(() => (api ? api.isVisible : true));
+  const [isDocVisible, setIsDocVisible] = useState(() => (
+    typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true
+  ));
+  const [resyncNonce, setResyncNonce] = useState(0);
+
+  const hydratedKeysRef = useRef(new Set());
+  const wasPausedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const fullHistoryPromiseRef = useRef(null);
+  const latestRequestedIndexRef = useRef(null);
+  const isTimeTravelIntentRef = useRef(false);
+
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState('md');
   const [exportSignalsScope, setExportSignalsScope] = useState('visible');
@@ -47,6 +90,35 @@ const RegisterTracer = () => {
   const [exportStatus, setExportStatus] = useState(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
+
+  const isPanelVisible = api ? dockVisible : true;
+
+  // Dockview パネルの可視状態（タブ切替・隠蔽）を監視
+  useEffect(() => {
+    if (!api) return;
+    queueMicrotask(() => setDockVisible(api.isVisible));
+    const disposable = api.onDidVisibilityChange(({ isVisible }) => {
+      setDockVisible(isVisible);
+    });
+    return () => {
+      disposable?.dispose?.();
+    };
+  }, [api]);
+
+  // ブラウザタブ／ウィンドウのバックグラウンド化を監視
+  useEffect(() => {
+    const doc = rootRef.current?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
+    const handleVisibility = () => {
+      setIsDocVisible(doc.visibilityState !== 'hidden');
+    };
+    doc.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      doc.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  const isPanelActive = isPanelVisible && isDocVisible;
 
   // 表示モード: 'zero_center' (ゼロ中央固定) | 'signed' (符号付き自動レンジ) | 'unsigned' (従来の非負)
   const mode = tracerState?.mode || 'zero_center';
@@ -63,21 +135,61 @@ const RegisterTracer = () => {
   const selectedGroup = tracerState?.selectedGroup;
   const setSelectedGroup = (g) => updateTracerState && updateTracerState({ selectedGroup: g });
 
-  // レジスタメタデータマップ (キー: `${deviceName}_${regName}`)
+  // レジスタメタデータマップ (静的 manifest + ゴーストメタ情報のみに依存させ、200ms毎の不要な再構築を防止)
   const regMetaMap = useMemo(() => {
-    const map = {};
-    (effectiveRegisters || []).forEach(reg => {
-      const key = `${reg.deviceName}_${reg.name}`;
-      map[key] = reg;
+    const map = { ...extraMetaMap };
+    const devices = manifest?.devices || [];
+    devices.forEach((dev) => {
+      if (dev.type !== 'uio' && dev.type !== 'gpio' && dev.type !== 'dma') return;
+      (dev.registers || []).forEach((reg) => {
+        const key = `${dev.name}_${reg.name}`;
+        map[key] = {
+          deviceName: dev.name,
+          name: reg.name,
+          group: reg.group || 'General',
+          offset: reg.offset || ''
+        };
+      });
+    });
+    (ghostMetas || []).forEach((g) => {
+      if (g?.key) {
+        map[g.key] = {
+          deviceName: g.deviceName,
+          name: g.name,
+          group: g.group || 'Undeclared (Ghost)',
+          offset: g.offset || ''
+        };
+      }
     });
     return map;
-  }, [effectiveRegisters]);
+  }, [manifest, ghostMetas, extraMetaMap]);
 
-  // 履歴データからレジスタ名のリストを抽出
-  const registerKeys = useMemo(() => {
-    if (!historyData || historyData.length === 0) return [];
-    return Object.keys(historyData[0]).filter(key => key !== 'index' && key !== 'time' && key !== 'telemetry');
-  }, [historyData]);
+  // 静的カタログからレジスタ名のリストを抽出（初回描画前から購読対象キーを確定させる）
+  const registerKeys = useMemo(() => Object.keys(regMetaMap), [regMetaMap]);
+
+  // manifest / ghostMetas に含まれない動的キー（mmio:write_batch 等）が履歴に存在する場合のみ補完
+  const registerUnknownKeysFromSamples = useCallback((samples) => {
+    if (!Array.isArray(samples) || samples.length === 0) return;
+    const sample = samples[samples.length - 1];
+    if (!sample) return;
+    const missing = {};
+    let hasMissing = false;
+    Object.keys(sample).forEach((k) => {
+      if (k === 'index' || k === 'time' || k === 'telemetry') return;
+      if (!regMetaMap[k]) {
+        hasMissing = true;
+        missing[k] = {
+          deviceName: '',
+          name: k.replace(/^[^_]+_/, ''),
+          group: 'General',
+          offset: ''
+        };
+      }
+    });
+    if (hasMissing) {
+      setExtraMetaMap(prev => ({ ...prev, ...missing }));
+    }
+  }, [regMetaMap]);
 
   // グループ分類
   const { groupNames, groupMap } = useMemo(() => {
@@ -110,12 +222,12 @@ const RegisterTracer = () => {
   }, [groupNames, selectedGroup]);
 
   // 文字列バッファ（波形表示に適さないもの）を自動識別
-  const isStringBufferKey = (key) => {
+  const isStringBufferKey = useCallback((key) => {
     const meta = regMetaMap[key];
     const grp = (meta?.group || '').toLowerCase();
     const name = (meta?.name || key).toUpperCase();
     return grp.includes('string') || grp.includes('buffer') || name.startsWith('GRADE_STR') || name.startsWith('EVENT_STR') || name === 'SHM_MAGIC';
-  };
+  }, [regMetaMap]);
 
   // 現在の選択グループに属するレジスタ
   const activeGroupItems = useMemo(() => {
@@ -131,6 +243,188 @@ const RegisterTracer = () => {
     return groupMap[selectedGroup] || [];
   }, [selectedGroup, registerKeys, groupMap, regMetaMap]);
 
+  // 波形プロット対象キー（選択グループ内 かつ 非非表示）
+  const plottedKeys = useMemo(() => {
+    return activeGroupItems.filter(({ key }) => {
+      if (hiddenKeys[key]) return false;
+      // 文字列バッファは初期状態で非表示扱い（未設定時）
+      if (hiddenKeys[key] === undefined && isStringBufferKey(key)) return false;
+      return true;
+    });
+  }, [activeGroupItems, hiddenKeys, isStringBufferKey]);
+
+  const plottedKeyList = useMemo(() => plottedKeys.map(p => p.key), [plottedKeys]);
+  const plottedKeySig = useMemo(() => plottedKeyList.join(','), [plottedKeyList]);
+
+  // 完全履歴のオンデマンド取得（Time-Travel 突入時・Export 時のみ実行）
+  const fetchFullHistory = useCallback(async () => {
+    if (fullHistoryPromiseRef.current) {
+      return fullHistoryPromiseRef.current;
+    }
+    const promise = (async () => {
+      try {
+        const res = await fetch('/api/trace-history', { cache: 'no-store' });
+        if (!res.ok) return null;
+        const arr = await res.json();
+        if (!Array.isArray(arr)) return null;
+        const capped = arr.slice(-MAX_TRACE_POINTS);
+        registerUnknownKeysFromSamples(capped);
+        setFullHistory(capped);
+        return capped;
+      } catch (e) {
+        console.warn('[RegisterTracer] Failed to fetch full trace history:', e);
+        return null;
+      } finally {
+        fullHistoryPromiseRef.current = null;
+      }
+    })();
+    fullHistoryPromiseRef.current = promise;
+    return promise;
+  }, [registerUnknownKeysFromSamples]);
+
+  // Time-Travel / Export 終了時に完全履歴キャッシュを解放し、Time-Travel 突入時は不足データを補完
+  useEffect(() => {
+    isTimeTravelIntentRef.current = isTimeTravelActive;
+    if (!isTimeTravelActive) {
+      latestRequestedIndexRef.current = null;
+      wasPausedRef.current = true;
+      if (!exportOpen && fullHistory !== null) {
+        queueMicrotask(() => setFullHistory(null));
+      }
+    } else if (!fullHistory) {
+      fetchFullHistory().then((arr) => {
+        if (!arr || arr.length === 0 || !isTimeTravelIntentRef.current) return;
+        setHistoryData(arr);
+        hydratedKeysRef.current = new Set(
+          Object.keys(arr[arr.length - 1] || {}).filter(k => k !== 'index' && k !== 'time' && k !== 'telemetry')
+        );
+      });
+    }
+  }, [isTimeTravelActive, exportOpen, fullHistory, fetchFullHistory]);
+
+  // Time-Travel 開始またはシーク（不足時は完全履歴をオンデマンド取得して補完）
+  const scrubToTraceSnap = useCallback((snap) => {
+    if (!snap) return;
+    isTimeTravelIntentRef.current = true;
+    latestRequestedIndexRef.current = snap.index;
+
+    const cachedFull = fullHistory?.find(d => d.index === snap.index);
+    if (cachedFull) {
+      scrubTo(cachedFull);
+      return;
+    }
+
+    scrubTo(snap);
+    fetchFullHistory().then((arr) => {
+      if (!arr || arr.length === 0 || !isTimeTravelIntentRef.current) return;
+      setHistoryData(arr);
+      hydratedKeysRef.current = new Set(
+        Object.keys(arr[arr.length - 1] || {}).filter(k => k !== 'index' && k !== 'time' && k !== 'telemetry')
+      );
+      const targetIdx = latestRequestedIndexRef.current;
+      if (targetIdx == null) return;
+      const hydrated = arr.find(d => d.index === targetIdx);
+      if (hydrated) {
+        scrubTo(hydrated);
+      }
+    });
+  }, [fullHistory, scrubTo, fetchFullHistory]);
+
+  // 選択的 LIVE 購読と不足キー・休止期間のオンデマンド補完
+  useEffect(() => {
+    if (!socket) return;
+
+    if (!isPanelActive || isTimeTravelActive) {
+      socket.emit('tracer:subscribe', { active: false, keys: [] });
+      if (!isPanelActive) {
+        wasPausedRef.current = true;
+      }
+      return;
+    }
+
+    const keys = plottedKeySig ? plottedKeySig.split(',') : [];
+    const hasMissingKeys = keys.some(k => !hydratedKeysRef.current.has(k));
+    const needsHydration = wasPausedRef.current || hasMissingKeys;
+
+    socket.emit('tracer:subscribe', { active: true, keys });
+
+    if (keys.length === 0) {
+      hydratedKeysRef.current = new Set();
+      wasPausedRef.current = false;
+      return;
+    }
+
+    if (needsHydration) {
+      const seq = ++fetchSeqRef.current;
+      wasPausedRef.current = false;
+      fetch(`/api/trace-history?keys=${encodeURIComponent(plottedKeySig)}&includeTelemetry=0`, { cache: 'no-store' })
+        .then(res => (res.ok ? res.json() : null))
+        .then((arr) => {
+          if (!Array.isArray(arr) || seq !== fetchSeqRef.current) return;
+          const capped = arr.slice(-MAX_TRACE_POINTS);
+          hydratedKeysRef.current = new Set(keys);
+          setHistoryData(prev => {
+            if (capped.length === 0) return prev;
+            const maxFetchedIdx = capped[capped.length - 1].index;
+            const newer = (prev || []).filter(item => item && item.index > maxFetchedIdx);
+            if (newer.length === 0) return capped;
+            return [...capped, ...newer].slice(-MAX_TRACE_POINTS);
+          });
+        })
+        .catch(() => {});
+    } else {
+      hydratedKeysRef.current = new Set(keys);
+    }
+  }, [socket, isPanelActive, isTimeTravelActive, plottedKeySig, resyncNonce]);
+
+  // 選択的 LIVE ストリーム (tracer:update) およびリセット通知の受信
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleTracerUpdate = (slimSnap) => {
+      if (!isPanelActive || isTimeTravelActive || !slimSnap) return;
+      setHistoryData(prev => {
+        if (!prev || prev.length === 0) return [slimSnap];
+        const lastIdx = prev[prev.length - 1].index;
+        if (slimSnap.index === lastIdx) {
+          return [...prev.slice(0, -1), slimSnap];
+        }
+        if (slimSnap.index < lastIdx) {
+          return prev;
+        }
+        return [...prev, slimSnap].slice(-MAX_TRACE_POINTS);
+      });
+    };
+
+    const handleTracerReset = (payload) => {
+      setFullHistory(null);
+      hydratedKeysRef.current = new Set();
+      if (payload?.reload) {
+        wasPausedRef.current = true;
+        setResyncNonce(n => n + 1);
+      } else {
+        wasPausedRef.current = false;
+        setHistoryData([]);
+      }
+    };
+
+    socket.on('tracer:update', handleTracerUpdate);
+    socket.on('tracer:reset', handleTracerReset);
+    return () => {
+      socket.off('tracer:update', handleTracerUpdate);
+      socket.off('tracer:reset', handleTracerReset);
+    };
+  }, [socket, isPanelActive, isTimeTravelActive]);
+
+  // アンマウント時は確実に購読停止
+  useEffect(() => {
+    return () => {
+      socket?.emit('tracer:subscribe', { active: false, keys: [] });
+    };
+  }, [socket]);
+
+  const scrubSourceData = (isTimeTravelActive && fullHistory && fullHistory.length > 0) ? fullHistory : historyData;
+
   // ESCキーでLIVEへ復帰 & 左右矢印キー(◄/►)でコマ送り/コマ戻し
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -144,13 +438,14 @@ const RegisterTracer = () => {
           setExportOpen(false);
           return;
         }
+        isTimeTravelIntentRef.current = false;
         returnToLive();
         return;
       }
 
       if (exportOpen) return;
 
-      if (!historyData || historyData.length === 0) return;
+      if (!scrubSourceData || scrubSourceData.length === 0) return;
 
       const step = e.shiftKey ? 10 : 1;
 
@@ -158,28 +453,29 @@ const RegisterTracer = () => {
         e.preventDefault();
         let currIdx = -1;
         if (timeTravelState?.snapshot) {
-          currIdx = historyData.findIndex(d => d.index === timeTravelState.snapshot.index);
+          currIdx = scrubSourceData.findIndex(d => d.index === timeTravelState.snapshot.index);
         }
         if (currIdx === -1) {
-          currIdx = historyData.length - 1;
+          currIdx = scrubSourceData.length - 1;
         }
         const targetIdx = Math.max(0, currIdx - step);
-        if (historyData[targetIdx]) {
-          scrubTo(historyData[targetIdx]);
+        if (scrubSourceData[targetIdx]) {
+          scrubToTraceSnap(scrubSourceData[targetIdx]);
         }
       } else if (e.key === 'ArrowRight') {
         if (!timeTravelState?.snapshot) {
           return;
         }
         e.preventDefault();
-        const currIdx = historyData.findIndex(d => d.index === timeTravelState.snapshot.index);
+        const currIdx = scrubSourceData.findIndex(d => d.index === timeTravelState.snapshot.index);
         if (currIdx !== -1) {
-          if (currIdx >= historyData.length - 1) {
+          if (currIdx >= scrubSourceData.length - 1) {
+            isTimeTravelIntentRef.current = false;
             returnToLive();
           } else {
-            const targetIdx = Math.min(historyData.length - 1, currIdx + step);
-            if (historyData[targetIdx]) {
-              scrubTo(historyData[targetIdx]);
+            const targetIdx = Math.min(scrubSourceData.length - 1, currIdx + step);
+            if (scrubSourceData[targetIdx]) {
+              scrubToTraceSnap(scrubSourceData[targetIdx]);
             }
           }
         }
@@ -187,85 +483,71 @@ const RegisterTracer = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [historyData, timeTravelState, scrubTo, returnToLive, exportOpen]);
+  }, [scrubSourceData, timeTravelState, scrubToTraceSnap, returnToLive, exportOpen]);
 
   // オシロスコープ・スパンによるデータ切り出し
-  const slicedHistoryData = useMemo(() => {
-    if (!historyData || historyData.length === 0) return [];
-    if (timebaseSpan === 'all' || historyData.length <= timebaseSpan) return historyData;
-    
-    let centerIdx = -1;
-    if (timeTravelState?.snapshot) {
-      centerIdx = historyData.findIndex(d => d.index === timeTravelState.snapshot.index);
-    }
-    if (centerIdx === -1) {
-      centerIdx = historyData.length - 1;
-    }
-    
-    const half = Math.floor(timebaseSpan / 2);
-    let start = centerIdx - half;
-    let end = start + timebaseSpan;
-    if (start < 0) {
-      start = 0;
-      end = Math.min(historyData.length, timebaseSpan);
-    } else if (end > historyData.length) {
-      end = historyData.length;
-      start = Math.max(0, end - timebaseSpan);
-    }
-    return historyData.slice(start, end);
-  }, [historyData, timebaseSpan, timeTravelState?.snapshot]);
+  const slicedHistoryData = useMemo(
+    () => sliceByTimebaseSpan(historyData, timebaseSpan, timeTravelState?.snapshot),
+    [historyData, timebaseSpan, timeTravelState?.snapshot]
+  );
 
-  // 波形プロット対象キー（選択グループ内 かつ 非非表示）
-  const plottedKeys = useMemo(() => {
-    return activeGroupItems.filter(({ key }) => {
-      if (hiddenKeys[key]) return false;
-      // 文字列バッファは初期状態で非表示扱い（未設定時）
-      if (hiddenKeys[key] === undefined && isStringBufferKey(key)) return false;
-      return true;
-    });
-  }, [activeGroupItems, hiddenKeys]);
-
-  // モードに応じたデータの正規化 (0-100%に変換) - 表示対象キー (plottedKeys) のみ計算して大幅に高速化
+  // モードに応じたデータの正規化 (0-100%に変換) - 表示対象キー (plottedKeys) のみ単一パスで計算
   const normalizedData = useMemo(() => {
-    if (!slicedHistoryData || slicedHistoryData.length === 0 || plottedKeys.length === 0) return [];
+    if (!isPanelActive || !slicedHistoryData || slicedHistoryData.length === 0 || plottedKeys.length === 0) return [];
     
     const targetKeys = plottedKeys.map(p => p.key);
     const stats = {};
-    targetKeys.forEach(key => {
+    for (let k = 0; k < targetKeys.length; k++) {
+      const key = targetKeys[k];
       if (mode === 'unsigned') {
-        const values = slicedHistoryData
-          .map(d => (typeof d[key] === 'number' ? d[key] : (d[key] != null ? Number(d[key]) : NaN)))
-          .filter(v => !isNaN(v));
-        const min = values.length > 0 ? Math.min(...values) : 0;
-        const max = values.length > 0 ? Math.max(...values) : 0;
+        let min = Infinity;
+        let max = -Infinity;
+        for (let i = 0; i < slicedHistoryData.length; i++) {
+          const raw = slicedHistoryData[i][key];
+          if (raw == null) continue;
+          const v = typeof raw === 'number' ? raw : Number(raw);
+          if (Number.isNaN(v)) continue;
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        if (min === Infinity) { min = 0; max = 0; }
         stats[key] = { min, max, range: max - min };
       } else if (mode === 'signed') {
-        const values = slicedHistoryData
-          .map(d => (d[key] != null ? toInt32(d[key]) : NaN))
-          .filter(v => !isNaN(v));
-        const min = values.length > 0 ? Math.min(...values) : 0;
-        const max = values.length > 0 ? Math.max(...values) : 0;
+        let min = Infinity;
+        let max = -Infinity;
+        for (let i = 0; i < slicedHistoryData.length; i++) {
+          const raw = slicedHistoryData[i][key];
+          if (raw == null) continue;
+          const v = toInt32(raw);
+          if (Number.isNaN(v)) continue;
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        if (min === Infinity) { min = 0; max = 0; }
         stats[key] = { min, max, range: max - min };
       } else if (mode === 'zero_center') {
-        const values = slicedHistoryData
-          .map(d => {
-            if (d[key] == null) return NaN;
-            return toInt32(d[key]);
-          })
-          .filter(v => !isNaN(v));
-        const maxAbs = values.length > 0 ? Math.max(...values.map(v => Math.abs(v))) : 1;
+        let maxAbs = 0;
+        for (let i = 0; i < slicedHistoryData.length; i++) {
+          const raw = slicedHistoryData[i][key];
+          if (raw == null) continue;
+          const v = toInt32(raw);
+          if (Number.isNaN(v)) continue;
+          const abs = Math.abs(v);
+          if (abs > maxAbs) maxAbs = abs;
+        }
         stats[key] = { maxAbs: Math.max(maxAbs, 1) };
       }
-    });
+    }
 
     return slicedHistoryData.map(item => {
       const normItem = { index: item.index, time: item.time };
-      targetKeys.forEach(key => {
+      for (let k = 0; k < targetKeys.length; k++) {
+        const key = targetKeys[k];
         const val = item[key];
         normItem[key] = val; // Tooltip formatter requires raw value
         if (val == null) {
           normItem[`${key}_norm`] = null;
-          return;
+          continue;
         }
 
         if (mode === 'unsigned') {
@@ -282,10 +564,10 @@ const RegisterTracer = () => {
           const ratio = Math.max(-1, Math.min(1, sVal / maxAbs));
           normItem[`${key}_norm`] = 50 + ratio * 45;
         }
-      });
+      }
       return normItem;
     });
-  }, [slicedHistoryData, plottedKeys, mode]);
+  }, [isPanelActive, slicedHistoryData, plottedKeys, mode]);
 
   const getColor = (index) => TRACE_COLORS[index % TRACE_COLORS.length];
 
@@ -302,9 +584,9 @@ const RegisterTracer = () => {
     }
 
     if (targetIndex != null) {
-      const snap = historyData.find(d => d.index === targetIndex || d.index === Number(targetIndex));
+      const snap = scrubSourceData.find(d => d.index === targetIndex || d.index === Number(targetIndex));
       if (snap) {
-        scrubTo(snap);
+        scrubToTraceSnap(snap);
       }
     }
   };
@@ -339,12 +621,15 @@ const RegisterTracer = () => {
 
   const exportPayload = useMemo(() => {
     if (!exportOpen) return null;
-    const targetSamples = exportRangeScope === 'span' ? slicedHistoryData : (historyData || []);
+    const exportSource = fullHistory || historyData || [];
+    const targetSamples = exportRangeScope === 'span'
+      ? sliceByTimebaseSpan(exportSource, timebaseSpan, timeTravelState?.snapshot)
+      : exportSource;
     const targetSignals = exportSignalsScope === 'visible' ? plottedKeys : allRegisterItems;
     return buildTraceExportPayload({
       format: exportFormat,
       samples: targetSamples,
-      totalBufferedCount: historyData?.length || 0,
+      totalBufferedCount: exportSource.length,
       signals: targetSignals,
       regMetaMap,
       manifest,
@@ -362,7 +647,7 @@ const RegisterTracer = () => {
     exportSignalsScope,
     exportRangeScope,
     exportValueFormat,
-    slicedHistoryData,
+    fullHistory,
     historyData,
     plottedKeys,
     allRegisterItems,
@@ -379,6 +664,9 @@ const RegisterTracer = () => {
     setExportStatus(null);
     setCopiedPath(false);
     setExportOpen(true);
+    if (!fullHistory) {
+      fetchFullHistory();
+    }
   };
 
   const copyTextSafe = async (text) => {
@@ -508,7 +796,10 @@ const RegisterTracer = () => {
                 ⏪ TIME-TRAVEL: #{timeTravelState.snapshot.index}
               </span>
               <button
-                onClick={returnToLive}
+                onClick={() => {
+                  isTimeTravelIntentRef.current = false;
+                  returnToLive();
+                }}
                 style={{
                   backgroundColor: '#238636',
                   color: '#ffffff',
@@ -783,7 +1074,8 @@ const RegisterTracer = () => {
           {activeGroupItems.map(({ key, originalIndex, name, offset }) => {
             const isHidden = hiddenKeys[key] ?? isStringBufferKey(key);
             const color = getColor(originalIndex);
-            const val = latestSnapshot ? latestSnapshot[key] : null;
+            const showChipValue = !isHidden || isTimeTravelActive;
+            const val = showChipValue && latestSnapshot ? latestSnapshot[key] : null;
             const valStr = val != null ? `0x${(Number(val) >>> 0).toString(16).padStart(4, '0')}` : '';
 
             return (
@@ -1109,7 +1401,7 @@ const RegisterTracer = () => {
                       fontSize: '0.7rem'
                     }}
                   >
-                    All Buffered ({historyData?.length || 0} pts)
+                    All Buffered ({(fullHistory || historyData)?.length || 0} pts)
                   </button>
                 </div>
               </div>
