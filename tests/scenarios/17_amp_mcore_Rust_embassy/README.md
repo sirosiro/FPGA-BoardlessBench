@@ -34,11 +34,11 @@ flowchart LR
 ## 3つの基本ステップ（コードの読み方）
 
 1. **非同期タスクを定義する (`async fn`)**
-   - `#[embassy_executor::task]` を付けた非同期関数を定義します。
+   - [m_core/src/main.rs](m_core/src/main.rs#L12-L13) で `#[embassy_executor::task]` を付けた非同期関数 `command_processor_task()` を定義します。
 2. **待機処理を `await` で書く**
-   - `Timer::after_millis(100).await` のように書くと、待っている間CPUを1%も使わずに休止します。
-3. **エグゼキュータで並行タスクを起動する**
-   - `spawner.spawn(worker_task(...))` で複数のタスクを同時に走らせます。
+   - `embassy-time` の `Timer` ではなく、[m_core/src/host_bsp.rs](m_core/src/host_bsp.rs#L6-L39) で定義したカスタム `Future` の `DelayMs::new(100).await` や `DelayMs::new(10).await`（[m_core/src/main.rs](m_core/src/main.rs#L25), [39行目](m_core/src/main.rs#L39)）を用い、F-BB RTL タイマー割り込みフラグ（`vfpga.timer_irq`）の完了を非同期に待機します。
+3. **エグゼキュータでタスクを起動する**
+   - `executor.run(|spawner| { spawner.spawn(command_processor_task().unwrap()); });`（[m_core/src/main.rs](m_core/src/main.rs#L46-L48)）で `command_processor_task` を起動します。
 
 ---
 
@@ -51,14 +51,26 @@ flowchart LR
 ```
 
 **期待される出力例：**
+
+Aコア側（ターミナル標準出力、[a_core/main.c](a_core/main.c#L27-L81)）：
 ```text
-=== Scenario 17: Rust Embassy on M-Core Test Start ===
-[A-Core] Booting Embassy M-Core firmware...
-[M-Core Embassy] Embassy Executor Started! Spawning async tasks...
-[A-Core] Sending Task Request: DATA_IN = 0x00000100...
-[M-Core Embassy] Async Task executed: Result = 0x00000200
-[A-Core] SUCCESS: Rust Embassy async coordination verified!
-=== Scenario 17 Test Result: SUCCESS ===
+--- Rust AMP Embassy Test Start ---
+[A-Core] Opening /dev/uio0...
+[A-Core] Writing test value 12345 to REG_DATA_IN...
+[A-Core] Sending Command 0xA1 to REG_CMD...
+[A-Core] Waiting for M-Core to set REG_STATUS to READY (0x01)...
+[A-Core] READY status received from M-Core.
+[A-Core] Reading REG_DATA_OUT: 37035 (Expected: 37035)
+[A-Core] SUCCESS: Data correctly processed by Rust Embassy executor!
+--- Rust AMP Embassy Test Finished ---
+```
+
+Mコア側（`controller.log`、[m_core/src/main.rs](m_core/src/main.rs#L15-L44)）：
+```text
+[M-Core Embassy] Starting Embassy Executor on Host PC...
+[M-Core Embassy] Command processor task started.
+[M-Core Embassy] Received command 0xA1, data: 12345
+[M-Core Embassy] Processed. Result: 37035
 ```
 
 ---
@@ -76,4 +88,4 @@ flowchart LR
 ---
 
 ## さらに詳しく知りたい方へ
-Embassy arch-std POSIX実行基盤やスタックメモリ削減の仕組みは、**[ADVANCED.md](ADVANCED.md)** を参照してください。
+Embassy（`platform-std` / `executor-thread` フィーチャ）のホスト POSIX 実行基盤やスタックメモリ削減の仕組みは、**[ADVANCED.md](ADVANCED.md)** を参照してください。

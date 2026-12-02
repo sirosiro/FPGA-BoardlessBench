@@ -32,9 +32,9 @@ graph TD
         Shim["C-Shim / Protocol Guard (Read-Only & Bounds Protection)"]
     end
 
-    subgraph "Dashboard (Port 8080)"
-        Cockpit["Actuator Cockpit Pane"]
-        JitterPlot["1kHz Deterministic Jitter Meter"]
+    subgraph "Dashboard (Port 8080 / 将来構想: P02_robot_amr_ros2)"
+        Cockpit["Actuator Cockpit Pane (Roadmap)"]
+        JitterPlot["1kHz Deterministic Jitter Meter (Roadmap)"]
     end
 
     CtrlMgr -->|"read() / write()"| HW
@@ -45,9 +45,12 @@ graph TD
     MMIO <--> Shim
     IRQ_FD <--> Shim
     Shim <--> RTL
-    MMIO -.-> Cockpit
-    HW -.-> JitterPlot
+    MMIO -.->|"将来連携予定"| Cockpit
+    HW -.->|"将来連携予定"| JitterPlot
 ```
+
+> [!NOTE]
+> シナリオ 22 自体には `fbb_layout.json` は存在せず、CLI バッチ回帰テストとして動作します。図中の **Actuator Cockpit Pane** および **1kHz Deterministic Jitter Meter** は、`P02_robot_amr_ros2` 向けの将来構想ロードマップです（[README.md](README.md#L81) / [README.md](README.md#L132-L139) 参照）。
 
 ---
 
@@ -68,25 +71,25 @@ graph TD
 ### エクスポートされる Command / State インターフェース
 | インターフェース名 | 種別 | 単位 | 役割 |
 | :--- | :--- | :--- | :--- |
-| `joint_left/velocity` | Command | ticks/s (PWM -1000〜+1000) | 左車輪モータへの指令速度（PWM Duty換算） |
-| `joint_right/velocity` | Command | ticks/s (PWM -1000〜+1000) | 右車輪モータへの指令速度（PWM Duty換算） |
-| `joint_left/position` | State | ticks | 左車輪エンコーダ積算パルス位置 |
-| `joint_right/position` | State | ticks | 右車輪エンコーダ積算パルス位置 |
-| `joint_left/velocity` | State | ticks/s | 1ms 差分から算出された左車輪角速度 |
-| `joint_right/velocity` | State | ticks/s | 1ms 差分から算出された右車輪角速度 |
+| `left_wheel_joint/velocity` | Command | ticks/s (PWM -1000〜+1000) | 左車輪モータへの指令速度（PWM Duty換算） |
+| `right_wheel_joint/velocity` | Command | ticks/s (PWM -1000〜+1000) | 右車輪モータへの指令速度（PWM Duty換算） |
+| `left_wheel_joint/position` | State | ticks | 左車輪エンコーダ積算パルス位置 |
+| `left_wheel_joint/velocity` | State | ticks/s | 1ms 差分から算出された左車輪角速度 |
+| `right_wheel_joint/position` | State | ticks | 右車輪エンコーダ積算パルス位置 |
+| `right_wheel_joint/velocity` | State | ticks/s | 1ms 差分から算出された右車輪角速度 |
 
 ### DTS MMIO レジスタマップ契約 (`/dev/uio0`)
 [config.dts](config.dts) で定義されている物理アドレス `0x40000000` のレジスタ配置：
 
 | オフセット | レジスタ名 | 属性 | ビット幅 | ビットフィールド定義 & 仕様 |
 | :--- | :--- | :---: | :---: | :--- |
-| `0x00` | `STATUS` | RO | 32 | **Bit 0**: `RUNNING`, **Bit 1**: `IRQ_ACTIVE`, **Bit 2**: `ESTOP_STATE` |
-| `0x04` | `LEFT_ENCODER` | RO | 32 | 左車輪 32-bit QEI インクリメンタルエンコーダ現在値 |
-| `0x08` | `RIGHT_ENCODER`| RO | 32 | 右車輪 32-bit QEI インクリメンタルエンコーダ現在値 |
-| `0x0C` | `INT_ACK` | WO | 32 | Write 1 で FPGA 側の割り込みアサートをクリア |
-| `0x10` | `CONTROL` | RW | 32 | **Bit 0**: `RUN`, **Bit 1**: `ESTOP_TRIGGER`, **Bit 2**: `ENC_RESET`, **Bit 3**: `TEST_LOAD` |
-| `0x14` | `LEFT_PWM` | RW | 32 | 左車輪 16-bit 符号付き PWM Duty (-1000 〜 +1000) |
-| `0x18` | `RIGHT_PWM` | RW | 32 | 右車輪 16-bit 符号付き PWM Duty (-1000 〜 +1000) |
+| `0x00` | `STATUS` | RO | 32 | **Bit 0**: `FAULT / ESTOP`, **Bit 1**: `ENABLED`, **Bit 2**: `IRQ_PENDING` ([vfpga_top.v:L25](vfpga_top.v#L25), [L92-L96](vfpga_top.v#L92-L96), [L104](vfpga_top.v#L104)) |
+| `0x04` | `LEFT_ENCODER` | RO | 32 | 左車輪 32-bit QEI インクリメンタルエンコーダ現在値（`CONTROL[3]=1` 時のみプリロード書込可） |
+| `0x08` | `RIGHT_ENCODER`| RO | 32 | 右車輪 32-bit QEI インクリメンタルエンコーダ現在値（`CONTROL[3]=1` 時のみプリロード書込可） |
+| `0x0C` | `INT_ACK` | WO | 32 | `bit[0]` に 1 を書き込むと `STATUS[2]` (`IRQ_PENDING`) および `irq_out` をクリア |
+| `0x10` | `CONTROL` | RW | 32 | **Bit 0**: `RUN`, **Bit 1**: `ESTOP`, **Bit 2**: `RESET`, **Bit 3**: `TEST_LOAD` |
+| `0x14` | `LEFT_PWM` | RW | 32 | 左車輪 符号付き PWM Duty (-1000 〜 +1000、下位16bit使用) |
+| `0x18` | `RIGHT_PWM` | RW | 32 | 右車輪 符号付き PWM Duty (-1000 〜 +1000、下位16bit使用) |
 | `0x1C` | `CYCLE_CNT` | RO | 32 | 1kHz 周期ごとに自動インクリメントされるハードウェア周期カウンタ |
 
 ---
@@ -142,8 +145,8 @@ hw.write(current_time, period);
    - `(raw_left - prev_raw_left_)` を符号なし32bitで減算した後に `static_cast<int32_t>` でキャストすることで、2の補数のオーバーフロー特性を利用して差分（$\Delta = +1$ など）を正しく正規化しています。
 2. **Criterion 2: 指令変更後のセトリング（安定待ち）ステップ ([main.cpp:L106-L108](main.cpp#L106-L108))**:
    - 指令値を0にした直後、1ステップだけ `read()` / `write()` を空回ししてパイプライン遅延を逃がしてから停止判定を行っています。FPGA のクロック同期やバス転送に存在する「1サイクル遅延」を考慮した設計です。
-3. **Criterion 3: ハードウェア E-STOP による物理遮断 ([uio_robot_hardware.cpp:L136-L139](uio_robot_hardware.cpp#L136-L139))**:
-   - ソフトウェア的に PWM 指令を 0 にするだけでなく、FPGA 側の `CONTROL` レジスタのビットを操作してハードウェア側でゲートドライバ出力を 0V に強制クランプします。
+3. **Criterion 3: ハードウェア E-STOP による物理遮断 ([uio_robot_hardware.cpp:L145-L154](uio_robot_hardware.cpp#L145-L154), [vfpga_top.v:L89-L93](vfpga_top.v#L89-L93))**:
+   - ソフトウェア側のガード（[uio_robot_hardware.cpp:L136-L139](uio_robot_hardware.cpp#L136-L139)）に加えて、`trigger_estop()` で FPGA 側の `CONTROL[1]`（`ESTOP`）ビットを操作し、ハードウェア側で PWM 出力を強制 0 へクランプします。
 
 ---
 

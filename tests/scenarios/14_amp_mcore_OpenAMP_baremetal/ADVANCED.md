@@ -12,10 +12,10 @@ graph TD
         App["main.c (/dev/rpmsg0 write/read)"]
     end
 
-    subgraph "Shared Memory (0x3ee00000 / 160KB)"
-        Vring0["vring0 (A -> M TX Ring)"]
-        Vring1["vring1 (M -> A RX Ring)"]
-        Buffers["Buffer Pool (512B x 256 Buffers)"]
+    subgraph "Shared Memory (0x3ee00000 / 192KB SHM_SIZE)"
+        Vring0["vring0 (M -> A TX Ring / svq)"]
+        Vring1["vring1 (A -> M RX Ring / rvq)"]
+        Buffers["Buffer Pool (512B x 256 Buffers = 128KB)"]
     end
 
     subgraph "M-Core (Baremetal Firmware)"
@@ -34,8 +34,8 @@ graph TD
 ## 2. OpenAMP / RPMsg の通信手順
 
 1. **エンドポイントの作成 (`rpmsg_create_ept`)**:
-   Mコア側で特定のサービス名（例: `"rpmsg-openamp-demo-channel"`）をバインド。
+   Mコア側（[mcore_baremetal.c](mcore_baremetal.c#L200)）でサービス名 `"rpmsg-openamp-demo-channel"` をバインドし、`vring0`（`0x3ee00000`, `notifyid=100`）を送信キュー（`rvdev.svq`: M -> A）、`vring1`（`0x3ee04000`, `notifyid=101`）を受信キュー（`rvdev.rvq`: A -> M）として構成します。
 2. **共有メモリ (vring) へのパケット配置**:
-   Aコアが `/dev/rpmsg0` へ `write()` すると、vring 内の空きバッファにメッセージがコピーされ、ヘッドインデックスが更新される。
-3. **IPI（コア間割り込み）Kick**:
-   Aコアから Mコアへ割り込みが入り、Mコア側コールバック関数が起動してメッセージを受信・エコーバック返信。
+   Aコアが `/dev/rpmsg0` へ `write()` すると、A -> M 方向である `vring1`（`rvq`）と共有バッファプール（`0x3ee08000`）にメッセージが書き込まれ、インデックスが更新されます。
+3. **IPI（コア間割り込み）Kick とエコーバック返信**:
+   Aコアから `SIGUSR1`（仮想 IPI）を受信すると、メインループが `rproc_virtio_notified(rvdev.vdev, 101)`（`vring1`: A -> M）を呼び出し、受信コールバック `demo_ept_cb` が起動します。Mコアは `rpmsg_send` により `vring0`（`svq`: M -> A）へ返信メッセージを書き込み、`virtio_notify` で仮想 IPI レジスタ（`0x3ee2c000`, オフセット `0x2c000`）に書き込んで Aコアへ通知します。

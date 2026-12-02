@@ -31,9 +31,9 @@ graph TD
 ## 2. PAC による型安全なレジスタアクセス
 
 ```rust
-let dp = Peripherals::take().unwrap();
+let dp = fbb_pac::Peripherals::take().unwrap();
 // 生ポインタではなく型安全な Register<T> でアクセス
-dp.vfpga_reg.cmd.write(0x1);
-let status = dp.vfpga_reg.status.read();
+dp.vfpga.cmd.write(0x1);
+let status = dp.vfpga.status.read();
 ```
 DTS から自動生成された `fbb_pac.rs` により、アドレスの直打ちやポインタ演算ミスをコンパイル時に完全に排除します。

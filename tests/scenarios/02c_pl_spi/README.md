@@ -12,14 +12,17 @@
 
 1. **AXI-Lite 接続のカスタム SPI コントローラ (PL/RTL)**
    - `tests/scenarios/02c_pl_spi/vfpga_top.v` にて記述。
-   - アドレス `0x40000000` 付近に `REG_SPI_TX`, `REG_SPI_RX`, `REG_SPI_CTRL`, `REG_SPI_STATUS` レジスタを実装。
-   - クロック分周とステートマシンにより、`pl_spi_sclk`, `pl_spi_mosi`, `pl_spi_cs_n`, `pl_spi_miso` ピンを直接ドライブします。
+   - ベースアドレス `0x40000000`（`/dev/uio0`）に `REG_SPI_TX` (`0x00`), `REG_SPI_RX` (`0x04`), `REG_SPI_CTRL` (`0x08`), `REG_SPI_STATUS` (`0x0c`) レジスタを実装。
+   - クロック分周とステートマシンにより、出力ピン `pl_spi_sclk`, `pl_spi_mosi`, `pl_spi_cs_n` を直接ドライブし、入力ピン `pl_spi_miso` をサンプリングします。
 2. **透過的レジスタ同期**
    - ファームウェア (`main.cpp`) は、通常の UIO デバイス `/dev/uio0` をオープンして `mmap` し、直接物理メモリレジスタを叩くようにコーディングされています。
    - `libfpgashim.so` のシステムコールフックと、`vfpga_sim` の同期エンジンにより、メモリへの書き込みが瞬時に Verilator 内の RTL レジスタに反映され、クロックが進みます。
 3. **PlSpiBridge によるシリアル物理ピン ➔ UNIXドメインソケット変換**
    - シミュレータ (`vfpga_sim`) 内部の `PlSpiBridge` が、RTL の SPI ピンのトグル（SCLK 立ち上がり/立ち下がり、CSアサート）をピン単位で監視します。
    - 8ビット単位（3バイトパディング形式）で蓄積した全二重シリアルバイトデータを、ソケット `/tmp/fbb_spi_b1_c0` を介して外部プロセス `fbb_spi_adc` と双方向同期通信します。
+4. **ダッシュボード可視化・対話用の補助ペリフェラル (`vfpga_gpio` / `uart2`)**
+   - **`vfpga_gpio` (`/dev/uio1` @ `0x40002000`)**: `config.gtr` で `DATA @ 0x00`, `TRI @ 0x04` が定義されており、`vfpga_top.v` の `l_pins_o[7:0]`（`[0]`: `pl_spi_sclk`, `[1]`: `pl_spi_mosi`, `[2]`: `pl_spi_cs_n`, `[3]`: `pl_spi_miso`, `[7:4]`: FSM `state`）を通じてダッシュボードの `gpioPanel` にピン状態とステートを表示します。
+   - **`uart2` (`/dev/ttyUL0` @ `0x40003000`)**: `VFPGA_INTERACTIVE` モード時に `main.cpp` がオープンし、ADC CH0 の変化ログをダッシュボードの UART ターミナルへ出力します。
 
 ---
 
@@ -28,21 +31,25 @@
 ```mermaid
 graph TD
     subgraph A_Core["A Core (Master Application)"]
-        App[test_bin / main.cpp] -->|Read/Write REG_SPI_xxx| Shim[libfpgashim.so]
+        App["test_bin / main.cpp"] -->|Read/Write REG_SPI_xxx| Shim["libfpgashim.so"]
+        App -.->|"VFPGA_INTERACTIVE: open /dev/ttyUL0"| UART["uart2 (/dev/ttyUL0 @ 0x40003000)"]
     end
 
     subgraph SHM_Layer["Shared Memory (Virtual AXI registers)"]
-        Shim -->|mmap redirect| SHM["/tmp/uio (Shared Memory File)"]
+        Shim -->|mmap redirect| SHM["/tmp/pl_spi_ctrl (Shared Memory File)"]
     end
 
     subgraph Sim_Engine["RTL Simulation Engine (vfpga_sim)"]
         SHM <-->|Register Syncer| RTL["Verilog SPI Controller (vfpga_top.v)"]
         RTL -->|Pin Toggle: SCLK, MOSI, CS_N| Bridge["PlSpiBridge (sim_main.cpp)"]
-        Bridge -->|Pin Output: MISO| RTL
+        Bridge -->|Pin Input: MISO| RTL
+        RTL -->|"l_pins_o[7:0] (SPI Pins & FSM State)"| GPIO["vfpga_gpio (/dev/uio1 @ 0x40002000)"]
     end
 
-    subgraph Peripherals["F-BB Peripheral Simulation"]
+    subgraph Peripherals["F-BB Peripheral & Dashboard"]
         Bridge <-->|UNIX Domain Socket: /tmp/fbb_spi_b1_c0| ADC["Virtual SPI ADC (fbb_spi_adc)"]
+        GPIO -.->|"DATA @ 0x00 / TRI @ 0x04"| DashGPIO["Dashboard gpioPanel"]
+        UART -.->|/dev/ttyUL0| DashUART["Dashboard uartTerminal"]
     end
 ```
 

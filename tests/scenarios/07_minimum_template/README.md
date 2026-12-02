@@ -9,9 +9,11 @@
     - 必要に応じて `addr`, `w_data`, `w_en`, `r_data` ポートを追加してバス通信を実装してください。
 - **config.dts**: 仮想ボードの定義ファイル（Device Tree Source）です。
     - `generic-uio` を用いたレジスタアクセス設定が含まれています。
+- **config.gtr**: レジスタマップや F-BB 拡張定義を記述する DTS オーバーレイファイルです（[config.gtr](config.gtr#L1-L9)）。
+    - `config.dts` をインクルードしており、独自 FPGA レジスタを追加する際の記述例がコメントとして含まれています。
 - **main.c**: テスト用のファームウェア（C言語）です。
     - シミュレーションを実行し、波形を生成するための最小限のコードが含まれています。
-- **Makefile**: ファームウェアのビルド設定です。
+- **CMakeLists.txt**: ファームウェア（`test_bin`）のビルド設定です（[CMakeLists.txt](CMakeLists.txt#L1-L6)）。
 - **run.sh**: このシナリオを即座に実行するためのショートカットスクリプトです。
 
 ## 使い方 (Usage)

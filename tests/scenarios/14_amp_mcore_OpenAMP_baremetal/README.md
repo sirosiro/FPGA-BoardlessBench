@@ -20,7 +20,7 @@ OpenAMPは、両方のコアから見える「共有メモリ（vring）」を�
 ```mermaid
 flowchart LR
     subgraph A_Core ["Aコア (Linux: main.c)"]
-        Client["「Hello OpenAMP!」と送信\n(write /dev/rpmsg0)"]
+        Client["「Hello OpenAMP from A-Core!」と送信\n(write /dev/rpmsg0)"]
     end
 
     subgraph SHM ["共有メモリ (OpenAMP vring)"]
@@ -28,7 +28,7 @@ flowchart LR
     end
 
     subgraph M_Core ["Mコア (OpenAMP FW)"]
-        Server["メッセージを受信し、\n「Echo: Hello OpenAMP!」と返信"]
+        Server["メッセージを受信し、\n「[Baremetal Echo] ...」と返信"]
     end
 
     Client -->|"手紙を置く"| Ring
@@ -46,9 +46,9 @@ flowchart LR
 1. **RPMsgデバイスを開く (`/dev/rpmsg0`)**
    - Linux標準のキャラクタデバイスとしてRPMsgエンドポイントをオープンします。
 2. **メッセージを送信する (`write`)**
-   - `write(fd, "Hello OpenAMP!", 14);` で共有メモリ経由でマイコンへ手紙を送ります。
+   - `write(fd, msg, strlen(msg));`（`msg = "Hello OpenAMP from A-Core!"`）で共有メモリ経由でマイコンへメッセージを送ります。
 3. **マイコンからの返信を受け取る (`read`)**
-   - マイコンが受信コールバックでエコーバックを作成し、`read(fd, buf, sizeof(buf));` で返信を受け取ります。
+   - マイコンが受信コールバックでエコーバックを作成し、`read(fd, buf, sizeof(buf) - 1);` で返信を受け取ります。
 
 ---
 
@@ -62,14 +62,15 @@ flowchart LR
 
 **期待される出力例：**
 ```text
-=== Scenario 14: OpenAMP RPMsg Echo Test Start ===
-[A-Core] Opening /dev/rpmsg0...
-[A-Core] Sending message: "Hello OpenAMP from Linux!"
-[M-Core] RPMsg Endpoint received message: "Hello OpenAMP from Linux!"
-[M-Core] Echoing back to A-Core...
-[A-Core] Received Echo: "Echo: Hello OpenAMP from Linux!"
-[A-Core] SUCCESS: Bi-directional RPMsg communication verified!
-=== Scenario 14 Test Result: SUCCESS ===
+[A-Core App] Opening /dev/rpmsg0...
+[A-Core App] Successfully opened /dev/rpmsg0 (fd: 3)
+[A-Core App] Sending message: 'Hello OpenAMP from A-Core!'
+[A-Core App] Reading echo response...
+[M-Core] Received message: 'Hello OpenAMP from A-Core!'
+[M-Core] Sending reply: '[Baremetal Echo] Hello OpenAMP from A-Core!'
+[M-Core] Sent reply successfully
+[A-Core App] Received response: '[Baremetal Echo] Hello OpenAMP from A-Core!'
+[A-Core App] Verification SUCCESS!
 ```
 
 ---

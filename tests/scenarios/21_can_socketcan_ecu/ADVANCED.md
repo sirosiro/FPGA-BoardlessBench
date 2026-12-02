@@ -40,8 +40,9 @@ graph TD
 ## 2. CAN メッセージ仕様 & OBD-II PID 定義
 
 ### テレメトリパケット (常時 25Hz ブロードキャスト)
-- **ID `0x100`**: Vehicle Speed (`Byte 0`: km/h), Engine RPM (`Byte 1-2`: Big-Endian)
-- **ID `0x101`**: Coolant Temp (`Byte 0`: °C - 40), Battery Voltage (`Byte 1-2`: mV)
+- **ID `0x100`**: Vehicle Speed (`Byte 0`: km/h), `Byte 1`: `0x00`（予約）, Engine RPM (`Byte 2-3`: Big-Endian), `Byte 4-7`: ギア・サイクルカウンタ等 ([main.c:L128-L135](main.c#L128-L135))
+- **ID `0x101`**: Coolant Temp (`Byte 0`: 生の摂氏温度 °C、例: `88` = 88°C), Battery Voltage (`Byte 1-2`: mV, Big-Endian) ([main.c:L39](main.c#L39), [L143-L145](main.c#L143-L145))
+  - ※ 水温への `+40` オフセット（`temp + 40`、デコード時は `A - 40`）は、テレメトリ `0x101` ではなく OBD-II 診断（Mode 01 PID `0x05`）応答の [main.c:L185](main.c#L185) のみで適用されます。
 
 ### OBD-II 診断プロトコル (Request: `0x7DF`, Response: `0x7E8`)
 - **Mode 01 PID 0D (Vehicle Speed)**:
@@ -50,6 +51,9 @@ graph TD
 - **Mode 01 PID 0C (Engine RPM)**:
   - Request: `0x7DF [02 01 0C 00 00 00 00 00]`
   - Response: `0x7E8 [04 41 0C <RPM_High> <RPM_Low> 00 00 00]` (RPM = $(\text{Raw}) / 4$)
+- **Mode 01 PID 05 (Coolant Temp, ECU応答実装)**:
+  - Request: `0x7DF [02 01 05 00 00 00 00 00]`
+  - Response: `0x7E8 [03 41 05 <Temp+40> 00 00 00 00]` (°C = `A - 40`, [main.c:L182-L185](main.c#L182-L185))
 
 
 ## 3. CANプロトコルにおける特徴的な実装パターン

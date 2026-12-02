@@ -18,11 +18,13 @@ apt update && apt install -y libegl1-mesa-dev libgles2-mesa-dev
 ```
 
 > [!NOTE]
-> **EGL/OpenGL ES のソフトウェアフォールバックについて**
-> 物理的な GPU ハードウェアやディスプレイ表示（X11/Wayland等）を持たないコンテナやシミュレータのホスト環境では、GPU を用いた EGL 初期化が失敗します。
-> これを回避するため、ホスト上では環境変数 `FORCE_MESA_FALLBACK=1` を設定し、Mesa のサーフェスレス・ソフトウェアレンダラー（`llvmpipe`）に強制的にフォールバックさせる必要があります。
+> **EGL/OpenGL ES のソフトウェアフォールバックとホスト表示ダンプについて**
+> 物理的な GPU ハードウェアやディスプレイ表示（X11/Wayland等）を持たないコンテナやシミュレータのホスト環境では、GPU を用いた EGL 初期化や実機 DRM/KMS 出力が失敗します。
+> これを回避するため、ホスト上では以下の環境変数を設定する必要があります：
+> - `FORCE_MESA_FALLBACK=1`: Mesa のサーフェスレス・ソフトウェアレンダラー（`llvmpipe`）にフォールバックさせます。
+> - `FORCE_HOST_DISPLAY=1`: `HalFactory::createDisplaySink()` で実機向け `ImxDisplaySink` の代わりにダッシュボードプレビュー用の `HostDisplaySink`（ファイルダンプ出力）を選択させます。
 >
-> 付属の `run.sh` スクリプトを使用する場合は、この環境変数が自動的に設定（`export FORCE_MESA_FALLBACK=1`）されるようになっています。手動でバイナリ（`test_bin`）を直接起動する場合は、事前に環境変数を設定してください。
+> 付属の `run.sh` スクリプトを使用する場合は、これら2つの環境変数が自動的に設定（`export FORCE_MESA_FALLBACK=1`、`export FORCE_HOST_DISPLAY=1`）されるようになっています。手動でバイナリ（`test_bin`）を直接起動する場合は、事前に両方の環境変数を設定してください。
 
 
 ### 2. 実行手順 (Run Steps)
@@ -76,14 +78,17 @@ i.MX95（NXP）とZynq（Xilinx / F-BBデフォルト）では、GPIOピンの�
 F-BBの設計哲学である**「シミュレーションと実機で完全に同一のバイナリを動かす（透過性）」**を維持するため、ソフトウェア側には一切の変更（`#ifdef SIMULATION`等のマクロ分岐含む）を加えずに解決する必要があります。
 
 ### 3. ダッシュボードでの極性反転対応（INV_TRI）による解決
-本環境では、実機レジスタ構成のみで極性の違いを吸収するため、DTSでの論理マッピング機能とダッシュボードの汎用反転ロジックを組み合わせて解決します。
+本環境では、実機レジスタ構成のみで極性の違いを吸収するため、GTR（レジスタマッピング定義）での論理マッピング機能とダッシュボードの汎用反転ロジックを組み合わせて解決します。
 
-* **DTSでの論理マッピングの定義:**  
-  [imx95_config.dts](imx95_config.dts) では `PDOR(DATA_OUT) @ 0x00`, `PDIR(DATA_IN) @ 0x04`, `PDDR(INV_TRI) @ 0x08`、[imx8mp_config.dts](imx8mp_config.dts) では `DR(DATA) @ 0x00`, `GDIR(INV_TRI) @ 0x04` のように、入出力が分離したデータレジスタの論理名（`DATA_OUT`/`DATA_IN`）および方向レジスタの論理名（**`INV_TRI`**：Inverted TRI / 反転方向レジスタ）としてマッピングします。
+* **GTRでの論理マッピングの定義:**  
+  （`.dts` ファイルには `registers` プロパティはなく、レジスタマッピングは `.gtr` ファイルで定義されます。）[imx95_config.gtr](imx95_config.gtr) では `PDOR(DATA_OUT) @ 0x00`, `PDIR(DATA_IN) @ 0x04`, `PDDR(INV_TRI) @ 0x08`、[imx8mp_config.gtr](imx8mp_config.gtr) では `DR(DATA) @ 0x00`, `GDIR(INV_TRI) @ 0x04` のように、データレジスタの論理名（`DATA` / `DATA_OUT` / `DATA_IN`）および方向レジスタの論理名（**`INV_TRI`**：Inverted TRI / 反転方向レジスタ）としてマッピングします。
 * **ダッシュボード側の自動極性反転:**  
   Webダッシュボード（`GpioPanel.jsx`）は、方向レジスタの論理名が `INV`（Inverted）を含む場合、SoC依存コードを一切持たずに汎用的な極性反転型の方向レジスタ（`INV_TRI`）として扱い、極性を反転（`0` = 出力/LED、`1` = 入力/スイッチ）して判定します。
-* **RTLとHALの整合性:**  
-  [vfpga_top.v](vfpga_top.v) などのRTL層では、シミュレーション専用の仮想アドレスや極性反転の追加処理は不要になり、単に実機の方向レジスタ（`GDIR`/`PDDR`）に設定された元の状態をそのまま返します。これにより、C++ HAL側のレジスタ読み戻し検証（Read-Modify-Write）の整合性も完全に維持されます。
+* **RTLとHALの整合性およびアドレスマッピングの注意点:**  
+  [vfpga_top.v](vfpga_top.v) では、i.MX95（ベース `0x47400000`）と i.MX 8M Plus（ベース `0x30200000`）の両方に対して共通のレジスタ配置を採用しており、オフセット `0x00` を `DR`（`PDOR`）、オフセット `0x04` を `PDIR`（入力データ）、オフセット `0x08` を `GDIR`（`PDDR` / 方向レジスタ）に割り当てています（[vfpga_top.v](vfpga_top.v#L36-L40), [vfpga_top.v](vfpga_top.v#L50-L54)）。
+  * **i.MX95 (`Imx95RgpioController`)**: [hal/imx_hal.cpp](hal/imx_hal.cpp#L507-L514) で `PDOR @ 0x00` (`shm[0]`), `PDIR @ 0x04` (`shm[1]`), `PDDR @ 0x08` (`shm[2]`) を参照しており、[imx95_config.gtr](imx95_config.gtr) および [vfpga_top.v](vfpga_top.v) のマッピングと一致します。
+  * **i.MX 8M Plus (`Imx8mpGpioController`)**: [hal/imx_hal.cpp](hal/imx_hal.cpp#L498-L505) と [imx8mp_config.gtr](imx8mp_config.gtr#L5-L7) では `GDIR(INV_TRI)` をオフセット `0x04`（`shm[1]`）として定義していますが、共有RTLである [vfpga_top.v](vfpga_top.v#L38-L40) 側では `32'h30200004`（`0x04`）が `PDIR`、`32'h30200008`（`0x08`）が `GDIR` に割り当てられている点に注意してください。
+  * **HAL によるピン方向設定**: `IGpioController`（[hal/imx_hal.hpp](hal/imx_hal.hpp#L20-L46)）には個別の `setPinDirection()` のようなメソッドはなく、`HalFactory::createGpioController(soc_type, pin_config)` から呼ばれる `GpioControllerBase::init()`（[hal/imx_hal.cpp](hal/imx_hal.cpp#L306-L343)）が初期化時に方向レジスタを一括設定します。
 
 ```mermaid
 sequenceDiagram
@@ -93,13 +98,13 @@ sequenceDiagram
     participant RTL as vfpga_top.v (RTL)
     participant Dash as Web Dashboard
 
-    Note over App: setPinDirection(i, true)<br/>Write 1 (Output) to GDIR (0x04)
-    App->>SHM: Write 1 to shm[1] (GDIR)
+    Note over App: HalFactory::createGpioController(soc_type, pin_config)<br/>-> GpioControllerBase::init()<br/>Write 1 (Output) to PDDR (0x08) on i.MX95<br/>(Imx8mpGpioController writes GDIR at 0x04)
+    App->>SHM: Write 1 to shm[2] (PDDR @ 0x08; shm[1] on i.MX8MP)
     SHM->>Sim: Update detected
-    Sim->>RTL: Write GDIR = 1
+    Sim->>RTL: Write GDIR = 1 (0x47400008 / 0x30200008; 0x04 is PDIR in RTL)
     
     Note over Dash: Detects INV_TRI register<br/>Applies inversion: 1 = Output
-    Dash->>SHM: Read shm[1] (INV_TRI)
+    Dash->>SHM: Read INV_TRI (shm[2] on i.MX95 / shm[1] on i.MX8MP)
     SHM-->>Dash: Read 1 (Output)
     Note over Dash: Renders Pin as LED!
 ```

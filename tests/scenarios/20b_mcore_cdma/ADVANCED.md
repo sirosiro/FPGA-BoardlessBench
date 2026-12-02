@@ -8,25 +8,38 @@
 
 ```mermaid
 flowchart TD
-    subgraph A_Core["A-Core (Linux)"]
-        Host["main.c (remoteproc 管理)"]
+    subgraph A_Core["A-Core (Linux) / Runner"]
+        Runner["run.sh (remoteproc0 ライフサイクル管理 & バッチ起動)"]
+        Host["main.c (対話モード時の GPIO 0x40001000 初期化・待機)"]
     end
 
     subgraph M_Core["M-Core (Real-time Firmware)"]
-        FW["mcore_cdma.c (Direct CDMA Controller)"]
+        FW["mcore_cdma.c (SA/DA設定・アライメント検査・memcpy・BTT記録)"]
     end
 
     subgraph Hardware["FPGA / Shared Memory"]
-        CDMA["AXI CDMA Controller (0x40002000)"]
+        CDMA["AXI CDMA Registers (0x40002000)"]
         SRC["Source Memory (0x40000000)"]
         DST["Destination Memory (0x40003000)"]
     end
 
-    Host -->|"Boot M-Core"| FW
-    FW -->|"Write BTT / Direct Control"| CDMA
-    CDMA -->|"Hardware DMA Copy"| SRC
+    Runner -->|"remoteproc0 start / --batch 実行"| FW
+    Runner -.->|"対話モード (VFPGA_INTERACTIVE=1)"| Host
+    FW -->|"CDMASR/SA/DA/BTT 読み書き"| CDMA
+    FW -->|"memcpy 同期コピー (L61-L69)"| SRC
     SRC --> DST
 ```
+
+### 実装上の役割分担と処理フロー（コード準拠）
+- **`run.sh` による `remoteproc0` 制御と起動** ([run.sh:L10-L31](run.sh#L10-L31)):
+  - `mcore_cdma.elf` を `/lib/firmware/` へコピーし、`/sys/class/remoteproc/remoteproc0/{firmware,state}` を操作して Mコアの起動・停止を行います。
+  - バッチモードでは `test_bin`（`main.c`）を実行せず、`./mcore_cdma.elf --batch` を直接実行します（[run.sh:L26](run.sh#L26)）。
+- **`main.c` の実際の処理** ([main.c:L19-L61](main.c#L19-L61)):
+  - `remoteproc` へのアクセスは行わず、`GPIO_BASE_ADDR`（`0x40001000`）を `mmap` して `gpio[1] = 0xFFFFFFFF`（全ピン入力設定）を書き込んだ後、バッチモードでは即終了、対話モード（`VFPGA_INTERACTIVE=1`）ではループ待機します。
+- **`mcore_cdma.c` (`execute_mcore_cdma_transfer()`) の転送実装** ([mcore_cdma.c:L41-L80](mcore_cdma.c#L41-L80)):
+  - `CDMASR` を `CDMASR_IDLE` にリセットし、`SA`・`DA` を設定した上で 4 バイト境界のアライメントを検査します（[L43-L51](mcore_cdma.c#L43-L51)）。不正アライメント時は `CDMASR_DMADEC_ERR` をセットして即座にリターンし、`memcpy` および `CDMA_BTT_OFFSET` 書き込みは実行しません。
+  - 正常時はキャッシュメンテナンス（`__builtin___clear_cache`）を前後に行いながら C コード側で `memcpy(dst_buf, src_buf, ...)` を実行し、`CDMASR` を直接更新（`btt > alloc_size` の場合は `alloc_size` で切り詰めて `CDMASR_IDLE | CDMASR_OVERRUN_ERR` をセット）します（[L58-L76](mcore_cdma.c#L58-L76)）。
+  - 最後に `cdma[CDMA_BTT_OFFSET / 4] = btt;` を書き込みます（[L79](mcore_cdma.c#L79)）。なお、本シナリオには BTT 書き込みをフックするハードウェア／C-Shim 側の自動転送機構や、Mコアから Aコアへの転送完了通知機構は実装されていません。
 
 ---
 

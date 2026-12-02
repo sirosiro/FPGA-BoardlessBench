@@ -68,16 +68,25 @@ flowchart LR
 
 **期待される出力例：**
 ```text
-=== Scenario 02b: Multi SPI Device Demo Start ===
-[App] Step 1: Querying Winbond W25Q128 Flash JEDEC ID on /dev/spidev0.0...
-[App] SUCCESS: JEDEC ID matches Winbond W25Q128!
-[App] Step 2: Reading ADC Channel 0 on /dev/spidev0.1...
-[App] ADC Ch0 Raw: 2048, Scaled Voltage: 1.65 V
-=== Scenario 02b Test Result: SUCCESS ===
+[SPI Test] Starting SPI multi-device verification...
+[SPI Test] 1. Opening SPI Flash (/dev/spidev0.0)...
+[SPI Test] Read JEDEC ID...
+[SPI Test] JEDEC ID: Manuf=0xEF, Type=0x40, Capacity=0x18
+[SPI Test] Status Reg 1 (Before WEL): 0x00
+[SPI Test] Status Reg 1 (After WEL): 0x02
+[SPI Test] Erasing sector at 0x001000...
+[SPI Test] Page Program at 0x001000...
+[SPI Test] Reading back written data...
+[SPI Test] Read Back: 0xDE 0xAD 0xBE 0xEF
+[SPI Test] SPI Flash tests passed.
+[SPI Test] 2. Opening SPI ADC (/dev/spidev0.1)...
+[SPI Test] ADC Channel 0 Raw Digital Value: 2048 (expected 2048)
+[SPI Test] SPI ADC tests passed.
+[SPI Test] ALL SPI TESTS COMPLETED SUCCESSFULLY!
 ```
 
 > **Webダッシュボードで電圧を変えてみよう！**  
-> プロジェクトルートから `./start_lab.sh tests/scenarios/02b_multi_spi/` を実行し、ブラウザ（http://localhost:8080）を開くと、画面上の **電圧スライダー** を動かすことで、C言語プログラムが読み取るADC電圧値をリアルタイムに変化させることができます！
+> プロジェクトルートから `./start_lab.sh tests/scenarios/02b_multi_spi/` を実行し、ブラウザ（http://localhost:8080）を開くと、インタラクティブモード（`VFPGA_INTERACTIVE`）で動作します。画面上の **電圧スライダー**（MCP3208 パネル）を動かすと、`main.cpp` が CH0〜CH7 を周期読み出しして電圧換算値を **「UART: serial」**（`/dev/ttyPS1`）に出力し、同時に仮想FPGAレジスタ（`/dev/uio0` の `REG_ADC_CH0`〜`REG_ADC_CH7`）を更新するため **「Registers」** や **「Tracer」** でも変化を確認できます！
 
 ---
 
@@ -85,12 +94,16 @@ flowchart LR
 
 理解を深めるために、コードを1箇所だけ変えてみましょう。
 
-- **実験:** [main.cpp](main.cpp#L180) の 180行目付近を見てみてください。
+- **実験1（非インタラクティブ時のチャンネル指定 & 電圧換算表示）:**  
+  [main.cpp](main.cpp#L135-L145) の 135行目付近を見てみてください。
   ```cpp
-  int raw_val = read_mcp3208_channel(fd_adc, 0); // チャンネル0を読む
+  uint8_t tx_adc[3] = {0x01, 0x80, 0x00};
+  uint8_t rx_adc[3] = {0};
+  ok = spi_transfer(adc_fd, tx_adc, rx_adc, 3);
   ```
-  このチャンネル番号 `0` を `1` や `2` に変えて、もう一度 `./run.sh` を実行してみてください。  
-  異なるADCチャンネルの電圧値を読み取る様子が確認できます！
+  `tx_adc[1]` の `0x80` が「Single-Ended・CH0」を指定するコマンド（`0x80 | (ch << 4)`）です。また、`main.cpp` の通常実行では 12bit 生値（`adc_val`）のみ表示していますが、インタラクティブモードの [main.cpp](main.cpp#L193-L197) と同様に `double voltage = (adc_val / 4095.0) * 3.3;` を計算して表示するコードを追加して `./run.sh` を実行してみてください。
+- **実験2（全8チャンネルのスキャン処理を読む）:**  
+  [main.cpp](main.cpp#L178-L186) の `VFPGA_INTERACTIVE` ループ内では、`tx_loop[0] = 0x01; tx_loop[1] = 0x80 | (ch << 4);` によって CH0〜CH7 を順番にポーリングしています。例えばループ範囲を `ch < 4` に絞るなどして、UART やレジスタモニタの表示がどう変わるか試してみましょう！
 
 ---
 

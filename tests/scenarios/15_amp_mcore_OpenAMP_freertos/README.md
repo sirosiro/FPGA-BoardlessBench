@@ -11,7 +11,7 @@
 ---
 
 ## 直感イメージ：CPUとFPGAのやり取り
-FreeRTOSの通信タスクがセマフォで起床し、Linuxからのメッセージを安全に処理してエコーバックを返します。
+FreeRTOSの通信タスク（`vOpenAmpTask`）が5ms周期でVirtIOの通知を確認し、Linuxからのメッセージを安全に処理してエコーバックを返します。（※ 実機ではIPI割り込みハンドラ＋セマフォで起床させる構成が一般的ですが、F-BBのPOSIXシミュレーション環境では安全・低負荷で動作させるため5ms周期のポーリングタスクを採用しています）
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
     end
 
     subgraph M_Core ["Mコア (FreeRTOS)"]
-        Task["OpenAMP 通信タスク\n(セマフォで安全に待機・起床)"]
+        Task["vOpenAmpTask\n(5ms周期で通知を確認)"]
     end
 
     LinuxApp -->|"メッセージ送信"| Vring
@@ -40,11 +40,11 @@ flowchart LR
 [mcore_rtos.c](mcore_rtos.c) で行っていることは、以下の3ステップです。
 
 1. **FreeRTOSのOpenAMPタスクを作成する**
-   - `xTaskCreate(prvOpenAMPTask, "OpenAMP", ...)` で通信専用タスクを立ち上げます。
-2. **コア間割り込みをセマフォで受ける**
-   - Linuxからメッセージが届くと、セマフォが解放されてタスクがスリープから目覚めます。
+   - `xTaskCreate(vOpenAmpTask, "vOpenAmpTask", 4096, NULL, 3, NULL);`（[mcore_rtos.c](mcore_rtos.c#L244)）で通信専用タスクを立ち上げます。
+2. **5ms周期でVirtIOの通知を確認する（F-BB POSIXシミュレーション構成）**
+   - `vOpenAmpTask`（[mcore_rtos.c](mcore_rtos.c#L115-L129)）は、`rproc_virtio_notified(rvdev.vdev, 101)` で受信キュー（vring 1: A -> M）をディスパッチし、`vTaskDelay(pdMS_TO_TICKS(5))` で5ms周期のポーリングを行います。（※ 実機ではハードウェアISRとセマフォで起床させる構成が一般的ですが、F-BBのPOSIXシミュレーションでは `sigusr1_handler` を用いず5ms周期タスクとしています）
 3. **エコーバックメッセージを返信する**
-   - メッセージを処理し、相手へ返信して再び安全に休止状態に入ります。
+   - 受信コールバック `demo_ept_cb`（[mcore_rtos.c](mcore_rtos.c#L87-L105)）で `[FreeRTOS Echo] ...` を付加し、`rpmsg_send` でAコアへ返信します。
 
 ---
 
@@ -58,20 +58,25 @@ flowchart LR
 
 **期待される出力例：**
 ```text
-=== Scenario 15: OpenAMP FreeRTOS Echo Test Start ===
-[A-Core] Opening /dev/rpmsg0...
-[A-Core] Sending message: "Hello OpenAMP FreeRTOS!"
-[M-Core RTOS] Received message on FreeRTOS task: "Hello OpenAMP FreeRTOS!"
-[A-Core] Received Echo: "Echo: Hello OpenAMP FreeRTOS!"
-[A-Core] SUCCESS: OpenAMP FreeRTOS communication verified!
-=== Scenario 15 Test Result: SUCCESS ===
+[A-Core App] Opening /dev/rpmsg0...
+[A-Core App] Successfully opened /dev/rpmsg0 (fd: 3)
+[A-Core App] Sending message: 'Hello OpenAMP from A-Core under FreeRTOS!'
+[A-Core App] Reading echo response...
+[M-Core] FreeRTOS firmware starting...
+[M-Core RTOS] Ready, starting FreeRTOS scheduler...
+[M-Core] OpenAMP processing task started.
+[M-Core] Received message: 'Hello OpenAMP from A-Core under FreeRTOS!'
+[M-Core] Sending reply: '[FreeRTOS Echo] Hello OpenAMP from A-Core under FreeRTOS!'
+[M-Core] Sent reply successfully
+[A-Core App] Received response: '[FreeRTOS Echo] Hello OpenAMP from A-Core under FreeRTOS!'
+[A-Core App] Verification SUCCESS!
 ```
 
 ---
 
 ## 2. ちょこっと改造チャレンジ！
 
-- **実験:** [main.c](main.c) の送信メッセージを変更して `./run.sh` を実行してみてください。FreeRTOSタスクが正確に起床して処理を行う様子が確認できます！
+- **実験:** [main.c](main.c) の送信メッセージを変更して `./run.sh` を実行してみてください。FreeRTOSタスクが正確にメッセージを受信して処理を行う様子が確認できます！
 
 ---
 
@@ -82,4 +87,4 @@ flowchart LR
 ---
 
 ## さらに詳しく知りたい方へ
-FreeRTOS環境下でのVirtIOディスパッチやセマフォ連携の詳細は、**[ADVANCED.md](ADVANCED.md)** を参照してください。
+FreeRTOS環境下でのVirtIOディスパッチやタスク構成の詳細は、**[ADVANCED.md](ADVANCED.md)** を参照してください。

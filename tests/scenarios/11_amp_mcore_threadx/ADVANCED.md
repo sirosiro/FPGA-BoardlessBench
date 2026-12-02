@@ -1,6 +1,6 @@
 # Scenario 11: Eclipse ThreadX による M コアマルチタスク制御 - 詳細設計 & アーキテクチャ解説
 
-本ドキュメントは、Eclipse ThreadX (Azure RTOS) Linux Port、スレッド間メッセージキュー (`TX_QUEUE`)、優先度継承、および Aコア（Linux）との共有レジスタコマンドプロトコルの詳細仕様書です。
+本ドキュメントは、Eclipse ThreadX (Azure RTOS) Linux Port、スレッド間メッセージキュー (`TX_QUEUE`)、バイトメモリプール (`TX_BYTE_POOL`)、および Aコア（Linux）との共有レジスタコマンドプロトコルの詳細仕様書です。
 
 ---
 
@@ -14,9 +14,9 @@ graph TD
 
     subgraph "Shared MMIO Registers"
         CMD["0x10: REG_CMD"]
-        DIN["0x14: REG_DATA_IN"]
-        DOUT["0x18: REG_DATA_OUT"]
-        STAT["0x1C: REG_STATUS"]
+        STAT["0x14: REG_STATUS"]
+        DIN["0x18: REG_DATA_IN"]
+        DOUT["0x1C: REG_DATA_OUT"]
     end
 
     subgraph "M-Core (ThreadX Firmware)"
@@ -25,12 +25,12 @@ graph TD
         T2["thread_processor (Priority: 2 / Worker)"]
     end
 
-    App -->|"Write Data & CMD=1"| DIN & CMD
+    App -->|"Write Data & CMD=0xA1"| DIN & CMD
     CMD & DIN -->|"Read CMD"| T1
     T1 -->|"ACK CMD=0 & tx_queue_send"| Queue
     Queue -->|"tx_queue_receive"| T2
     T2 -->|"Calculate * 2"| T2
-    T2 -->|"Write Result & STATUS=1"| DOUT & STAT
+    T2 -->|"Write Result & STATUS=0x01"| DOUT & STAT
     STAT & DOUT -->|"Read Result"| App
 ```
 

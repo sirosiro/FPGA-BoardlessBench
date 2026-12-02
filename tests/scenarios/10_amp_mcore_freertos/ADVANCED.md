@@ -14,9 +14,9 @@ graph TD
 
     subgraph "Shared MMIO Registers"
         CMD["0x10: REG_CMD"]
-        DIN["0x14: REG_DATA_IN"]
-        DOUT["0x18: REG_DATA_OUT"]
-        STAT["0x1C: REG_STATUS"]
+        STAT["0x14: REG_STATUS"]
+        DIN["0x18: REG_DATA_IN"]
+        DOUT["0x1C: REG_DATA_OUT"]
     end
 
     subgraph "M-Core (FreeRTOS Firmware)"
@@ -25,12 +25,12 @@ graph TD
         T2["vTaskDataProcessor (Priority: 2 / Worker)"]
     end
 
-    App -->|"Write Data & CMD=1"| DIN & CMD
+    App -->|"Write Data & CMD=0xA1"| DIN & CMD
     CMD & DIN -->|"Read CMD"| T1
     T1 -->|"ACK CMD=0 & Push Queue"| Queue
     Queue -->|"Pop Item"| T2
     T2 -->|"Calculate * 2"| T2
-    T2 -->|"Write Result & STATUS=1"| DOUT & STAT
+    T2 -->|"Write Result & STATUS=0x01"| DOUT & STAT
     STAT & DOUT -->|"Read Result"| App
 ```
 

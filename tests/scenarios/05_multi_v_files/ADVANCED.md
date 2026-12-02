@@ -45,8 +45,9 @@ F-BB のビルドシステムは、シナリオディレクトリ内に存在す
 ## 3. レジスタマップ仕様 (`config.dts`)
 
 ```text
-ベースアドレス : 0x40000000 (サイズ: 4KB)
-デバイスノード : /dev/uio0
+ベースアドレス   : 0x40000000 (サイズ: 4KB)
+DTS ラベル       : MY_MULTI_V_DEV (vfpga_device_config.h では FBB_DEV_PATH_MY_DEV)
+アクセスデバイス : /dev/mem (main.c で物理アドレスを直接 mmap)
 ```
 
 | オフセット | レジスタ名 | 属性 | 機能説明 |

@@ -43,15 +43,15 @@ flowchart LR
 
 ## 3つの基本ステップ（コードの読み方）
 
-[main.c](main.c) で行っていることは、以下の3ステップです。
+[main.c](main.c) の `execute_cdma_transfer()`（[49-88行目](main.c#L49-L88)）では、実機 AXI CDMA のレジスタ設定モデルに沿って、以下の処理を C コード内でエミュレーション実行しています（現在の実装では C-Shim による `BTT` 書込みフックや `CDMASR` のポーリング待機ループは使わず、アライメント検証・`memcpy`・`CDMASR` 更新を `CDMA_BTT_OFFSET` 書込み前に同期実行しています）。
 
-1. **転送元（SA）と転送先（DA）のアドレスをセットする**
-   - `regs[SA / 4] = 0x40000000;`（コピー元の物理アドレス）
-   - `regs[DA / 4] = 0x40003000;`（コピー先の物理アドレス）
-2. **転送サイズ（BTT）を書き込んでスタートする**
-   - `regs[BTT / 4] = 1024;` と書いた瞬間に、ハードウェアが自動的にコピーを開始します。
-3. **完了を待って結果を確認する (`CDMASR`)**
-   - ステータスレジスタ `CDMASR` の Idle ビットが 1 になるのを待ち、転送先バッファの内容が一致しているかを確認します。
+1. **転送パラメータ設定とアライメント検査 (`CDMASR`, `SA`, `DA`)**
+   - `cdma[CDMA_SR_OFFSET / 4] = CDMASR_IDLE;`、`cdma[CDMA_SA_OFFSET / 4] = sa;`（`0x40000000`）、`cdma[CDMA_DA_OFFSET / 4] = da;`（`0x40003000`）を設定します（[51-53行目](main.c#L51-L53)）。
+   - `sa` または `da` が 4 バイト境界にない場合は `cdma[CDMA_SR_OFFSET / 4] = CDMASR_DMADEC_ERR;` をセットし、`CDMA_BTT_OFFSET` を書き込まずにリターンします（[56-59行目](main.c#L56-L59)）。
+2. **キャッシュ保守・データコピーと `CDMASR` 更新**
+   - `flush_dcache_range()` 実行後、`btt > alloc_size` の場合は `alloc_size` バイトで切り捨てコピーして `CDMASR_IDLE | CDMASR_OVERRUN_ERR` をセットし、それ以外は `btt` バイトを `memcpy(dst_buf, src_buf, ...)` でコピーして `CDMASR_IDLE` をセットします（[66-77行目](main.c#L66-L77)）。続いて `invalidate_dcache_range()` を実行します（[84行目](main.c#L84)）。
+3. **転送バイト数 (`BTT`) の記録と結果検証**
+   - 最後に `cdma[CDMA_BTT_OFFSET / 4] = btt;`（[87行目](main.c#L87)）を書き込んでレジスタ状態を更新し、各テスト関数で `CDMASR` と転送先バッファの内容を検証します。
 
 ---
 
@@ -63,27 +63,49 @@ flowchart LR
 ./run.sh
 ```
 
-**期待される出力例：**
+**期待される出力例（バッチ回帰モード `./test_bin --batch`）：**
 ```text
-=== Scenario 20: AXI CDMA Memory-to-Memory Test Start ===
-[CDMA] Test 1: Normal Transfer (1024 Bytes)...
-[CDMA] Triggering transfer: SRC=0x40000000 -> DST=0x40003000, Length=1024
-[CDMA] Transfer Complete! Verifying data...
-[CDMA] SUCCESS: Destination buffer perfectly matches source buffer!
-=== Scenario 20 Test Result: SUCCESS ===
+======================================================================
+ F-BB Scenario 20: Zynq AXI CDMA Emulation Test (Batch Regression Mode)
+======================================================================
+
+----------------------------------------------------------------------
+[REPORT] Test 1: Normal AXI CDMA Memory Transfer
+----------------------------------------------------------------------
+  Result:        [PASS]
+  Registers:
+    CDMACR:      0x00000000
+    CDMASR:      0x00000002 (Idle)
+    SA:          0x40000000
+    DA:          0x40003000
+    BTT:         0x00000400 (1024 bytes)
+  Memory Map Inspection:
+    SRC[0..3]:   0xDEADBEEF 0xDEADBEF0 0xDEADBEF1 0xDEADBEF2
+    DST[0..3]:   0xDEADBEEF 0xDEADBEF0 0xDEADBEF1 0xDEADBEF2 (Data Matched)
+----------------------------------------------------------------------
+
+[REPORT] Test 2: Alignment Error Test (Unaligned SA 0x40000003) -> [PASS] (CDMASR: 0x00000040)
+[REPORT] Test 3: Buffer Underrun Test (256 B requested in 1024 B buffer) -> [PASS] (CDMASR: 0x00000002)
+[REPORT] Test 4: Buffer Overrun Test (2048 B requested for 1024 B buffer) -> [PASS] (CDMASR: 0x00000022)
+
+>>> ALL SCENARIO 20 DMA TESTS PASSED SUCCESSFULLY! <<<
 ```
 
-> **Webダッシュボードで見てみよう！**  
-> `./start_lab.sh tests/scenarios/20_dma_cdma/` を実行し、ブラウザ（http://localhost:8080）を開くと、転送前後のメモリバッファの変化やステータスレジスタの推移を視覚的に観測できます！
+> **Webダッシュボードで対話モード（GPIOトリガー）を使ってみよう！**  
+> `./start_lab.sh tests/scenarios/20_dma_cdma/` を実行すると [run.sh](run.sh#L5-L6) により `VFPGA_INTERACTIVE=1` で起動し、ブラウザ（http://localhost:8080）の **UART: serial** パネルへメニューが表示され、**GPIO / Pin Array**（`gpio0`）の Pin 0〜3 を HIGH に切り替えることで各テストを個別にトリガーできます（[main.c](main.c#L90-L102), [L300-L322](main.c#L300-L322)）：
+> - **Pin 0 (HIGH)**: Test 1 - 正常メモリ間転送 (`test_normal_transfer`)
+> - **Pin 1 (HIGH)**: Test 2 - アライメントエラー (`test_alignment_error`: `DMADecErr`)
+> - **Pin 2 (HIGH)**: Test 3 - バッファアンダーラン (`test_underrun_stale_data`: 古いデータの残存確認)
+> - **Pin 3 (HIGH)**: Test 4 - バッファオーバーラン (`test_overrun_truncation`: 1024B 切り捨て & `OVERRUN_ERR`)
 
 ---
 
 ## 2. ちょこっと改造チャレンジ！
 
-理解を深めるために、転送サイズを変えてみましょう。
+理解を深めるために、`test_normal_transfer()`（[main.c](main.c#L105-L138)）の転送バイト数 `btt` を変えて挙動の違いを確認してみましょう。現在の `test_normal_transfer()` では `alloc_size` と `memcmp` の比較長が `1024` バイトに固定されています（[111行目](main.c#L111), [119行目](main.c#L119)）。
 
-- **実験:** [main.c](main.c) の転送バイト数（`1024`）を `2048` や `512` に変更して `./run.sh` を実行してみてください。  
-  どんなサイズでも一瞬で正確にコピーされることが確認できます！
+- **実験1（オーバーラン検知の確認）:** [main.c](main.c#L111) の第4引数 `btt` のみを `1024` から `2048` に変更して `./run.sh` を実行すると、`btt > alloc_size` となり `CDMASR_OVERRUN_ERR`（Bit 5）がセットされて 1024 バイトで切り捨てコピーされます（[69-72行目](main.c#L69-L72)）。
+- **実験2（部分コピー時の不一致確認）:** 同じく `btt` のみを `512` に変更して実行すると、後半の `dst_mem[128..255]` が `0x0` のまま残るため、[119行目](main.c#L119) の 1024 バイト `memcmp` が不一致となり `[FAIL]` になることを確認できます（512 バイト転送として PASS させるには `memcmp` の比較長も `512` に合わせます）。
 
 ---
 

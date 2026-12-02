@@ -32,14 +32,25 @@ graph TD
 
 ---
 
-## 2. DTS レジスタパーミッション属性定義 (`config.dts`)
+## 2. GTR レジスタパーミッション属性定義 (`config.gtr`)
+
+`config.dts` で各ペリフェラルのデバイスノード（`vfpga_reg`: `/dev/uio0`、`vfpga_gpio`: `/dev/uio1`、`vfpga_uart`: `/dev/ttyUL0`）を定義し、[config.gtr](config.gtr#L4-L17) でレジスタごとのオフセットとアクセス権属性（`: RW` / `: RO` / `: WO`）を付与しています。
 
 ```dts
-registers = 
-    "CTRL   @ 0x00 : RW",
-    "STATUS @ 0x04 : RO",
-    "TRIG   @ 0x08 : WO",
-    "DATA   @ 0x0C : RW";
+&vfpga_reg {
+    registers = 
+            "CTRL   @ 0x00 : RW",
+            "STATUS @ 0x04 : RO",
+            "TRIG   @ 0x08 : WO";
+};
+
+&vfpga_gpio {
+    registers = 
+            "GPIO_DATA  (DATA_IN) @ 0x00 : RO",
+            "GPIO_TRI   (INV)     @ 0x04 : RW",
+            "GPIO2_DATA (DATA_IN) @ 0x08 : RO",
+            "GPIO2_TRI  (INV)     @ 0x0C : RW";
+};
 ```
 
 - **`: RO` (Read-Only)**: 読み出しのみ許可。書き込みが発生した場合 `WRITE_TO_RO` 違反をトリガー。

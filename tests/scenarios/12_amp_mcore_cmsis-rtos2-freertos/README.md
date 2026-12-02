@@ -128,17 +128,17 @@ F-BB環境（PCシミュレーション）では、テストの利便性からFr
 
 ### 1. ポインタキャスト警告 (`-Wno-pointer-to-int-cast`, `-Wno-int-to-pointer-cast`)
 * **原因**: 
-  ARM CMSIS-RTOS2 API は、スレッドやキューの識別ハンドルを 32bit の整数値（`uint32_t` など）として受け渡しする設計になっています。しかし、シミュレータが動作するホスト環境（64bit Linux）ではポインタ（`void*` や `TaskHandle_t` 等）のサイズが 64bit になります。
-  このため、ラッパーコード（`cmsis_os2.c`）の内部で 64bit ポインタと 32bit 整数型の間で相互キャストが行われ、GCC から「ポインタと整数のサイズ不一致」を示す警告が出力されていました。
+  [cmsis_os2.h](CMSIS_5/CMSIS/RTOS2/Include/cmsis_os2.h#L251-L269) では、`osThreadId_t` や `osMessageQueueId_t` などの識別ハンドル自体は `void *` ポインタ型として定義されています。しかし、`ARM-software/CMSIS-FreeRTOS` のラッパー実装（[cmsis_os2.c](CMSIS-FreeRTOS/CMSIS/RTOS2/FreeRTOS/Source/cmsis_os2.c#L1220) や [1810行目](CMSIS-FreeRTOS/CMSIS/RTOS2/FreeRTOS/Source/cmsis_os2.c#L1810) 等）では Cortex-M などの 32bit マイコンを前提として、タイマーやミューテックス等の内部処理でポインタを `(uint32_t)` にキャストして下位ビットのフラグ操作やオフセット加算を行い、再びポインタ型へ戻す記述が含まれています。
+  シミュレータが動作するホスト環境（64bit Linux）ではポインタのサイズが 64bit であるのに対し `uint32_t` が 32bit であるため、GCC から「ポインタと整数のサイズ不一致」を示す警告が出力されていました。
 * **抑制目的**: 
-  シミュレーション環境上でのハンドル識別子の値の変換に起因するものであり、実動作（値の格納・比較）において問題はないため、ビルドログをクリーンに保つために抑制しています。なお、実機（Cortex-M 等の 32bit マイコン）向けビルドでは、ポインタも整数も共に 32bit となるため、この警告は元々発生しません。
+  本シナリオの `mcore_rtos.c` で使用しているスレッド・メッセージキュー API ではハンドルを `void *` のまま扱うため実行時の動作に支障はなく、ビルドログをクリーンに保つ目的で抑制しています。なお、実機（Cortex-M 等の 32bit マイコン）向けビルドでは、ポインタも `uint32_t` も共に 32bit となるため、この警告は元々発生しません。
 
 ### 2. データ変換オーバーフロー警告 (`-Wno-overflow`)
 * **原因**: 
-  `ARM-software/CMSIS-FreeRTOS` の公式ラッパー（`cmsis_os2.c`）では、内部的なステータス処理（例：スレッドフラグ待ち時のエラーハンドリングなど）において、負の整数値をとる列挙型定数（`osErrorISR` や `osErrorParameter` 等）を `(uintptr_t)` でキャストして返す処理が記述されています。
-  64bit環境において負数を 64bit 無符号（`uintptr_t`）でキャストすると、`18446744073709551610` のような極めて大きな値になります。これを 32bit の変数（`rflags`）に代入する際、GCC が値の切り捨てとオーバーフローを検知し、`-Woverflow` 警告を発生させていました。
+  `ARM-software/CMSIS-FreeRTOS` の公式ラッパー（[cmsis_os2.c](CMSIS-FreeRTOS/CMSIS/RTOS2/FreeRTOS/Source/cmsis_os2.c#L984-L1146) の `osThreadFlags*` や [1533-1692行目](CMSIS-FreeRTOS/CMSIS/RTOS2/FreeRTOS/Source/cmsis_os2.c#L1533-L1692) の `osEventFlags*`、例えば 990・993・1019・1022・1040・1539・1644行目など）では、負の整数値をとる列挙型定数（`osErrorISR` や `osErrorParameter` 等）を `(uint32_t)` に直接キャストして 32bit の `rflags` 変数へ代入するエラーハンドリングが記述されています。
+  このようなサードパーティ公式コード内の負数から符号なし 32bit 整数への変換や定数表現に伴うオーバーフロー／切り捨て系のコンパイラ警告を回避するため、[CMakeLists.txt](CMakeLists.txt#L134) で `-Wno-overflow` を指定しています。
 * **抑制目的**: 
-  最終的に変数に代入された時点で下位 32bit に正しく切り捨てられ、元のエラー値表現に復元されるため、動作上は安全であり影響はありません。サードパーティ公式コードの可読性や保守性を考慮し、ファイルを無理に書き換えることなくコンパイルオプション側で非表示にしています。
+  CMSIS-RTOS2 仕様で定められたエラーコード表現（上位ビットが立った 32bit フラグ値）を返すための意図的なキャストであり、動作上の問題はありません。サードパーティ公式コードの保守性を考慮し、ファイルを書き換えることなくコンパイルオプション側で抑制しています。
 
 ---
 
@@ -157,7 +157,7 @@ F-BB環境において本ディレクトリに移動して、以下のスクリ�
 ```text
 --- FreeRTOS AMP Multitask Test Start ---
 [A-Core] Opening /dev/uio0...
-[Shim M-Core] Successfully mapped 0x40000000 -> 0x40000000 (size: 4096, offset: 0)
+[Shim M-Core] Successfully mapped 0x40000000 -> 0x40000000 with MAP_FIXED_NOREPLACE (size: 4096, offset: 0)
 [M-Core] CMSIS-RTOS2 firmware starting...
 [M-Core] Data Processor thread started.
 [M-Core] FPGA Controller thread started.

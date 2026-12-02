@@ -45,7 +45,7 @@ flowchart LR
    - `let dp = fbb_pac::Peripherals::take().unwrap();`
    - Rustのシングルトン機構により、同じレジスタを複数箇所から誤って二重に取得・初期化してしまうミスを防ぎます。
 2. **型安全にレジスタを読み書きする**
-   - `dp.vfpga_reg.cmd.read()` や `dp.vfpga_reg.data_out.write(result)` のように、構造体のメソッドとして安全にアクセスします。
+   - `dp.vfpga.cmd.read()` や `dp.vfpga.data_out.write(result)` のように、構造体のメソッドとして安全にアクセスします（[mcore.rs](mcore.rs#L14) では `let vfpga = dp.vfpga;` として参照しています）。
 3. **Linuxからのリクエストを処理して返す**
    - 受信した `data_in` を2倍に計算し、`data_out` に書き込んで `status` を更新します。
 
@@ -61,15 +61,17 @@ flowchart LR
 
 **期待される出力例：**
 ```text
-=== Scenario 16: Embedded Rust on M-Core Test Start ===
-[A-Core] Booting Rust M-Core firmware...
-[M-Core Rust] Rust Firmware Started! Safe MMIO access via PAC initialized.
-[A-Core] Sending Task Request: DATA_IN = 0x00000100...
-[M-Core Rust] Processed Request in Rust: Result = 0x00000200
-[A-Core] Received Result: DATA_OUT = 0x00000200
-[A-Core] SUCCESS: Embedded Rust M-Core coordination verified!
-=== Scenario 16 Test Result: SUCCESS ===
+--- Rust AMP Baremetal Test Start ---
+[A-Core] Opening /dev/uio0...
+[A-Core] Writing test value 12345 to REG_DATA_IN...
+[A-Core] Sending Command 0xA1 to REG_CMD...
+[A-Core] Waiting for M-Core to set REG_STATUS to READY (0x01)...
+[A-Core] READY status received from M-Core.
+[A-Core] Reading REG_DATA_OUT: 24690 (Expected: 24690)
+[A-Core] SUCCESS: Data correctly processed by Rust baremetal firmware!
+--- Rust AMP Baremetal Test Finished ---
 ```
+（※ Mコア側の Rust ファームウェア [mcore.rs](mcore.rs) は `no_std` 環境のため標準出力ログを出さず、レジスタ経由での演算・ステータス更新のみを行います）
 
 ---
 

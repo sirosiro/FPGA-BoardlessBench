@@ -43,7 +43,7 @@ graph TD
 
 ```bash
 # 1. ロードするファームウェアバイナリ名を指定
-echo "mcore_firmware.elf" > /sys/class/remoteproc/remoteproc0/firmware
+echo "mcore_baremetal.elf" > /sys/class/remoteproc/remoteproc0/firmware
 
 # 2. リモートコアの起動
 echo "start" > /sys/class/remoteproc/remoteproc0/state
@@ -62,5 +62,5 @@ echo "stop" > /sys/class/remoteproc/remoteproc0/state
 稼働中のファームウェア（FW1）を別ファームウェア（FW2）に差し替える際、以下の厳密なハンドシェイクを実行します：
 1. `echo "stop" > state` を発行
 2. `state` が `"offline"` に遷移するまでポーリング待機（プロセスの完全回収を保証）
-3. `echo "fw2.elf" > firmware` を書き込み
+3. `echo "mcore_baremetal2.elf" > firmware` を書き込み
 4. `echo "start" > state` を発行して新ファームウェアを起動

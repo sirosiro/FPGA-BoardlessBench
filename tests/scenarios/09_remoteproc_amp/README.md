@@ -19,7 +19,7 @@ Linux側から「マイコン側で動くファームウェア」をロードし
 
 ```mermaid
 flowchart LR
-    subgraph A_Core ["Aコア (Linux: main.c)"]
+    subgraph A_Core ["Aコア (Linux: run.sh / main.c)"]
         LinuxApp["司令塔プログラム"]
     end
 
@@ -45,15 +45,15 @@ flowchart LR
 
 ## 3つの基本ステップ（コードの読み方）
 
-[main.c](main.c) で行っていることは、以下の3ステップです。
+[run.sh](run.sh) と [main.c](main.c) で行っていることは、以下の3ステップです。
 
-1. **ファームウェア名を指定してマイコンを起動する**
-   - `echo "mcore_baremetal.elf" > firmware`
-   - `echo "start" > state` と書き込むだけで、マイコンが起動して自律的に動き始めます。
-2. **共有メモリで協調動作を確認する**
-   - Aコア（Linux）とMコア（マイコン）が同じレジスタを見ながら、フラグの受け渡しを行います。
-3. **マイコンを停止し、別のプログラムに差し替える（ホットスワップ）**
-   - `echo "stop" > state` ➔ `echo "mcore_baremetal2.elf" > firmware` ➔ `echo "start" > state` で、再起動なしにマイコンのプログラムを更新します。
+1. **ファームウェア名を指定してマイコンを起動する（[run.sh](run.sh#L10-L14)）**
+   - `run.sh` が事前に `mcore_baremetal.elf` を `/lib/firmware/` へコピーし、`firmware` に `mcore_baremetal.elf`、`state` に `start` を書き込んでマイコンを起動します。
+   - `main.c` は起動済みの `state`（`running`）を読み取って確認するところから開始します（[main.c](main.c#L38-L59)）。
+2. **共有メモリで協調動作を確認する（[main.c](main.c#L62-L92)）**
+   - Aコア（Linux）が `RST`（`0x10`）と `EN`（`0x14`）を制御し、Mコア（マイコン）が同じレジスタを見ながらカウンタ `CNT`（`0x18`）を監視します。
+3. **マイコンを停止し、別のプログラムに差し替える（ホットスワップ: [main.c](main.c#L95-L195)）**
+   - `echo "stop" > state` 後に `offline` 遷移を待機し、`mcore_baremetal2.elf` を `firmware` に設定して `start` を書き込むことで、再起動なしにマイコンのプログラムを更新します。
 
 ---
 
@@ -67,14 +67,32 @@ flowchart LR
 
 **期待される出力例：**
 ```text
-=== Scenario 09: remoteproc AMP Lifecycle Test Start ===
-[A-Core] Booting M-Core firmware 1 (mcore_baremetal.elf)...
-[A-Core] M-Core is RUNNING! Synchronizing data via MMIO...
-[A-Core] Stopping M-Core for hot-swap...
-[A-Core] Booting M-Core firmware 2 (mcore_baremetal2.elf)...
-[A-Core] SUCCESS: M-Core hot-swap and coordination verified!
-=== Scenario 09 Test Result: SUCCESS ===
+--- remoteproc AMP Test Start ---
+[A-Core] Initial remoteproc state: running
+[A-Core] Opening /dev/uio0...
+[A-Core] Resetting counter for FW1...
+[A-Core] Enabling counter for FW1...
+[A-Core] Waiting for FW1 to monitor counter...
+[A-Core] Counter value with FW1: 10000
+[A-Core] Stopping FW1...
+[A-Core] Waiting for remoteproc to become offline...
+[A-Core] remoteproc state is offline. FW1 stopped successfully!
+[A-Core] Copying FW2 to /lib/firmware...
+[A-Core] Setting firmware name to mcore_baremetal2.elf...
+[A-Core] Starting FW2...
+[A-Core] Resetting counter for FW2...
+[A-Core] Enabling counter for FW2...
+[A-Core] Waiting for FW2 to monitor counter...
+[A-Core] Counter value with FW2: 10000
+[A-Core] Stopping FW2...
+[A-Core] Waiting for remoteproc to become offline...
+[A-Core] remoteproc state is offline. FW2 stopped successfully!
+--- remoteproc AMP Test Finished ---
+[A-Core] remoteproc dynamic loading hot-swap test PASSED!
+
+[Runner] RESULT: SUCCESS
 ```
+（※ Mコア側の出力 `[M-Core]` / `[M-Core 2]` はシナリオディレクトリ内の `controller.log` に記録されます。）
 
 ---
 

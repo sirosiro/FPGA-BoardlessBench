@@ -27,7 +27,7 @@
 ```
 
 ## 対話モード（UARTコンソールによるステップ実行）
-`start_lab.sh` から本シナリオを起動した場合、ダッシュボード上に **Virtual SD Card** パネルと **UART Console (vfpga_uart_1)** パネルが左右に並んで表示され、対話型テストメニューが起動します。
+`start_lab.sh` から本シナリオを起動した場合、ダッシュボード上に **Virtual SD Card** パネルと **UART: serial** パネル（[fbb_layout.json](fbb_layout.json#L44-L52) の `uartTerminal_serial` / `params.deviceName: "serial"`、[config.dts](config.dts#L14-L18) の `uart2: serial@e0001000`・`/dev/ttyPS1`）が左右に並んで表示され、対話型テストメニューが起動します。
 
 UARTコンソール上でキーボード入力することで、1ステップずつテスト操作を選択して実行することができます：
 - **`1`**: 仮想マウントを実行 (`mount`)

@@ -78,7 +78,7 @@ flowchart LR
 理解を深めるために、ハードウェア（Verilog）とソフトウェア（C言語）のコードをちょこっと変えて動かしてみましょう。
 
 - **チャレンジ1（ハードウェア編: Verilog）:**  
-  [vfpga_top.v](vfpga_top.v#L58) の 58行目を見てみてください。
+  [vfpga_top.v](vfpga_top.v#L59) の 59行目を見てみてください。
   ```verilog
   if (timer_divider >= 16'd2000) begin
   ```

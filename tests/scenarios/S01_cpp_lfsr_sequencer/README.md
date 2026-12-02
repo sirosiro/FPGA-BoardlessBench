@@ -6,7 +6,7 @@
 
 C++のオブジェクト指向プログラミングを使って、ハードウェア全体を整理されたクラス構造で制御します。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) S01 LFSR Sequencer Dashboard](assets/dashboard.gif)
 
 ---
 
@@ -21,7 +21,7 @@ C++アプリケーションが、UARTからのコマンドに応じてカスタ�
 ```mermaid
 flowchart TD
     subgraph UI ["ユーザー対話"]
-        Terminal["UART コンソール (メニュー選択)"]
+        Terminal["UART コンソール (CLI コマンド入力)"]
     end
 
     subgraph CppApp ["C++ アプリケーション (main.cpp)"]
@@ -47,9 +47,9 @@ flowchart TD
 1. **C++クラスでデバイスを安全に開く (RAIIパターン)**
    - `UioDevice` クラスがコンストラクタで `mmap` し、スコープを抜けると自動で `munmap` します。
 2. **カスタム回路（LFSRパターンエンジン）にパラメータを設定する**
-   - シード値や点滅モード（チェイス・ストロボ・乱数）をレジスタに書き込みます。
-3. **対話メニューからハードウェアをリアルタイム操作する**
-   - UARTから `1`〜`5` のキーを押すことで、LEDの光り方を自在に切り替えます。
+   - `LfsrEngine` クラスを介して `CTRL` レジスタ（実行制御 `RUN` とモード `seq`/`bin`/`lfsr`/`off`）および `SPEED` レジスタ（ティック間隔）に値を書き込みます。なお、LFSR の初期シード値（`16'hACE1`）は [pattern_engine.v](pattern_engine.v#L43) 内のリセット時に固定設定されており、シード書き込み用レジスタやストロボモードは存在しません。
+3. **テキストCLIシェルからハードウェアをリアルタイム操作する**
+   - UART コンソール（[`SystemShell::run()`](main.cpp#L117-L159)）から `help`、`mode [seq|bin|lfsr|off]`、`speed [1-10]`、`status`、`exit` の各コマンドを入力し、LED の点灯パターンや更新速度を自在に切り替えます。
 
 ---
 
@@ -82,4 +82,4 @@ Webダッシュボードでフル機能の統合体験を楽しむため、以�
 ---
 
 ## さらに詳しく知りたい方へ
-C++ クラス階層設計や Galois LFSR 回路の数学的仕様は、**[ADVANCED.md](ADVANCED.md)** を参照してください。
+C++ クラス階層設計や Fibonacci LFSR 回路の数学的仕様は、**[ADVANCED.md](ADVANCED.md)** を参照してください。

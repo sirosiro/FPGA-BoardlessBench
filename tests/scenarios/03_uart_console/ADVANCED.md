@@ -1,6 +1,6 @@
 # Scenario 03: UART Serial Console - 詳細設計 & アーキテクチャ解説
 
-本ドキュメントは、Linux TTY サブシステム、UART Lite コントローラ (`xlnx,xps-uartlite-1.00.a`)、および PTY/TCP ソケットブリッジング機構に関する詳細仕様書です。
+本ドキュメントは、Linux TTY サブシステム、Zynq PS UART1 コントローラ (`xlnx,xuartps`)、および PTY/TCP ソケットブリッジング機構に関する詳細仕様書です。
 
 ---
 
@@ -33,14 +33,15 @@ graph TD
 ## 2. デバイスツリー定義 (`config.dts`)
 
 ```dts
-uart1: serial@e0001000 {
-    compatible = "xlnx,xps-uartlite-1.00.a";
+uart2: serial@e0001000 {
+    /* 【解説】 Zynq PS UART 互換であることを示します */
+    compatible = "xlnx,xuartps";
     reg = <0xe0001000 0x1000>;
+    /* 【解説】 Linuxから見えるデバイスファイル名 (/dev/ttyPS1) */
     label = "/dev/ttyPS1";
-    current-speed = <115200>;
 };
 ```
-実機 Linux では `uartlite` ドライバがロードされ、ボーレート（115200bps）等のシリアル設定が termios 経由で制御されます。
+実機 Linux では Zynq PS UART 用ドライバ（`xuartps` / `xilinx_uartps`）がロードされ、シリアル設定は `termios`（`main.c` では `cfmakeraw()` による Raw モード設定）経由で制御されます。また、このノード定義から `vfpga_device_config.h`（`FBB_DEV_PATH_UART2` / `FBB_DEV_PATH_SERIAL`）および `fbb_gdb.py`（デバイス名 `uart2`）が自動生成されます。
 
 ---
 

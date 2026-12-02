@@ -38,47 +38,66 @@ flowchart LR
 
 ## 3つの基本ステップ（コードの読み方）
 
-[main.c](main.c) で行っていることは、以下の3ステップです。
+[main.c](main.c) の自動テストモード（[main.c](main.c#L99-L149)）では、`/dev/uio0` を `vfpga` にマッピングし（[main.c](main.c#L81)）、`fw_write_reg(vfpga, offset, val)` / `fw_read_reg(vfpga, offset)`（[main.c](main.c#L24-L33)）を使って以下の3ステップを実行しています。
 
 1. **正しいアクセスを行う**
-   - `CTRL`（読み書き可能: RW）に書き込み、`STATUS`（読み出し専用: RO）から読み出します ➔ 正常終了。
+   - `fw_write_reg(vfpga, 0x00, 0x12345678);` で `CTRL`（読み書き可能: RW）に書き込み、`fw_read_reg(vfpga, 0x04);` で `STATUS`（読み出し専用: RO）から読み出します ➔ 正常終了。
 2. **わざと間違ったアクセスを行う（テスト）**
-   - 読み出し専用の `STATUS` レジスタに `regs[1] = 0x1234;` と書き込んでみます。
-3. **アサーション警告を確認する**
-   - シミュレータが `[PROTOCOL_VIOLATION] WRITE_TO_RO` という警告を出し、ログに記録します。
+   - 読み出し専用の `STATUS` レジスタ（`0x04`）に対して `fw_write_reg(vfpga, 0x04, 0xDEADBEEF);` と書き込んでみます（[main.c](main.c#L108)）。
+3. **アサーション警告の記録を確認する**
+   - シミュレータ（C-Shim）が `WRITE_TO_RO` 違反を検知して `/tmp/fbb_protocol_violations.log` に記録し、プログラムはログ内に `WRITE_TO_RO` と `reg=STATUS` が含まれていることを検証して `SUCCESS` を出力します。
+
+*(※ 書き込み専用（WO）レジスタ `TRIG`（`0x08`）からの不正読み出し `READ_FROM_WO` は、後述のインタラクティブモードで GPIO Pin 3 または UART キー `4` から体験できます。)*
 
 ---
 
 ## 1. まずは動かしてみよう！
 
-ターミナルで以下のコマンドを実行します。
+ターミナルで以下のコマンドを実行します。ビルドから実行まで自動で行われます。
 
 ```bash
 ./run.sh
 ```
 
-**期待される出力例：**
+**期待される出力例（自動テストモード）：**
 ```text
-=== Scenario 01c: Protocol Assertion Test Start ===
-[App] Step 1: Performing valid Read/Write... [OK]
-[App] Step 2: Intentionally violating protocol (Write to RO register)...
-[Assertion] 🚨 [PROTOCOL_VIOLATION] WRITE_TO_RO detected at 0x40000004!
-[App] Step 3: Intentionally violating protocol (Read from WO register)...
-[Assertion] 🚨 [PROTOCOL_VIOLATION] READ_FROM_WO detected at 0x40000008!
-=== Scenario 01c Test Result: SUCCESS ===
+=== F-BB Scenario: 01c_protocol_assertion (Automated Mode) ===
+=== Scenario 01c_protocol_assertion Test Result: SUCCESS ===
 ```
-
-> **Webダッシュボードで見てみよう！**  
-> `./start_lab.sh tests/scenarios/01c_protocol_assertion/` を実行し、ブラウザ（http://localhost:8080）を開くと、画面上の **「Transaction Logger」** ペインに赤い警告アラートがリアルタイムに流れていく様子を確認できます！
+実行中、`STATUS`（`0x04`）への不正書き込みにより C-Shim のプロトコル・アサーションが `WRITE_TO_RO` 違反を検知して `stderr` 警告および `/tmp/fbb_protocol_violations.log` へ記録し、`main.c` がその記録を確認して `SUCCESS` を返します。
 
 ---
 
-## 2. ちょこっと改造チャレンジ！
+## 2. インタラクティブモード（Webダッシュボードで操作してみよう！）
+
+プロジェクトルートから以下のコマンドを実行すると、インタラクティブモード（`FBB_INTERACTIVE=1` / `VFPGA_INTERACTIVE=1`）で起動します（[main.c](main.c#L151-L250)）。
+
+```bash
+./start_lab.sh tests/scenarios/01c_protocol_assertion/
+```
+
+ブラウザ（http://localhost:8080）を開くと、`fbb_layout.json` により **「GPIO / Pin Array」**（`vfpga_gpio`: `/dev/uio1`）、**「UART Console」**（`vfpga_uart`: `/dev/ttyUL0`）、**「Transaction Logger」** などのペインが表示されます。以下の操作で正常アクセスとプロトコル違反をリアルタイムに発生させ、**「Transaction Logger」** に警告アラートが流れる様子を確認できます。
+
+| GPIO Pin (`GPIO / Pin Array`) | UART キー (`UART Console`) | 実行される操作 | 結果 |
+| :--- | :--- | :--- | :--- |
+| **Pin 0** (Bit 0) | **`1`** | `CTRL` (`0x00`) への正常書き込み | `[OK] WRITE` |
+| **Pin 1** (Bit 1) | **`2`** | `STATUS` (`0x04`) からの正常読み出し | `[OK] READ` |
+| **Pin 2** (Bit 2) | **`3`** | RO `STATUS` (`0x04`) への不正書き込み | `WRITE_TO_RO` 違反 |
+| **Pin 3** (Bit 3) | **`4`** | WO `TRIG` (`0x08`) からの不正読み出し | `READ_FROM_WO` 違反 |
+| — | **`h`** | ヘルプメニューを再表示 | — |
+| — | **`q`** | インタラクティブループを終了 | — |
+
+---
+
+## 3. ちょこっと改造チャレンジ！
 
 理解を深めるために、コードを1箇所だけ変えてみましょう。
 
-- **実験:** [main.c](main.c) 内で、書き込み専用（WO）の `TRIG` レジスタへの正常な書き込み（`regs[2] = 0x1;`）を追加して `./run.sh` を実行してみてください。  
-  ルール通りの操作では警告が出ず、正常にパスすることが確認できます！
+- **実験:** [main.c](main.c#L101-L109) の自動テストモード内で、書き込み専用（WO）の `TRIG` レジスタ（`0x08`）への正常な書き込みを追加して `./run.sh` を実行してみてください。
+  ```c
+  fw_write_reg(vfpga, 0x08, 0x1); // WOレジスタ TRIG への正当な書き込み
+  ```
+  ルール通りの書き込みでは違反にならず、そのまま `SUCCESS` となることが確認できます。逆に `fw_read_reg(vfpga, 0x08);` を書くと、`READ_FROM_WO` 違反として検知されます！
 
 ---
 
@@ -91,4 +110,4 @@ flowchart LR
 ---
 
 ## さらに詳しく知りたい方へ
-DTSパーミッション属性（RO/WO/RW）の構文仕様やアサーションログの内部パイプラインは、**[ADVANCED.md](ADVANCED.md)** を参照してください。
+GTR（`config.gtr`）のパーミッション属性（RO/WO/RW）の構文仕様やアサーションログの内部パイプラインは、**[ADVANCED.md](ADVANCED.md)** を参照してください。

@@ -65,15 +65,26 @@ flowchart TD
 
 **期待される出力例：**
 ```text
-=== Scenario 11: Eclipse ThreadX on M-Core Test Start ===
-[A-Core] Booting M-Core ThreadX firmware...
-[M-Core ThreadX] ThreadX Kernel Started. Threads running!
-[A-Core] Sending Task Request: DATA_IN = 0x00000100...
-[M-Core ThreadX] Processed Request in ThreadProcessor: Result = 0x00000200
-[A-Core] Received Result: DATA_OUT = 0x00000200
-[A-Core] SUCCESS: ThreadX multi-thread coordination verified!
-=== Scenario 11 Test Result: SUCCESS ===
+--- ThreadX AMP Multitask Test Start ---
+[A-Core] Opening /dev/uio0...
+[Shim M-Core] Successfully mapped 0x40000000 -> 0x40000000 with MAP_FIXED_NOREPLACE (size: 4096, offset: 0)
+[M-Core] ThreadX firmware starting...
+[M-Core] FPGA Controller thread started.
+[M-Core] Data Processor thread started.
+[A-Core] Writing test value 12345 to REG_DATA_IN...
+[A-Core] Sending Command 0xA1 to REG_CMD...
+[A-Core] Waiting for M-Core to set REG_STATUS to READY (0x01)...
+[M-Core] Command 0xA1 detected. Data input: 12345. Sending to processing queue...
+[M-Core] Processing data: 12345...
+[M-Core] Data processed. Result 24690 written to REG_DATA_OUT.
+[A-Core] READY status received from M-Core.
+[A-Core] Reading REG_DATA_OUT: 24690 (Expected: 24690)
+[A-Core] SUCCESS: Data correctly processed by ThreadX multitasking firmware!
+--- ThreadX AMP Multitask Test Finished ---
+
+[Runner] RESULT: SUCCESS
 ```
+（※ `[Shim M-Core]` および `[M-Core]` のログは `controller.log` に記録されます。）
 
 ---
 
@@ -81,11 +92,11 @@ flowchart TD
 
 理解を深めるために、ThreadX側の計算処理を変更してみましょう。
 
-- **実験:** [mcore_threadx.c](mcore_threadx.c#L60) の 60行目付近を見てみてください。
+- **実験:** [mcore_threadx.c](mcore_threadx.c#L91) の 91行目付近を見てみてください。
   ```c
-  uint32_t result = data * 2;
+  uint32_t result = input_val * 2;
   ```
-  この計算式を書き換えて `./run.sh` を実行してみてください。FreeRTOSの時と同様にThreadXでも正しく演算結果が更新されることが確認できます！
+  この計算式を書き換えて `./run.sh` を実行してみてください。FreeRTOSの時と同様にThreadXでもマイコン側が演算結果を更新して返すことが確認できます（[main.c](main.c#L55) の期待値チェックとは不一致になりますが、受信値の変化をログ上で確認できます）！
 
 ---
 

@@ -4,23 +4,59 @@
 
 ---
 
-## 1. SPI 全二重通信アーキテクチャ
+## 1. SPI 全二重通信 & インタラクティブ監視アーキテクチャ
 
 ```mermaid
 graph TD
     subgraph A_Core["A Core (Master Application)"]
-        App["test_bin (main.cpp)"] -->|"ioctl(SPI_IOC_MESSAGE)"| Shim["libfpgashim.so (C-Shim)"]
+        App["test_bin (main.cpp)"]
     end
-    subgraph Backend["F-BB Backend Simulation"]
-        Shim -->|"CS0: /dev/spidev0.0"| Flash["fbb_spi_flash (W25Q128)"]
-        Shim -->|"CS1: /dev/spidev0.1"| ADC["fbb_spi_adc (MCP3208)"]
-        ADC <-->|"Shared Memory"| Web["Web Dashboard (Slider UI)"]
+    subgraph ShimLayer["Interception Layer"]
+        Shim["libfpgashim.so (C-Shim)"]
     end
+    subgraph Backend["F-BB Backend & Dashboard (fbb_layout.json)"]
+        Flash["fbb_spi_flash (W25Q128)"]
+        ADC["fbb_spi_adc (MCP3208)"]
+        UART["uart2: serial@e0001000 (/dev/ttyPS1)"]
+        UIO["adc_regs: uio@40000000 (/dev/uio0)"]
+        WebSlider["Web Dashboard (spiAdcPanel)"]
+        WebUART["Web Dashboard (uartTerminal_serial)"]
+        WebReg["Web Dashboard (registerMonitor / registerTracer)"]
+    end
+
+    App -->|"ioctl(SPI_IOC_MESSAGE)"| Shim
+    App -->|"write() [VFPGA_INTERACTIVE]"| Shim
+    App -->|"mmap() / uio_regs[ch] [VFPGA_INTERACTIVE]"| Shim
+    Shim -->|"CS0: /dev/spidev0.0"| Flash
+    Shim -->|"CS1: /dev/spidev0.1"| ADC
+    Shim -->|"Serial TX"| UART
+    Shim -->|"MMIO 0x00..0x1c"| UIO
+    ADC <-->|"Shared Memory"| WebSlider
+    UART --> WebUART
+    UIO --> WebReg
 ```
 
 ---
 
-## 2. 実機デバイス仕様 & データシート
+## 2. デバイスツリー (`config.dts`) & UIO レジスタマップ (`config.gtr`)
+
+`config.dts` では SPI バスに加えてインタラクティブモード用の UART と UIO レジスタバンクが定義されており、`VFPGA_INTERACTIVE` 有効時（[main.cpp](main.cpp#L148-L228)）に ADC の読み取り結果を通知・可視化します。
+
+| ノード名 (`config.dts`) | デバイスパス | ベースアドレス | 用途 |
+| :--- | :--- | :--- | :--- |
+| `spi0: spi@e0006000` | `/dev/spidev0` (`.0` / `.1`) | `0xe0006000` | SPI Flash (CS0) / MCP3208 ADC (CS1) |
+| `uart2: serial@e0001000` | `/dev/ttyPS1` | `0xe0001000` | `VFPGA_INTERACTIVE` 時のチャンネル変化ログ出力 (`uartTerminal_serial`) |
+| `adc_regs: uio@40000000` | `/dev/uio0` | `0x40000000` | CH0〜CH7 値の仮想 FPGA レジスタ保持 (`registerMonitor` / `registerTracer`) |
+
+[config.gtr](config.gtr#L4-L14) では `&adc_regs` に対して以下の 8 レジスタを定義しています：
+
+| オフセット | レジスタ名 | 用途 |
+| :--- | :--- | :--- |
+| `0x00` 〜 `0x1c` (4バイト刻み) | `REG_ADC_CH0` 〜 `REG_ADC_CH7` | MCP3208 の各チャンネル（CH0〜CH7）の最新 12-bit 変換値を格納 |
+
+---
+
+## 3. 実機デバイス仕様 & データシート
 
 1. **Winbond W25Q128JV (128M-bit NOR Flash)**
    - [W25Q128JV Product Page](https://www.winbond.com/hq/product/code-storage-flash-memory/serial-nor-flash/?__locale=en&partNo=W25Q128JV)
@@ -33,7 +69,7 @@ graph TD
 
 ---
 
-## 3. 全二重通信 (`spi_ioc_transfer`) の仕組み
+## 4. 全二重通信 (`spi_ioc_transfer`) の仕組み
 
 SPI では、送信（MOSI）と受信（MISO）がクロックに同期して **同時に（Full-Duplex）** 行われます。
 

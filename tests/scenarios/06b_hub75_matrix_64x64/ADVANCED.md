@@ -1,6 +1,6 @@
 # Scenario 06b: HUB75 64x64 RGB LED マトリクス - 詳細設計 & アーキテクチャ解説
 
-本ドキュメントは、HUB75 パ列シフトレジスタ制御プロトコル、12KB 24-bit RGB フレームバッファ（`/dev/shm/fbb_hub75_0`）、および PCB Vector Board 統合に関する詳細仕様書です。
+本ドキュメントは、HUB75 並列シフトレジスタ制御プロトコル、12KB 24-bit RGB フレームバッファ（`/dev/shm/fbb_hub75_0`）、および PCB Vector Board 統合に関する詳細仕様書です。
 
 ---
 
