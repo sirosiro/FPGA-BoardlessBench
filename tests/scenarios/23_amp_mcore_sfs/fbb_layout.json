@@ -29,7 +29,7 @@
                             "size": 431
                         }
                     ],
-                    "size": 367.00643704179674
+                    "size": 367
                 },
                 {
                     "type": "branch",
@@ -57,7 +57,7 @@
                             "size": 609
                         }
                     ],
-                    "size": 886.1139639057219
+                    "size": 1304.9521809108555
                 },
                 {
                     "type": "leaf",
@@ -68,7 +68,7 @@
                         "activeView": "chaosEngine",
                         "id": "3"
                     },
-                    "size": 864.8795990524814
+                    "size": 446.04781908914447
                 }
             ],
             "size": 1160
@@ -120,7 +120,7 @@
             "title": "Chaos & Fault Injection"
         }
     },
-    "activeGroup": "4",
+    "activeGroup": "2",
     "_fbb_pane_state": {
         "tracer": {
             "selectedGroup": "ALL",
