@@ -44,6 +44,16 @@ template <typename T> struct has_mcore_irq_out<T, std::void_t<decltype(std::decl
 template <typename T, typename = void> struct has_l_pins_i : std::false_type {};
 template <typename T> struct has_l_pins_i<T, std::void_t<decltype(std::declval<T>().l_pins_i)>> : std::true_type {};
 
+// Generic Physical Plant Bridge Ports (ADR #018)
+template <typename T, typename = void> struct has_plant_pwm_o : std::false_type {};
+template <typename T> struct has_plant_pwm_o<T, std::void_t<decltype(std::declval<T>().plant_pwm_o)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_plant_out_bus : std::false_type {};
+template <typename T> struct has_plant_out_bus<T, std::void_t<decltype(std::declval<T>().plant_out_bus)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_plant_in_bus : std::false_type {};
+template <typename T> struct has_plant_in_bus<T, std::void_t<decltype(std::declval<T>().plant_in_bus)>> : std::true_type {};
+
 // AXI Master/Slave Read Channel Handshakes
 template <typename T, typename = void> struct has_m_axi_araddr : std::false_type {};
 template <typename T> struct has_m_axi_araddr<T, std::void_t<decltype(std::declval<T>().m_axi_araddr)>> : std::true_type {};
@@ -102,6 +112,9 @@ template <typename T> struct has_pl_spi_cs_n : std::false_type {};
 template <typename T> struct has_irq_out : std::false_type {};
 template <typename T> struct has_mcore_irq_out : std::false_type {};
 template <typename T> struct has_l_pins_i : std::false_type {};
+template <typename T> struct has_plant_pwm_o : std::false_type {};
+template <typename T> struct has_plant_out_bus : std::false_type {};
+template <typename T> struct has_plant_in_bus : std::false_type {};
 template <typename T> struct has_m_axi_araddr : std::false_type {};
 template <typename T> struct has_m_axi_arvalid : std::false_type {};
 template <typename T> struct has_m_axi_arready : std::false_type {};

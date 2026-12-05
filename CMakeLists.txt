@@ -62,6 +62,19 @@ if(NOT SCENARIO_DIR STREQUAL "")
     endif()
     
     set(RTL_SRCS ${RTL_TOP} ${SCENARIO_V_FILES})
+
+    # Optional standard EDA rtl.f filelist support (ADR #018)
+    if(EXISTS "${SCENARIO_DIR}/rtl.f")
+        file(STRINGS "${SCENARIO_DIR}/rtl.f" RTL_FILELIST)
+        foreach(RTL_LINE IN LISTS RTL_FILELIST)
+            string(STRIP "${RTL_LINE}" RTL_ENTRY)
+            if(NOT RTL_ENTRY STREQUAL "" AND NOT RTL_ENTRY MATCHES "^#")
+                get_filename_component(ABS_RTL "${RTL_ENTRY}" ABSOLUTE BASE_DIR "${SCENARIO_DIR}")
+                list(APPEND RTL_SRCS "${ABS_RTL}")
+            endif()
+        endforeach()
+        list(REMOVE_DUPLICATES RTL_SRCS)
+    endif()
     
     # Verilator execution
     set(VERILATOR_OUTPUT_DIR "${CMAKE_BINARY_DIR}/obj_dir")

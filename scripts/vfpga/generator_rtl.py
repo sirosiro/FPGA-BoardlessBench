@@ -107,7 +107,8 @@ class SimulatorGenerator(BaseGenerator):
         for dev in devs:
             for r in dev.registers:
                 phys_addr = dev.base_addr + int(r.offset, 0)
-                reg_defs.append('    { .name="%s", .addr=0x%08x }' % (r.name, phys_addr))
+                is_wo = 1 if getattr(r, "direction", "RW") == "WO" else 0
+                reg_defs.append('    { .name="%s", .addr=0x%08x, .is_wo=%d }' % (r.name, phys_addr, is_wo))
 
         # SHMベースアドレス (最小のデバイスベースアドレス)
         min_base = min(d.base_addr for d in devs) if devs else 0
@@ -433,6 +434,206 @@ public:
     }
 };
 
+#define FBB_PLANT_MAGIC   0x46425031u /* 'FBP1' */
+#define FBB_PLANT_VERSION 1u
+
+#pragma pack(push, 1)
+struct FbbPlantStepReq {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t clock_cycles;
+    uint32_t step_seq;
+    uint16_t pwm_high_counts[32];
+    uint32_t out_words[16];
+};
+
+struct FbbPlantStepResp {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t status;
+    uint32_t reserved;
+    uint32_t in_words[32];
+};
+#pragma pack(pop)
+
+class FbbPlantBridge {
+private:
+    int sock_fd = -1;
+    std::string socket_path;
+    bool connected = false;
+    uint32_t step_cycles = 256;
+    uint32_t step_seq = 0;
+    bool realtime = true;
+    long step_us = 10000;
+    struct timespec next_step_ts = {0, 0};
+    struct timespec last_conn_attempt = {0, 0};
+    bool pacing_init = false;
+
+    static bool send_all(int fd, const void* buf, size_t len) {
+        const uint8_t* p = (const uint8_t*)buf;
+        size_t sent = 0;
+        while (sent < len) {
+            ssize_t n = send(fd, p + sent, len - sent, MSG_NOSIGNAL);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
+            if (n == 0) return false;
+            sent += (size_t)n;
+        }
+        return true;
+    }
+
+    static bool recv_all(int fd, void* buf, size_t len) {
+        uint8_t* p = (uint8_t*)buf;
+        size_t recvd = 0;
+        while (recvd < len) {
+            ssize_t n = recv(fd, p + recvd, len - recvd, MSG_WAITALL);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
+            if (n == 0) return false;
+            recvd += (size_t)n;
+        }
+        return true;
+    }
+
+    void close_socket() {
+        if (sock_fd >= 0) {
+            close(sock_fd);
+            sock_fd = -1;
+        }
+        connected = false;
+    }
+
+    void try_connect() {
+        if (connected || socket_path.empty()) return;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long long elapsed_ms = (long long)(now.tv_sec - last_conn_attempt.tv_sec) * 1000LL +
+                               (long long)(now.tv_nsec - last_conn_attempt.tv_nsec) / 1000000LL;
+        if (last_conn_attempt.tv_sec != 0 && elapsed_ms < 20) return;
+        last_conn_attempt = now;
+
+        sock_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (sock_fd < 0) return;
+
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
+
+        if (connect(sock_fd, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
+            connected = true;
+            printf("[FbbPlantBridge] Connected to physical plant socket: %%s\\n", socket_path.c_str());
+            fflush(stdout);
+        } else {
+            close(sock_fd);
+            sock_fd = -1;
+        }
+    }
+
+    void pace_realtime() {
+        if (!realtime) return;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (!pacing_init) {
+            next_step_ts = now;
+            pacing_init = true;
+        }
+        next_step_ts.tv_nsec += step_us * 1000L;
+        while (next_step_ts.tv_nsec >= 1000000000L) {
+            next_step_ts.tv_sec += 1;
+            next_step_ts.tv_nsec -= 1000000000L;
+        }
+        long long diff_ns = (long long)(next_step_ts.tv_sec - now.tv_sec) * 1000000000LL +
+                            (long long)(next_step_ts.tv_nsec - now.tv_nsec);
+        if (diff_ns > 0) {
+            clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_step_ts, nullptr);
+        } else if (diff_ns < -100000000LL) {
+            next_step_ts = now;
+        }
+    }
+
+public:
+    FbbPlantBridge() {
+        const char* env_sock = getenv("FBB_PLANT_SOCK");
+        socket_path = (env_sock && env_sock[0] != '\\0') ? env_sock : "/tmp/fbb_plant_io.sock";
+        const char* env_cycles = getenv("FBB_PLANT_STEP_CYCLES");
+        if (env_cycles) {
+            long val = atol(env_cycles);
+            if (val >= 1 && val <= 65535) step_cycles = (uint32_t)val;
+        }
+        const char* env_rt = getenv("FBB_PLANT_REALTIME");
+        if (env_rt && strcmp(env_rt, "0") == 0) realtime = false;
+        const char* env_us = getenv("FBB_PLANT_STEP_US");
+        if (env_us) {
+            long val = atol(env_us);
+            if (val > 0) step_us = val;
+        }
+    }
+    ~FbbPlantBridge() { close_socket(); }
+
+    template <typename T>
+    bool step(T* top, volatile uint32_t* shm, size_t shm_size, uint64_t& sim_cycle,
+              AxiStallEngine& axi_engine, VerilatedVcdC* m_trace, uint64_t& vtime) {
+        if constexpr (has_plant_pwm_o<T>::value && has_plant_out_bus<T>::value && has_plant_in_bus<T>::value) {
+            uint16_t pwm_counts[32] = {0};
+            for (uint32_t c = 0; c < step_cycles; c++) {
+                sim_cycle++;
+                axi_engine.pre_clock(top, sim_cycle);
+                if constexpr (has_clk<T>::value) {
+                    top->clk = 1;
+                    top->eval();
+                    uint32_t pwm = (uint32_t)top->plant_pwm_o;
+                    for (int b = 0; b < 32; b++) {
+                        if ((pwm >> b) & 1u) pwm_counts[b]++;
+                    }
+                    axi_engine.post_clock(top, shm, shm_size, sim_cycle);
+                    top->clk = 0;
+                    top->eval();
+                } else {
+                    top->eval();
+                }
+                if (m_trace && (vtime < 4096 || (c == step_cycles - 1))) {
+                    m_trace->dump(vtime++);
+                }
+            }
+
+            if (!connected) try_connect();
+            if (connected) {
+                FbbPlantStepReq req;
+                memset(&req, 0, sizeof(req));
+                req.magic = FBB_PLANT_MAGIC;
+                req.version = FBB_PLANT_VERSION;
+                req.clock_cycles = step_cycles;
+                req.step_seq = ++step_seq;
+                memcpy(req.pwm_high_counts, pwm_counts, sizeof(pwm_counts));
+                for (int w = 0; w < 16; w++) {
+                    req.out_words[w] = top->plant_out_bus[w];
+                }
+
+                FbbPlantStepResp resp;
+                if (send_all(sock_fd, &req, sizeof(req)) && recv_all(sock_fd, &resp, sizeof(resp))) {
+                    if (resp.magic == FBB_PLANT_MAGIC && resp.version == FBB_PLANT_VERSION) {
+                        for (int w = 0; w < 32; w++) {
+                            top->plant_in_bus[w] = resp.in_words[w];
+                        }
+                        top->eval();
+                    }
+                } else {
+                    close_socket();
+                }
+            }
+            pace_realtime();
+            return true;
+        } else {
+            return false;
+        }
+    }
+};
+
 VerilatedVcdC* volatile_trace = nullptr;
 
 void handle_sigterm(int sig) {
@@ -442,12 +643,13 @@ void handle_sigterm(int sig) {
     _exit(sig);
 }
 
-struct RegMeta { const char* name; uint32_t addr; };
+struct RegMeta { const char* name; uint32_t addr; uint8_t is_wo; };
 static RegMeta registers[] = { %s };
 
 template <typename T>
 void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVcdC* m_trace, uint64_t& vtime) {
     PlSpiBridge bridge(PL_SPI_SOCKET);
+    FbbPlantBridge plant_bridge;
     AxiStallEngine axi_engine;
     axi_engine.init();
 
@@ -466,6 +668,25 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
     if constexpr (has_rst_n<T>::value) top->rst_n = 1;
     top->eval(); m_trace->dump(vtime++);
 
+    // Preserve non-zero RTL reset values (e.g. default limits / capability IDs) before first SHM write sync
+    for (int i = 0; i < %d; i++) {
+        if (registers[i].is_wo) {
+            uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
+            shm[off] = 0;
+            old_shm[off] = 0;
+            continue;
+        }
+        if constexpr (has_addr<T>::value && has_r_data<T>::value) {
+            top->addr = registers[i].addr;
+            top->eval();
+            uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
+            if (top->r_data != 0xdeadbeef && top->r_data != 0 && shm[off] == 0) {
+                shm[off] = top->r_data;
+                old_shm[off] = top->r_data;
+            }
+        }
+    }
+
     printf("[Sim] Simulator Started (SHM: %%s)\\n", SHM_FILE); fflush(stdout);
         int loop_count = 0;
         uint64_t sim_cycle = 0;
@@ -483,7 +704,18 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
             // Synchronize Write from SHM to RTL
             for (int i = 0; i < %d; i++) {
                 uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
-                if (shm[off] != old_shm[off]) {
+                if (registers[i].is_wo) {
+                    if (shm[off] != 0) {
+                        if constexpr (has_addr<T>::value) top->addr = registers[i].addr;
+                        if constexpr (has_w_data<T>::value) top->w_data = shm[off];
+                        if constexpr (has_w_en<T>::value) top->w_en = 1;
+                        top->eval();
+                        if constexpr (has_clk<T>::value) { top->clk = 1; top->eval(); top->clk = 0; top->eval(); }
+                        if constexpr (has_w_en<T>::value) top->w_en = 0;
+                        shm[off] = 0;
+                        old_shm[off] = 0;
+                    }
+                } else if (shm[off] != old_shm[off]) {
                     if constexpr (has_addr<T>::value) top->addr = registers[i].addr;
                     if constexpr (has_w_data<T>::value) top->w_data = shm[off];
                     if constexpr (has_w_en<T>::value) top->w_en = 1;
@@ -526,6 +758,7 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
 
             // Synchronize Read from RTL to SHM
             for (int i = 0; i < %d; i++) {
+                if (registers[i].is_wo) continue;
                 if constexpr (has_addr<T>::value) top->addr = registers[i].addr;
                 top->eval();
                 uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
@@ -536,13 +769,16 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
                     }
                 }
             }
-            top->eval(); 
-            if constexpr (has_clk<T>::value) {
-                top->clk = 1;
-                top->eval();
-                axi_engine.post_clock(top, shm, SHM_SIZE, sim_cycle);
-                top->clk = 0;
-                top->eval();
+            top->eval();
+            bool plant_driven = plant_bridge.step(top, shm, SHM_SIZE, sim_cycle, axi_engine, m_trace, vtime);
+            if (!plant_driven) {
+                if constexpr (has_clk<T>::value) {
+                    top->clk = 1;
+                    top->eval();
+                    axi_engine.post_clock(top, shm, SHM_SIZE, sim_cycle);
+                    top->clk = 0;
+                    top->eval();
+                }
             }
             if constexpr (has_irq_out<T>::value) {
                 static int last_irq = 0;
@@ -580,13 +816,18 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
                     last_mcore_irq = 0;
                 }
             }
-            m_trace->dump(vtime++);
-            bridge.tick(top);
-            usleep(100);
+            if (!plant_driven) {
+                m_trace->dump(vtime++);
+                bridge.tick(top);
+                usleep(100);
+            } else {
+                bridge.tick(top);
+            }
         }
 }
 
 int main(int argc, char** argv) {
+    signal(SIGPIPE, SIG_IGN);
     Verilated::commandArgs(argc, argv);
     Vvfpga_top* top = new Vvfpga_top;
     int fd = open(SHM_FILE, O_CREAT | O_RDWR, 0666);
@@ -615,6 +856,7 @@ int main(int argc, char** argv) {
 """ % (
             min_base,
             ", ".join(reg_defs),
+            len(reg_defs),
             len(reg_defs),
             len(reg_defs),
         )
