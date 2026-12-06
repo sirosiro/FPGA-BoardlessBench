@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { io } from 'socket.io-client';
 
 const DashboardContext = createContext(null);
@@ -104,6 +104,8 @@ export const DashboardProvider = ({ children }) => {
     expandedDevices: {},
     expandedGroups: {}
   });
+  const [pluginPaneStates, setPluginPaneStates] = useState({});
+  const [paneStateRevision, setPaneStateRevision] = useState(0);
   const [memoryError, setMemoryError] = useState(null);
   const [timeTravelState, setTimeTravelState] = useState({
     isLive: true,
@@ -186,6 +188,11 @@ export const DashboardProvider = ({ children }) => {
             setTracerState(payload);
           } else if (type === 'SYNC_MONITOR_STATE' && payload) {
             setMonitorState(payload);
+          } else if (type === 'SYNC_PLUGIN_PANE_STATES' && payload) {
+            setPluginPaneStates(payload.states || {});
+            if (payload.isRestore) {
+              setPaneStateRevision(r => r + 1);
+            }
           }
         };
       }
@@ -308,6 +315,51 @@ export const DashboardProvider = ({ children }) => {
     });
   };
 
+  const updatePluginPaneState = useCallback((paneId, partial) => {
+    if (!paneId || !partial || typeof partial !== 'object') return;
+    setPluginPaneStates(prev => {
+      const currentPane = prev[paneId] || {};
+      const changed = Object.keys(partial).some(k => {
+        const a = currentPane[k];
+        const b = partial[k];
+        if (a === b) return false;
+        if (a && b && typeof a === 'object' && typeof b === 'object') {
+          return JSON.stringify(a) !== JSON.stringify(b);
+        }
+        return true;
+      });
+      if (!changed) return prev;
+      const next = {
+        ...prev,
+        [paneId]: {
+          ...currentPane,
+          ...partial
+        }
+      };
+        try {
+          if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+            const ch = new BroadcastChannel('fbb_dashboard_sync');
+            ch.postMessage({ type: 'SYNC_PLUGIN_PANE_STATES', payload: { states: next, isRestore: false } });
+            ch.close();
+          }
+        } catch { /* ignore BroadcastChannel errors */ }
+      return next;
+    });
+  }, []);
+
+  const restorePluginPaneStates = useCallback((states) => {
+    const normalized = (states && typeof states === 'object') ? states : {};
+    setPluginPaneStates(normalized);
+    setPaneStateRevision(r => r + 1);
+    try {
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        const ch = new BroadcastChannel('fbb_dashboard_sync');
+        ch.postMessage({ type: 'SYNC_PLUGIN_PANE_STATES', payload: { states: normalized, isRestore: true } });
+        ch.close();
+      }
+    } catch { /* ignore BroadcastChannel errors */ }
+  }, []);
+
   const isGpioDev = (d) => {
     if (!d) return false;
     if (d.type === 'gpio') return true;
@@ -359,6 +411,10 @@ export const DashboardProvider = ({ children }) => {
     monitorState,
     setMonitorState,
     updateMonitorState,
+    pluginPaneStates,
+    paneStateRevision,
+    updatePluginPaneState,
+    restorePluginPaneStates,
     memoryError,
     setMemoryError,
   }), [
@@ -377,6 +433,10 @@ export const DashboardProvider = ({ children }) => {
     hiddenTraceKeys,
     tracerState,
     monitorState,
+    pluginPaneStates,
+    paneStateRevision,
+    updatePluginPaneState,
+    restorePluginPaneStates,
     memoryError
   ]);
 

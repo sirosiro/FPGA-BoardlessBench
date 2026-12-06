@@ -20,9 +20,11 @@ function DashboardInner() {
     tracerState, 
     monitorState, 
     hiddenTraceKeys, 
+    pluginPaneStates,
     setTracerState, 
     setMonitorState, 
-    setHiddenTraceKeys 
+    setHiddenTraceKeys,
+    restorePluginPaneStates
   } = useDashboard();
   const apiRef = useRef(null);
   const [saveStatus, setSaveStatus] = useState('Save Layout');
@@ -45,10 +47,13 @@ function DashboardInner() {
         if (layoutData && Object.keys(layoutData).length > 0) {
           // Restore pane selection / display states if present
           if (layoutData._fbb_pane_state) {
-            const { tracer, monitor, hiddenTraceKeys: savedHidden } = layoutData._fbb_pane_state;
+            const { tracer, monitor, hiddenTraceKeys: savedHidden, panes: savedPanes } = layoutData._fbb_pane_state;
             if (tracer) setTracerState(prev => ({ ...prev, ...tracer }));
             if (monitor) setMonitorState(prev => ({ ...prev, ...monitor }));
             if (savedHidden) setHiddenTraceKeys(savedHidden);
+            restorePluginPaneStates(savedPanes || {});
+          } else {
+            restorePluginPaneStates({});
           }
 
           // Remap stale UART device names in saved layout to actual manifest UARTs
@@ -90,6 +95,22 @@ function DashboardInner() {
   const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
   const paneParam = searchParams.get('pane');
   const screenParam = searchParams.get('screen') || 'main';
+
+  // Restore saved plugin pane states when opened in standalone ?pane=<id> view
+  useEffect(() => {
+    if (!paneParam) return;
+    const layoutUrl = screenParam && screenParam !== 'main' && screenParam !== 'default'
+      ? `/api/layout?screen=${encodeURIComponent(screenParam)}`
+      : '/api/layout';
+    fetch(layoutUrl)
+      .then(res => (res.ok ? res.json() : null))
+      .then(layoutData => {
+        if (layoutData?._fbb_pane_state?.panes) {
+          restorePluginPaneStates(layoutData._fbb_pane_state.panes);
+        }
+      })
+      .catch(() => {});
+  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -324,6 +345,7 @@ function DashboardInner() {
     if (!apiRef.current) return;
     const restored = await restoreSavedLayout(apiRef.current);
     if (!restored) {
+      restorePluginPaneStates({});
       initLayout(apiRef.current);
     }
   };
@@ -350,11 +372,12 @@ function DashboardInner() {
     if (!apiRef.current) return;
     const layoutData = apiRef.current.toJSON();
 
-    // Preserve Registers & Tracer display / selection state
+    // Preserve Registers, Tracer, and DPPA plugin display states
     layoutData._fbb_pane_state = {
       tracer: tracerState,
       monitor: monitorState,
-      hiddenTraceKeys: hiddenTraceKeys
+      hiddenTraceKeys: hiddenTraceKeys,
+      panes: pluginPaneStates
     };
 
     const layoutUrl = screenParam && screenParam !== 'main' && screenParam !== 'default'
