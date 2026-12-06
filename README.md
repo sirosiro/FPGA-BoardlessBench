@@ -464,8 +464,12 @@ docker compose run --rm --service-ports lab ./start_lab.sh tests/scenarios/01_st
 プロジェクトのルートディレクトリで以下のコマンドを実行します。コンテナはバックグラウンドで起動し続けます。これにより、自動的にポート `8080`, `3000`, `3001` がホストにマッピングされます。
 
 ```bash
-docker compose up -d
+# 初回、または git pull 後に .devcontainer/Dockerfile が更新された場合は --build を付与
+docker compose up -d --build
 ```
+
+> [!TIP] **過去の Docker イメージが残っている場合の注意**
+> すでにビルド済みの古いイメージがローカルに残っていると、通常の `docker compose up -d` や `docker compose run` では新しい依存パッケージ（Rust ツールチェーンや `libegl1-mesa-dev` 等）が反映されません。`git pull` 後にテストがツール未検出・ヘッダ未検出で失敗する場合は、`docker compose down && docker compose build --no-cache && docker compose up -d`（VS Code Dev Containers の場合は **`Dev Containers: Rebuild Container`**）でコンテナイメージを再構築してください。
 
 #### 2. コンテナ内でのコマンド実行
 コンテナ内に入り、任意のテストシナリオを実行します。
@@ -855,15 +859,15 @@ F-BBは、ハードウェア記述言語（RTL）から、低レイヤーのシ�
 
 ビルド成果物（`build`, `dist`, `obj_dir`）、外部パッケージ（`node_modules`）、および一時ファイルを除外し、`./tests/run_tests.sh --clean --cleanall` によって動的取得される外部 RTOS・スケジューラ（FreeRTOS, ThreadX, CMSIS_5, simple-functions-scheduler 等）を除外したリポジトリ全体の静的ソースコードを `cloc` (Count Lines of Code v1.90) にて計測した結果です。
 
-F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 57,295 行 (約 57.3k LOC)**、総行数 **72,162 行**（全 441 ファイル）で構成されています。
+F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 57,298 行 (約 57.3k LOC)**、総行数 **72,166 行**（全 441 ファイル）で構成されています。
 
 > **Project Scale Summary (`cloc` 計測値):**
-> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **57,295 Lines of Code** *(総行数 72,162行 / 441ファイル / コメント 4,866行 / 空行 10,001行)*
+> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **57,298 Lines of Code** *(総行数 72,166行 / 441ファイル / コメント 4,866行 / 空行 10,002行)*
 > - **主要言語構成:** *(Markdown/Doc: ~14.7k LOC, C/C++: ~14.3k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~8.6k LOC, JSON: ~7.7k LOC, Python: ~5.0k LOC, JavaScript: ~2.7k LOC)*
 
 | 言語分類 (cloc) | 拡張子 | ファイル数 | 空行 (Blank) | コメント (Comment) | 実コード (Pure LOC) | 総行数 (Total Lines) | 主な構成要素と役割 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Markdown** | `.md` | 139 | 5,293 | 0 | **14,746行** | **20,039行** | システム仕様書、ADR、初学者学習ロードマップ、全38シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
+| **Markdown** | `.md` | 139 | 5,294 | 0 | **14,749行** | **20,043行** | システム仕様書、ADR、初学者学習ロードマップ、全38シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
 | **JSX** | `.jsx` | 22 | 691 | 241 | **8,627行** | **9,559行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン） |
 | **JSON / Manifest** | `.json` | 36 | 0 | 0 | **7,667行** | **7,667行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
 | **C++** | `.cpp` | 25 | 1,012 | 989 | **6,540行** | **8,541行** | Verilator シミュレーションコア、PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
@@ -875,7 +879,7 @@ F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プ
 | **Bourne Shell** | `.sh` | 43 | 219 | 208 | **1,158行** | **1,585行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
 | **CMake** | `CMakeLists.txt` / `.cmake` | 26 | 135 | 70 | **906行** | **1,111行** | マルチターゲットビルド設定（シナリオ・PPA・カーネル・ハードウェア抽象化層） |
 | **Other / Rust** | `.rs` / `.css` / 他 | 22 | 164 | 118 | **942行** | **1,224行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
-| **合計 (SUM Total)** | **-** | **441** | **10,001** | **4,866** | **57,295行** | **72,162行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
+| **合計 (SUM Total)** | **-** | **441** | **10,002** | **4,866** | **57,298行** | **72,166行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
 
 
 > **コード生成エンジンによる動的コード**
