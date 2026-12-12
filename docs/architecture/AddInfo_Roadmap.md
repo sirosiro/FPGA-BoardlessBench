@@ -1,28 +1,28 @@
 # FPGA-BoardlessBench (F-BB) ロードマップ
 
 本ドキュメントは、FPGA-BoardlessBench (F-BB) の今後の進化に向けた開発ロードマップです。  
-すでに実現・統合された機能（GPIO, UART, I2C, SPI, AXI CDMA, SocketCAN, SDカード, PPA/DPPA プラグイン, Linux + RTOS/ベアメタル AMP 等）については [README.md](../../README.md) および [AddInfo_history.md](./AddInfo_history.md) を参照してください。
+すでに実現・統合された機能（AXI GPIO, UART, I2C, SPI, SocketCAN, 仮想 SD カード, PPA/DPPA プラグイン, UIO 非同期 IRQ, プロトコル・アサーション, 決定論的カオス障害注入 / AxiStallEngine, Plant-in-the-Loop (`FbbPlantBridge`), GTR 分離, Linux + RTOS/ベアメタル/Rust AMP 等）については [README.md](../../README.md)、[ARCHITECTURE_MANIFEST.md](../../ARCHITECTURE_MANIFEST.md) および [AddInfo_history.md](./AddInfo_history.md) を参照してください。
 
 ---
 
 ## 1. Zynq PS ペリフェラル対応状況と未実装テーマ
 
-主要な Zynq PS 内蔵ペリフェラルの実装ステータス、および直近〜中期で取り組む未実装機能の方向性です。
+主要な Zynq PS 内蔵ペリフェラルおよび相当機能の実装ステータス、および直近〜中期で取り組む未実装・拡張機能の方向性です。
 
-| ペリフェラル | Zynq 仕様 | ステータス | エミュレーションの方向性・残課題 | 優先度 |
+| ペリフェラル | Zynq 仕様 | ステータス | 実装の現状・残課題 | 優先度 |
 | :--- | :--- | :--- | :--- | :--- |
-| **GPIO (MIO/EMIO)** | 最大118本 | **対応済** | 118ch双方向、Web UI トグルスイッチ/LED連携 | - |
-| **UART** | 2ポート | **対応済** | PTYリダイレクト、マルチポート同時監視、TCPブリッジ | - |
-| **I2C** | 2ポート | **対応済** | ioctl横取り・UNIXソケット中継（AT24C02C, SSD1306等） | - |
-| **SPI** | 2ポート | **対応済** | マルチスレーブ（Flash/ADC）、PL物理ピン同期ブリッジ | - |
-| **SD/SDIO** | 2ポート | **対応済** | システムコールフックによるローカルディレクトリ透過マウント | - |
-| **CDMA / DMA** | 1チャネル (AXI CDMA) | **対応済** | C-Shim Writeフックによる即時 memcpy、アライメント検証 | - |
-| **CAN** | 2ポート | **対応済** | Linux標準 SocketCAN (AF_CAN) 100% 透過エミュレーション | - |
+| **GPIO (MIO/EMIO)** | 最大118本 (MIO 54 + EMIO 64) | **一部対応** | **PL AXI GPIO (`xlnx,xps-gpio` / `/dev/uio*`) ＋ RTL 118ch 汎用ピン配列 (`l_pins_i/o/t`)・Web UI 連携は対応済**（既定表示 16ch）。Zynq PS 固有 MIO/EMIO（`xlnx,zynq-gpio` / `/dev/gpiochip*`）のインターセプトは未対応 | 低 |
+| **UART** | 2ポート (PS) | **対応済** | PTY リダイレクト、`tcsetattr` ボーレート監視、マルチポート同時監視（`ttyUL*` 含め 3 ポート以上対応）、TCP ブリッジ | - |
+| **I2C** | 2ポート | **対応済** | `ioctl(I2C_RDWR)` 横取り・UNIX ソケット中継（AT24C02C, SSD1306, HT16K33 等） | - |
+| **SPI** | 2ポート | **対応済** | `ioctl(SPI_IOC_MESSAGE)` マルチスレーブ（W25Q128 Flash / MCP3208 ADC）、PL 物理ピン同期ブリッジ（`PlSpiBridge`） | - |
+| **SD/SDIO** | 2ポート | **一部対応 (1ポート)** | `mount()`/`umount()` フックによる **`/dev/mmcblk0`（`mmcblk0p*`）のローカルディレクトリ透過マウントのみ対応済**。第 2 ポート（`/dev/mmcblk1*`）および SDHCI レジスタ/ブロック DMA は未対応 | 低 |
+| **CDMA / DMA** | 1チャネル (AXI CDMA) | **一部対応 (枠組みのみ)** | `/dev/uio*`・`/dev/mem`（`MAP_FIXED_NOREPLACE`）によるレジスタ/DRAM 空間共有と `DMADecErr` カオス障害注入のみ対応済。`BTT (0x28)` 書込みをトリガーとしたシミュレータ/C-Shim 側での自動 `memcpy`・アライメント検証は未実装（現状のテストシナリオは FW 側 C コードで直接 `memcpy` を実行） | 中〜高 |
+| **CAN** | 2ポート | **対応済** | Linux 標準 SocketCAN (`AF_CAN`) 透過エミュレーション（`can0`/`can1`、フィルタ、共有メモリリング監視） | - |
 | **QSPI Flash** | 1ポート | **未対応** | `mmap` による仮想 ROM イメージの高速読み出しと実行（XIP: Execute-in-Place） | 高 |
 | **Ethernet (GEM)** | 2ポート | **未対応** | ホスト Linux の TAP/TUN デバイスと直結し、仮想 FPGA を LAN 内の独立した IP ノードとして透過通信 | 中 |
 | **USB 2.0 (OTG)** | 2ポート | **未対応** | 仮想 USB デバイススタック（USB/IP または V4L2 仮想カメラ・マスストレージ連携） | 低 |
-| **WDT (Watchdog)** | 3個 | **未対応** | 周期キック監視とタイムアウト時の仮想リセット・アラート発報 | 低 |
-| **TTC (Triple Timer)** | 2個 | **未対応** | ナノ秒精度のクロック同期タイマーイベントおよび割り込み発火 | 低 |
+| **WDT (Watchdog)** | 3個 | **未対応** | Zynq PS 汎用 WDT（`xscuwdt`）の周期キック監視・タイムアウト制御（※PL ユーザー回路の独自レジスタ実装は対象外） | 低 |
+| **TTC (Triple Timer)** | 2個 | **未対応** | Zynq PS 汎用 TTC（`cdns,ttc`）のクロック同期タイマーおよび割り込み発火（※PL ユーザー回路の独自タイマー IP は対象外） | 低 |
 
 ---
 
@@ -48,6 +48,8 @@
 * **獲得する未来**:
   * 回路の異常遷移、モータの脱調、プロトコルのセマンティックな不整合を AI が数ミリ秒で嗅ぎ分け、自律的に安全停止や警告を発行。
   * AMR 自律走行テストの「経路の滑らかさ」や「壁際走行の危険度」を AI がリアルタイム採点し、定性的な挙動評価を CI/CD 内で自動化。
+* **現状の到達点**:
+  Web ダッシュボードの汎用 Ollama ローカル AI プロキシ（`/api/ai/status`, `/api/ai/chat`）のみ実装済。シミュレーションループ内部に常駐するリアルタイム推論・自動安全停止機能は未実装。
 
 ### 妄想 2: 超並列 100ノード仮想クラスタ (群ロボット・車載メッシュのPC内シミュレーション)
 * **概要**:
@@ -58,10 +60,12 @@
 
 ### 妄想 3: サイバーフィジカル・デジタルツイン (3D 物理空間との完全ループ)
 * **概要**:
-  F-BB の Web ダッシュボードが、WebAssembly や Three.js、外部の 3D 物理エンジン（Gazebo 等）と直結する構想。
+  F-BB の Web ダッシュボードや外部物理プラントが、Three.js・WebAssembly・外部 3D 物理エンジン（Gazebo 等）と直結する構想。
 * **獲得する未来**:
   * 画面内の 3D 空間でロボットや車両が走行し、その車輪エンコーダパルスや仮想カメラ（V4L2）の物理映像が、PC 内の仮想 FPGA の AXI バスへリアルタイムに逆流。
   * 回路の PWM 制御から物理現象、ソフトウェアの認識・制御ループまで、一切の実機基板なしで完全に閉じたサイバーフィジカル空間を提供。
+* **現状の到達点（基盤を一部実装済）**:
+  ADR #018 の汎用 Plant-in-the-Loop ブリッジ（`FbbPlantBridge` / `FBP1` ソケット経由の 32ch PWM パルス積算 ⇔ 外部物理プラント同期ループ）、[P02_robot_amr_ros2](../../tests/scenarios/P02_robot_amr_ros2/)（`ros2_control` 閉ループ＋2D マップ）、および DPPA 拡張による 3D ビューア連携はすでに稼働済。外部 Gazebo 直結・V4L2 仮想カメラ入力・WebAssembly 物理統合は未実装。
 
 ### 妄想 4: AI 自律回路ファウンドリ (スペックから完全パス回路までの全自動ループ)
 * **概要**:
@@ -69,6 +73,8 @@
 * **獲得する未来**:
   * エージェントが Verilog コードを生成し、F-BB の C++ シミュレーションを数秒で回し、波形（VCD）やログを自己診断。
   * バグがあれば自律的に修正を繰り返し、100% テストをパスする RTL、Linux ドライバ、ドキュメントのセットを全自動納品する。
+* **現状の到達点**:
+  Verilog HDL からの `config.dts` / `config.gtr` 抽出パイプライン（`fbb import` / `v2gtr`、ADR #016）は実装済。仕様書から Verilog 実装・自動修正までを一気通貫で完結させる無人ループ基盤は未実装。
 
 ### 妄想 5: アーキテクチャフリーな「仮想スーパー・マザーボード」
 * **概要**:
