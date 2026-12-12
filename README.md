@@ -386,7 +386,7 @@ fbb test
   ```
 
 * **統合 Web ダッシュボード＆対話シェル体験（`S01_cpp_lfsr_sequencer`）:**
-  Web UI 上で 64ch GPIO、Register State Tracer、シリアルコンソールが連動するショーケース環境を起動します。
+  Web UI 上で GPIO（LED）、Register State Tracer、シリアルコンソールが連動するショーケース環境を起動します。
   ```bash
   ./start_lab.sh tests/scenarios/S01_cpp_lfsr_sequencer/
   ```
@@ -597,7 +597,7 @@ F-BBでは、ハードウェアトポロジーを定義する `config.dts` と�
 
 F-BBは、コアとなる透過エミュレーション層に加えて、開発効率を最大化する多彩な可視化・デバッグコンポーネントを標準搭載しています。
 
-- **マルチデバイス・マルチバス対応**: 複数のI2Cバスの個別識別や、UART通信のPTYリダイレクト（TCPブリッジ経由でのコンソール対話）、SoC規模（最大118チャネル）の双方向GPIOエミュレーション、および車載 SocketCAN 透過通信をサポートします。
+- **マルチデバイス・マルチバス対応**: 複数のI2Cバスの個別識別や、UART通信のPTYリダイレクト（TCPブリッジ経由でのコンソール対話）、SoC規模（最大118本、DTS の `ngpios` / `xlnx,gpio-width` 指定に応じた動的 UI 表示対応）の双方向GPIOエミュレーション、および車載 SocketCAN 透過通信をサポートします。
 - **RTL統合シミュレーション**: [Verilator](./docs/architecture/AddInfo_verilator.md) を用いた高速なRTLシミュレーション（`rtl.f` ファイルリスト対応、`: WO` ストローブ自動クリア、非ゼロRTLリセット同期）をサポートし、共有メモリ経由でレジスタ値を同期します。さらに汎用 **Plant-in-the-Loop ブリッジ**（`FbbPlantBridge` / `/tmp/fbb_plant_io.sock`、`plant_pwm_o` / `plant_out_bus` / `plant_in_bus` ポートの SFINAE 自動検出）および C-Shim の `mmap64` インターセプトにより、外部物理プラントプロセスとサイクル同期して動作します。
 - **Webダッシュボード**: Webベースのインターフェース（ポート 8080）を介して、レジスタやGPIOの入出力状態をリアルタイムで監視・操作できます（他レジスタと競合しないアトミックな4バイト局所書き込みにより、ファームウェア実行中も非侵襲にGPIO入力注入が可能。また `mmio:write` による外部プラグイン・シミュレータからの汎用MMIO書き込みブリッジを完備）。VS Codeライクなドッキングレイアウト（Dockview）を採用し、閉じたペインを個別復元できる **`+ Add Pane` プルダウンメニュー** や、ペリフェラル未接続時の **`Virtual Peripheral View` スタンバイ画面**、レジスタの変化履歴を可視化する **Register State Tracer**、GTRサブグループ定義（`/* Control */`, `/* Registers */`）に基づく論理カード分割と二重スクロールを排除したレスポンシブな **Register Monitor**、車載通信を可視化・操作する **CAN Bus Analyzer**、および `fbb-plugin.json` / `board.svg` に基づく **汎用ペリフェラルビュー (`GenericPeripheralPane`)** を備えています。デフォルトで 1:1 実基板ベクター画像 (`[PCB Board]`) を表示し、50%〜400% のズーム操作時にマウスのクリック＆ドラッグによる自由な視点移動（パンニング）に対応しています。（※提供される全15種類のペインの詳細な機能・操作方法・キーボードショートカットは、[dashboard/README.md](dashboard/README.md#デフォルトペイン一覧操作リファレンス-built-in-panes-reference) を参照してください）。
   さらに最新の **DPPA (Dashboard Pane Plugin Architecture)** と **ハイブリッド・マルチスクリーン構成** により、以下の高度なマルチモニタコックピット機能を提供します：

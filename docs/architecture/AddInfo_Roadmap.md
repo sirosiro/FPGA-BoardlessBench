@@ -5,13 +5,15 @@
 
 ---
 
-## 1. Zynq PS ペリフェラル対応状況と未実装テーマ
+## 1. SoC ペリフェラル対応状況と未実装テーマ（Zynq 仕様比較）
 
-主要な Zynq PS 内蔵ペリフェラルおよび相当機能の実装ステータス、および直近〜中期で取り組む未実装・拡張機能の方向性です。
+主要な SoC ペリフェラル（Zynq PS 構成を比較基準としたもの）の実装ステータスと、直近〜中期で取り組む未実装・拡張テーマです。  
+なお、F-BB コアは [README.md](../../README.md#アーキテクチャ境界上流汎用基盤と下流ボード別プロジェクトの分離方針) に定める **SoC・ベンダー非依存基盤** に徹するため、特定ベンダー固有のハードウェア機構（PS MIO/EMIO や専用レジスタ仕様）をコアへ組み込まず、Linux 標準インターフェースおよび DTS/GTR 駆動の汎用 MMIO/RTL として統合しています。
 
-| ペリフェラル | Zynq 仕様 | ステータス | 実装の現状・残課題 | 優先度 |
+| ペリフェラル | 比較基準 (Zynq 仕様) | ステータス | 実装の現状・設計方針・残課題 | 優先度 |
 | :--- | :--- | :--- | :--- | :--- |
-| **GPIO (MIO/EMIO)** | 最大118本 (MIO 54 + EMIO 64) | **一部対応** | **PL AXI GPIO (`xlnx,xps-gpio` / `/dev/uio*`) ＋ RTL 118ch 汎用ピン配列 (`l_pins_i/o/t`)・Web UI 連携は対応済**（既定表示 16ch）。Zynq PS 固有 MIO/EMIO（`xlnx,zynq-gpio` / `/dev/gpiochip*`）のインターセプトは未対応 | 低 |
+| **GPIO (汎用 MMIO / PL)** | 最大118本 | **対応済** | RTL 118ch 標準ピン配列 (`l_pins_i/o/t`) ＋ `/dev/uio*` MMIO・Web UI 連携に対応済（DTS の `ngpios` / `xlnx,gpio-width` / `INV_TRI` 等により 1〜118ch を動的表示、未指定時のみ互換既定 16ch）。Zynq PS 固有 MIO/EMIO（`xlnx,zynq-gpio`）をコアに持たないのは実装漏れではなく、**ベンダー非依存原則に基づき特定 SoC 固有 IP を排除しているため** | - |
+| **GPIO (`/dev/gpiochip*`)** | Linux 標準 GPIO (`libgpiod`) | **未対応** | 特定ベンダーに依存しない Linux 標準キャラクタデバイス `/dev/gpiochip*` (`ioctl`) の汎用透過フック（`/dev/uio*` MMIO ではなく `libgpiod` を使うアプリ向け拡張候補） | 低 |
 | **UART** | 2ポート (PS) | **対応済** | PTY リダイレクト、`tcsetattr` ボーレート監視、マルチポート同時監視（`ttyUL*` 含め 3 ポート以上対応）、TCP ブリッジ | - |
 | **I2C** | 2ポート | **対応済** | `ioctl(I2C_RDWR)` 横取り・UNIX ソケット中継（AT24C02C, SSD1306, HT16K33 等） | - |
 | **SPI** | 2ポート | **対応済** | `ioctl(SPI_IOC_MESSAGE)` マルチスレーブ（W25Q128 Flash / MCP3208 ADC）、PL 物理ピン同期ブリッジ（`PlSpiBridge`） | - |

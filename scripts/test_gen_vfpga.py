@@ -93,5 +93,59 @@ class TestVFPGAEngine(unittest.TestCase):
         self.assertTrue(any(d["name"] == "vfpga_reg" for d in manifest["devices"]))
         self.assertTrue(any(d["type"] == "i2c" for d in manifest["devices"]))
 
+    def test_manifest_gpio_pin_counts(self):
+        import json
+        import tempfile
+
+        dts_text = """/dts-v1/;
+/ {
+    gpio_118: gpio@41200000 {
+        compatible = "xlnx,xps-gpio-1.00.a";
+        reg = <0x41200000 0x1000>;
+        label = "/dev/uio0";
+        ngpios = <118>;
+        registers = "DATA1 @ 0x00, TRI1 @ 0x04, DATA2 @ 0x08, TRI2 @ 0x0C, DATA3 @ 0x10, TRI3 @ 0x14, DATA4 @ 0x18, TRI4 @ 0x1C";
+    };
+    gpio_dual: gpio@41210000 {
+        compatible = "xlnx,xps-gpio-1.00.a";
+        reg = <0x41210000 0x1000>;
+        label = "/dev/uio1";
+        xlnx,gpio-width = <16>;
+        xlnx,gpio2-width = <8>;
+        registers = "DATA @ 0x00, TRI @ 0x04, DATA2 @ 0x08, TRI2 @ 0x0C";
+    };
+    gpio_clamped: gpio@41220000 {
+        compatible = "xlnx,xps-gpio-1.00.a";
+        reg = <0x41220000 0x1000>;
+        label = "/dev/uio2";
+        ngpios = <200>;
+        registers = "DATA @ 0x00, TRI @ 0x04";
+    };
+    gpio_legacy: gpio@41230000 {
+        compatible = "xlnx,xps-gpio-1.00.a";
+        reg = <0x41230000 0x1000>;
+        label = "/dev/uio3";
+        registers = "DATA @ 0x00, TRI @ 0x04";
+    };
+};
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".dts", delete=False) as tf:
+            tf.write(dts_text)
+            dts_path = tf.name
+        try:
+            model = DTSParser.parse(dts_path)
+            manifest = json.loads(ManifestGenerator().generate(model))
+            by_name = {d["name"]: d for d in manifest["devices"]}
+
+            self.assertEqual(by_name["gpio_118"]["pin_count"], 118)
+            self.assertEqual(by_name["gpio_dual"]["channel_pins"], [16, 8])
+            self.assertEqual(by_name["gpio_dual"]["pin_count"], 24)
+            self.assertEqual(by_name["gpio_clamped"]["pin_count"], 118)
+            self.assertNotIn("pin_count", by_name["gpio_legacy"])
+            self.assertNotIn("channel_pins", by_name["gpio_legacy"])
+        finally:
+            if os.path.exists(dts_path):
+                os.remove(dts_path)
+
 if __name__ == "__main__":
     unittest.main()

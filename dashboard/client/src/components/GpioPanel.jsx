@@ -1,6 +1,36 @@
 import { ToggleRight } from 'lucide-react';
 import { useDashboard, useRegisters } from './DashboardContext';
 
+const MAX_SOC_GPIO_PINS = 118;
+const DEFAULT_LEGACY_GPIO_PINS = 16;
+
+function resolveChannelPinCounts(dev, totalChannels) {
+  const explicitChannels = Array.isArray(dev?.channel_pins)
+    ? dev.channel_pins.map(n => Math.max(0, Math.min(32, Number(n) || 0)))
+    : null;
+  if (explicitChannels && explicitChannels.length > 0) {
+    return Array.from({ length: totalChannels }, (_, idx) => (
+      idx < explicitChannels.length ? explicitChannels[idx] : 0
+    ));
+  }
+
+  const configuredTotal = Number(dev?.pin_count || dev?.pins || 0);
+  if (configuredTotal > 0) {
+    let remaining = Math.min(MAX_SOC_GPIO_PINS, configuredTotal);
+    return Array.from({ length: totalChannels }, () => {
+      if (remaining <= 0) return 0;
+      const count = Math.min(32, remaining);
+      remaining -= count;
+      return count;
+    });
+  }
+
+  // Fallback keeps existing legacy scenarios without ngpios/pin_count at 16 pins per channel
+  return Array.from({ length: totalChannels }, () => DEFAULT_LEGACY_GPIO_PINS);
+}
+
+const isBitSet = (val, bit) => (((val || 0) >>> bit) & 1) !== 0;
+
 function GpioPanel() {
   const { effectiveRegisters: registers } = useRegisters();
   const { gpioDevices, manifest, handleGpioToggle, isTimeTravelActive } = useDashboard();
@@ -55,7 +85,7 @@ function GpioPanel() {
           allGpioDevs.map((dev, i) => {
             const devRegs = registers.filter(r => r.deviceName === dev.name);
             const isHub75 = dev.compatible?.includes('hub75') || dev.name?.includes('matrix');
-            const totalPins = dev.pin_count || dev.pins || 16;
+            const hasConfiguredPinCount = Array.isArray(dev.channel_pins) || Number(dev.pin_count || dev.pins || 0) > 0;
 
             // =========================================================================
             // [CRITICAL SECTION] GPIO チャネル分離・方向・データレジスタ判定ロジック (Regression Guard)
@@ -99,8 +129,17 @@ function GpioPanel() {
 
             const sortedChannelKeys = Array.from(channelMap.keys()).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
             const totalChannels = sortedChannelKeys.length;
+            const channelPinCounts = resolveChannelPinCounts(dev, totalChannels);
+            const configuredTotal = Number(dev.pin_count || dev.pins || 0);
+            const showGlobalRange = totalChannels > 1 && configuredTotal > 32;
+            let cumulativePinOffset = 0;
 
-            return sortedChannelKeys.map(chKey => {
+            return sortedChannelKeys.map((chKey, chIdx) => {
+              const channelPins = channelPinCounts[chIdx] ?? DEFAULT_LEGACY_GPIO_PINS;
+              const channelOffset = cumulativePinOffset;
+              cumulativePinOffset += channelPins;
+              if (channelPins <= 0) return null;
+
               const chRegs = channelMap.get(chKey);
 
               const dirReg = chRegs.find(r => 
@@ -133,28 +172,42 @@ function GpioPanel() {
               const dataInVal = dataInReg?.decimal || 0;
 
               const baseLabel = isHub75 ? `${dev.name} (HUB75E Pins)` : dev.name;
-              const labelName = totalChannels > 1
-                ? `${baseLabel} (Channel ${chKey}: ${dataOutReg?.name || `CH${chKey}`})`
-                : baseLabel;
+              let labelName = baseLabel;
+              if (totalChannels > 1) {
+                const regTag = dataOutReg?.name || `CH${chKey}`;
+                if (showGlobalRange) {
+                  labelName = `${baseLabel} (Channel ${chKey}: ${regTag} · GPIO ${channelOffset}–${channelOffset + channelPins - 1})`;
+                } else if (hasConfiguredPinCount) {
+                  labelName = `${baseLabel} (Channel ${chKey}: ${regTag} · ${channelPins}ch)`;
+                } else {
+                  labelName = `${baseLabel} (Channel ${chKey}: ${regTag})`;
+                }
+              } else if (hasConfiguredPinCount && !isHub75) {
+                labelName = `${baseLabel} (${channelPins}ch)`;
+              }
 
               return (
                 <div key={`gpio-${i}-ch-${chKey}`} className="gpio-dev-group" style={{ marginBottom: '1rem' }}>
                   <div className="gpio-dev-label" style={{ fontWeight: 600, fontSize: '0.85rem', color: '#58a6ff', marginBottom: '0.5rem' }}>{labelName}</div>
                   <div className="gpio-grid">
-                    {Array.from({ length: totalPins }).map((_, bitIndex) => {
+                    {Array.from({ length: channelPins }).map((_, bitIndex) => {
                       let isInput;
                       if (dirReg) {
                         const isActiveLow = dirReg.direction_mode === 'active_low_input' || (dirReg.logical_name || '').toUpperCase().includes('INV');
-                        isInput = isActiveLow ? (dirVal & (1 << bitIndex)) === 0 : (dirVal & (1 << bitIndex)) !== 0;
+                        isInput = isActiveLow ? !isBitSet(dirVal, bitIndex) : isBitSet(dirVal, bitIndex);
                       } else {
                         isInput = !isHub75;
                       }
 
                       const isOn = isInput 
-                        ? (dataInVal & (1 << bitIndex)) !== 0
-                        : (dataOutVal & (1 << bitIndex)) !== 0 || isHub75;
+                        ? isBitSet(dataInVal, bitIndex)
+                        : isBitSet(dataOutVal, bitIndex) || isHub75;
 
-                      const pinLabel = isHub75 ? (HUB75_PIN_LABELS[bitIndex] || `B${bitIndex}`) : `B${bitIndex}`;
+                      const globalPin = channelOffset + bitIndex;
+                      const pinLabel = isHub75
+                        ? (HUB75_PIN_LABELS[bitIndex] || `B${bitIndex}`)
+                        : (showGlobalRange ? `P${globalPin}` : `B${bitIndex}`);
+                      const pinTitleName = showGlobalRange ? `P${globalPin} (Bit ${bitIndex})` : `${pinLabel} (Bit ${bitIndex})`;
 
                       return (
                         <div 
@@ -165,7 +218,7 @@ function GpioPanel() {
                             cursor: isInput && !isTimeTravelActive ? 'pointer' : 'default',
                             opacity: isTimeTravelActive && isInput ? 0.7 : 1
                           }}
-                          title={`${labelName} ${pinLabel} (Bit ${bitIndex}) - ${isInput ? (isTimeTravelActive ? 'Input (Locked in Time-Travel)' : 'Input (Click to toggle)') : 'Output (LED)'}`}
+                          title={`${labelName} ${pinTitleName} - ${isInput ? (isTimeTravelActive ? 'Input (Locked in Time-Travel)' : 'Input (Click to toggle)') : 'Output (LED)'}`}
                         >
                           <div className="gpio-indicator" style={{ pointerEvents: 'none' }}></div>
                           <span className="gpio-label" style={{ pointerEvents: 'none' }}>{pinLabel}</span>

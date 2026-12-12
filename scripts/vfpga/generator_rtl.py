@@ -862,6 +862,74 @@ int main(int argc, char** argv) {
         )
 
 
+MAX_SOC_GPIO_PINS = 118
+
+
+def _parse_dts_ints(raw_val):
+    """Parse scalar or space/comma-separated integer DTS property values."""
+    if raw_val is None or isinstance(raw_val, bool):
+        return []
+    if isinstance(raw_val, (int, float)):
+        return [int(raw_val)]
+    tokens = raw_val if isinstance(raw_val, (list, tuple)) else str(raw_val).replace(",", " ").split()
+    out = []
+    for tok in tokens:
+        try:
+            out.append(int(str(tok).strip(), 0))
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _apply_gpio_pin_metadata(dev, dev_info):
+    """Populate pin_count / channel_pins from standard Linux/Xilinx GPIO DTS properties."""
+    extra = getattr(dev, "extra_props", None)
+    if not isinstance(extra, dict):
+        return
+
+    def clamp_channel_list(raw_widths):
+        widths = []
+        remaining = MAX_SOC_GPIO_PINS
+        for w in raw_widths:
+            if w <= 0 or remaining <= 0:
+                continue
+            clamped = min(32, w, remaining)
+            widths.append(clamped)
+            remaining -= clamped
+        return widths
+
+    for key in ("fbb,channel-pins", "channel_pins"):
+        if key in extra:
+            widths = clamp_channel_list(_parse_dts_ints(extra[key]))
+            if widths:
+                dev_info["channel_pins"] = widths
+                dev_info["pin_count"] = sum(widths)
+                return
+
+    if "xlnx,gpio-width" in extra:
+        raw_widths = _parse_dts_ints(extra.get("xlnx,gpio-width"))[:1]
+        if "xlnx,gpio2-width" in extra:
+            raw_widths.extend(_parse_dts_ints(extra.get("xlnx,gpio2-width"))[:1])
+        widths = clamp_channel_list(raw_widths)
+        if widths:
+            dev_info["channel_pins"] = widths
+            dev_info["pin_count"] = sum(widths)
+            return
+
+    for key in ("ngpios", "pin_count", "pins"):
+        if key in extra:
+            vals = _parse_dts_ints(extra[key])
+            if len(vals) == 1 and vals[0] > 0:
+                dev_info["pin_count"] = min(vals[0], MAX_SOC_GPIO_PINS)
+                return
+            if len(vals) > 1:
+                widths = clamp_channel_list(vals)
+                if widths:
+                    dev_info["channel_pins"] = widths
+                    dev_info["pin_count"] = sum(widths)
+                    return
+
+
 class ManifestGenerator(BaseGenerator):
     """
     @class ManifestGenerator
@@ -945,6 +1013,7 @@ class ManifestGenerator(BaseGenerator):
                 ],
                 "extra": dev.extra_props,
             }
+            _apply_gpio_pin_metadata(dev, dev_info)
             compat_str = None
             if hasattr(dev, "extra_props") and isinstance(dev.extra_props, dict):
                 compat_str = dev.extra_props.get("compatible")
