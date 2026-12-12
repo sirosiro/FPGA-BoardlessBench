@@ -13,12 +13,12 @@
 | ペリフェラル | 比較基準 (Zynq 仕様) | ステータス | 実装の現状・設計方針・残課題 | 優先度 |
 | :--- | :--- | :--- | :--- | :--- |
 | **GPIO (汎用 MMIO / PL)** | 最大118本 | **対応済** | RTL 118ch 標準ピン配列 (`l_pins_i/o/t`) ＋ `/dev/uio*` MMIO・Web UI 連携に対応済（DTS の `ngpios` / `xlnx,gpio-width` / `INV_TRI` 等により 1〜118ch を動的表示、未指定時のみ互換既定 16ch）。Zynq PS 固有 MIO/EMIO（`xlnx,zynq-gpio`）をコアに持たないのは実装漏れではなく、**ベンダー非依存原則に基づき特定 SoC 固有 IP を排除しているため** | - |
-| **GPIO (`/dev/gpiochip*`)** | Linux 標準 GPIO (`libgpiod`) | **未対応** | 特定ベンダーに依存しない Linux 標準キャラクタデバイス `/dev/gpiochip*` (`ioctl`) の汎用透過フック（`/dev/uio*` MMIO ではなく `libgpiod` を使うアプリ向け拡張候補） | 低 |
+| **GPIO (`/dev/gpiochip*`)** | Linux 標準 GPIO (`libgpiod`) | **一部対応 (同期 I/O)** | `/dev/gpiochip*` の同期 `ioctl`（`GPIO_GET_CHIPINFO_IOCTL`、ABI v1 `GPIO_GET_LINEHANDLE_IOCTL` / `GPIOHANDLE_*`、ABI v2 `GPIO_V2_GET_LINEINFO_IOCTL` / `GPIO_V2_GET_LINE_IOCTL` / `GPIO_V2_LINE_*`）を共有メモリレジスタへ透過接続済。非同期エッジ検出イベント監視（`GPIO_GET_LINEEVENT_IOCTL` / `EDGE_*`）は未実装（`ENOTSUP` を返却） | 低 |
 | **UART** | 2ポート (PS) | **対応済** | PTY リダイレクト、`tcsetattr` ボーレート監視、マルチポート同時監視（`ttyUL*` 含め 3 ポート以上対応）、TCP ブリッジ | - |
 | **I2C** | 2ポート | **対応済** | `ioctl(I2C_RDWR)` 横取り・UNIX ソケット中継（AT24C02C, SSD1306, HT16K33 等） | - |
 | **SPI** | 2ポート | **対応済** | `ioctl(SPI_IOC_MESSAGE)` マルチスレーブ（W25Q128 Flash / MCP3208 ADC）、PL 物理ピン同期ブリッジ（`PlSpiBridge`） | - |
 | **SD/SDIO** | 2ポート | **一部対応 (1ポート)** | `mount()`/`umount()` フックによる **`/dev/mmcblk0`（`mmcblk0p*`）のローカルディレクトリ透過マウントのみ対応済**。第 2 ポート（`/dev/mmcblk1*`）および SDHCI レジスタ/ブロック DMA は未対応 | 低 |
-| **CDMA / DMA** | 1チャネル (AXI CDMA) | **一部対応 (枠組みのみ)** | `/dev/uio*`・`/dev/mem`（`MAP_FIXED_NOREPLACE`）によるレジスタ/DRAM 空間共有と `DMADecErr` カオス障害注入のみ対応済。`BTT (0x28)` 書込みをトリガーとしたシミュレータ/C-Shim 側での自動 `memcpy`・アライメント検証は未実装（現状のテストシナリオは FW 側 C コードで直接 `memcpy` を実行） | 中〜高 |
+| **CDMA / DMA** | 1チャネル (AXI CDMA) | **一部対応 (Simpleモード対応済)** | `SA` / `DA` / `BTT (0x28)` 書込みをトリガーとしたシミュレータ側の自動 `memmove` 転送（4バイトアライメント・アドレス境界検証、`DMADecErr` 設定、`IOC_IrqEn` 有効時の UIO `eventfd` 完了割り込み・W1C クリアを含む）および `DMADecErr` カオス障害注入に対応済。Scatter-Gather（記述子チェーン）およびサイクル精度ストール連動は未実装 | 中 |
 | **CAN** | 2ポート | **対応済** | Linux 標準 SocketCAN (`AF_CAN`) 透過エミュレーション（`can0`/`can1`、フィルタ、共有メモリリング監視） | - |
 | **QSPI Flash** | 1ポート | **未対応** | `mmap` による仮想 ROM イメージの高速読み出しと実行（XIP: Execute-in-Place） | 高 |
 | **Ethernet (GEM)** | 2ポート | **未対応** | ホスト Linux の TAP/TUN デバイスと直結し、仮想 FPGA を LAN 内の独立した IP ノードとして透過通信 | 中 |

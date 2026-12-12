@@ -13,6 +13,7 @@
 #include <sys/mman.h>
 #include <stdint.h>
 #include <termios.h>
+#include <poll.h>
 #include "vfpga_device_config.h"
 
 /* AXI CDMA Register Offsets (Zynq Hardware Specification) */
@@ -233,6 +234,64 @@ static int test_overrun_truncation(volatile uint32_t *cdma, uint32_t *src_mem, u
     return pass ? 0 : -1;
 }
 
+/* Test 5: Hardware-Emulated Simple-Mode CDMA (BTT Trigger + Completion IRQ without FW memcpy) */
+static int test_hw_cdma_auto_transfer_and_irq(volatile uint32_t *cdma, uint32_t *src_mem, uint32_t *dst_mem) {
+    int uio_fd = open("/dev/uio0", O_RDWR);
+    if (uio_fd < 0) {
+        perror("open /dev/uio0 failed");
+        return -1;
+    }
+    uint32_t unmask = 1;
+    if (write(uio_fd, &unmask, sizeof(unmask)) != sizeof(unmask)) {
+        perror("uio unmask failed");
+        close(uio_fd);
+        return -1;
+    }
+
+    for (int i = 0; i < 256; i++) {
+        src_mem[i] = 0xCAFE0000u + (uint32_t)i;
+        dst_mem[i] = 0x0u;
+    }
+
+    // Reset BTT, enable IOC_IrqEn (bit 12), set SA/DA, and kick transfer via BTT=512 (no FW memcpy!)
+    cdma[CDMA_BTT_OFFSET / 4] = 0;
+    usleep(5000);
+    cdma[CDMA_CR_OFFSET / 4] = (1u << 12);
+    cdma[CDMA_SA_OFFSET / 4] = SRC_MEM_ADDR;
+    cdma[CDMA_DA_OFFSET / 4] = DST_MEM_ADDR;
+    cdma[CDMA_BTT_OFFSET / 4] = 512;
+
+    struct pollfd pfd = { .fd = uio_fd, .events = POLLIN, .revents = 0 };
+    int pret = poll(&pfd, 1, 2000);
+    uint32_t irq_cnt = 0;
+    if (pret <= 0 || !(pfd.revents & POLLIN) || read(uio_fd, &irq_cnt, sizeof(irq_cnt)) != sizeof(irq_cnt)) {
+        fprintf(stderr, "[REPORT] FAIL: Hardware CDMA completion IRQ timed out (pret=%d)\r\n", pret);
+        close(uio_fd);
+        return -1;
+    }
+
+    uint32_t sr = cdma[CDMA_SR_OFFSET / 4];
+    int data_ok = (memcmp(src_mem, dst_mem, 512) == 0) && (dst_mem[128] == 0x0u);
+    int sr_ok = (sr & CDMASR_IDLE) && (sr & (1u << 12));
+
+    // Verify W1C clear on CDMASR bit 12
+    cdma[CDMA_SR_OFFSET / 4] = (1u << 12);
+    usleep(5000);
+    uint32_t sr_cleared = cdma[CDMA_SR_OFFSET / 4];
+    int w1c_ok = ((sr_cleared & (1u << 12)) == 0);
+
+    printf("----------------------------------------------------------------------\r\n");
+    printf("[REPORT] Test 5: Hardware Auto-DMA (BTT Trigger + Completion IRQ)\r\n");
+    printf("----------------------------------------------------------------------\r\n");
+    printf("  Result:        [%s]\r\n", (data_ok && sr_ok && w1c_ok) ? "PASS" : "FAIL");
+    printf("  IRQ Count:     %u, SR(before W1C)=0x%08X, SR(after W1C)=0x%08X\r\n", irq_cnt, sr, sr_cleared);
+    printf("----------------------------------------------------------------------\r\n\r\n");
+    fflush(stdout);
+
+    close(uio_fd);
+    return (data_ok && sr_ok && w1c_ok) ? 0 : -1;
+}
+
 int main(int argc, char **argv) {
     int batch_mode = 0;
     for (int i = 1; i < argc; i++) {
@@ -294,6 +353,7 @@ int main(int argc, char **argv) {
         if (test_alignment_error(cdma, src_mem, dst_mem) != 0) return 1;
         if (test_underrun_stale_data(cdma, src_mem, dst_mem) != 0) return 1;
         if (test_overrun_truncation(cdma, src_mem, dst_mem) != 0) return 1;
+        if (test_hw_cdma_auto_transfer_and_irq(cdma, src_mem, dst_mem) != 0) return 1;
         printf(">>> ALL SCENARIO 20 DMA TESTS PASSED SUCCESSFULLY! <<<\r\n");
         return 0;
     } else {

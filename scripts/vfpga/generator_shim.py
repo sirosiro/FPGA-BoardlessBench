@@ -12,6 +12,52 @@
 import os
 from vfpga.models import BoardModel
 from vfpga.generator_base import BaseGenerator
+from vfpga.generator_rtl import _apply_gpio_pin_metadata
+
+
+def _extract_gpio_chip_entry(dev, min_base, chip_idx):
+    base_off = dev.base_addr - min_base
+    out_off = [-1, -1, -1, -1]
+    in_off = [-1, -1, -1, -1]
+    dir_off = [-1, -1, -1, -1]
+    dir_output_is_1 = 0
+    for reg in dev.registers:
+        r_up = reg.name.upper()
+        l_up = (reg.logical_name or reg.name).upper()
+        off_val = base_off + int(reg.offset, 0)
+        bank = 1 if ("2" in r_up or "2" in l_up) and not r_up.endswith("32") else 0
+        for idx in range(4):
+            if r_up.endswith(f"_{idx}") or l_up.endswith(f"_{idx}"):
+                bank = idx
+                break
+        if getattr(reg, "direction_mode", None) is not None:
+            if dir_off[bank] < 0:
+                dir_off[bank] = off_val
+            if bank == 0:
+                has_tri = ("TRI" in r_up or "TRI" in l_up)
+                has_inv = ("INV" in r_up or "INV" in l_up)
+                dir_output_is_1 = 0 if (has_tri and not has_inv) else 1
+        elif any(k in l_up or k in r_up for k in ("DATA_IN", "PDIR", "DIN", "PIN_IN", "PSR")) or l_up == "IN" or r_up == "IN":
+            if in_off[bank] < 0:
+                in_off[bank] = off_val
+        elif any(k in l_up or k in r_up for k in ("DATA_OUT", "PDOR", "DATA", "DR", "GPIO_OUT")) or l_up == "OUT" or r_up == "OUT":
+            if out_off[bank] < 0:
+                out_off[bank] = off_val
+    for b in range(4):
+        if in_off[b] < 0 and out_off[b] >= 0:
+            in_off[b] = out_off[b]
+        if out_off[b] < 0 and in_off[b] >= 0:
+            out_off[b] = in_off[b]
+
+    meta = {}
+    _apply_gpio_pin_metadata(dev, meta)
+    lines = meta.get("pin_count") or (64 if out_off[1] >= 0 or in_off[1] >= 0 else 32)
+    out_str = ", ".join(str(x) for x in out_off)
+    in_str = ", ".join(str(x) for x in in_off)
+    dir_str = ", ".join(str(x) for x in dir_off)
+    return '    { "gpiochip%d", "%s", %d, %d, { %s }, { %s }, { %s } }' % (
+        chip_idx, dev.name[:31], lines, dir_output_is_1, out_str, in_str, dir_str
+    )
 
 
 class ShimGenerator(BaseGenerator):
@@ -74,6 +120,15 @@ class ShimGenerator(BaseGenerator):
         reg_perm_str = ", ".join(reg_perm_entries) if reg_perm_entries else ""
         num_reg_perms = len(reg_perm_entries)
 
+        min_base = min(d.base_addr for d in mmap_devs) if mmap_devs else 0
+        gpio_devs = [dev for dev in mmap_devs if dev.type == "gpio"]
+        gpio_chip_entries = [
+            _extract_gpio_chip_entry(dev, min_base, idx) for idx, dev in enumerate(gpio_devs)
+        ]
+        num_gpio_chips = len(gpio_chip_entries)
+        if not gpio_chip_entries:
+            gpio_chip_entries = ['    { "gpiochip0", "none", 0, 0, { -1, -1, -1, -1 }, { -1, -1, -1, -1 }, { -1, -1, -1, -1 } }']
+
         # テンプレートファイルを読み込む
         template_path = os.path.join(os.path.dirname(__file__), "templates/libfpgashim.c.template")
         with open(template_path, "r") as f:
@@ -83,6 +138,8 @@ class ShimGenerator(BaseGenerator):
             ", ".join(mmap_routes),
             reg_perm_str,
             num_reg_perms,
+            num_gpio_chips,
+            ",\n".join(gpio_chip_entries),
             " ".join(i2c_matches),
             " ".join(uart_matches),
             " ".join(spi_matches),

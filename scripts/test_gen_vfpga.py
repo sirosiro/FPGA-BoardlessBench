@@ -71,6 +71,11 @@ class TestVFPGAEngine(unittest.TestCase):
         # 基本的な関数・UIO eventfd / sysfs フックの存在確認
         self.assertIn("int open(const char *pathname, int flags, ...)", content)
         self.assertIn("void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)", content)
+        self.assertIn("int munmap(void *addr, size_t length)", content)
+        self.assertIn("static ssize_t i2c_rw_bytes(", content)
+        self.assertIn("static ssize_t spi_rw_bytes(", content)
+        self.assertIn("static int handle_gpiochip_ioctl(", content)
+        self.assertIn("static int handle_gpioline_ioctl(", content)
         self.assertIn("static int open_uio_eventfd(int route_idx, int flags)", content)
         self.assertIn('strncmp(pathname, "/sys/class/uio/", 15) == 0', content)
         self.assertIn("DIR *opendir(const char *name)", content)

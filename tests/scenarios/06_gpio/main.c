@@ -11,6 +11,11 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <errno.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/ioctl.h>
+#include <linux/gpio.h>
 
 #include "vfpga_device_config.h"
 #define UIO_DEVICE FBB_DEV_PATH_VFPGA_GPIO
@@ -85,5 +90,109 @@ int main() {
 
     munmap((void *)regs, REG_SIZE);
     close(fd);
+
+    // Verify /dev/gpiochip0 (ABI v1 & v2 synchronous ioctl interface)
+    struct stat gpio_st;
+    if (access("/dev/gpiochip0", R_OK | W_OK) != 0 || stat("/dev/gpiochip0", &gpio_st) != 0 || !S_ISCHR(gpio_st.st_mode)) {
+        fprintf(stderr, "[App] ERROR: /dev/gpiochip0 stat/access failed\n");
+        return 1;
+    }
+    int chip_fd = open("/dev/gpiochip0", O_RDWR);
+    if (chip_fd < 0) {
+        perror("open /dev/gpiochip0 failed");
+        return 1;
+    }
+    struct gpiochip_info cinfo;
+    if (ioctl(chip_fd, GPIO_GET_CHIPINFO_IOCTL, &cinfo) != 0 || cinfo.lines < 64) {
+        fprintf(stderr, "[App] ERROR: GPIO_GET_CHIPINFO_IOCTL failed (lines=%u)\n", cinfo.lines);
+        close(chip_fd);
+        return 1;
+    }
+
+    // ABI v1 line handle request + set/get values
+    struct gpiohandle_request v1_req;
+    memset(&v1_req, 0, sizeof(v1_req));
+    v1_req.lineoffsets[0] = 0;
+    v1_req.flags = GPIOHANDLE_REQUEST_OUTPUT;
+    v1_req.default_values[0] = 1;
+    v1_req.lines = 1;
+    snprintf(v1_req.consumer_label, sizeof(v1_req.consumer_label), "fbb-v1-test");
+    if (ioctl(chip_fd, GPIO_GET_LINEHANDLE_IOCTL, &v1_req) != 0 || v1_req.fd < 0) {
+        perror("GPIO_GET_LINEHANDLE_IOCTL failed");
+        close(chip_fd);
+        return 1;
+    }
+    struct gpiohandle_data v1_data;
+    memset(&v1_data, 0, sizeof(v1_data));
+    if (ioctl(v1_req.fd, GPIOHANDLE_GET_LINE_VALUES_IOCTL, &v1_data) != 0 || v1_data.values[0] != 1) {
+        fprintf(stderr, "[App] ERROR: v1 GET_LINE_VALUES mismatch (%u)\n", v1_data.values[0]);
+        close(v1_req.fd);
+        close(chip_fd);
+        return 1;
+    }
+    v1_data.values[0] = 0;
+    if (ioctl(v1_req.fd, GPIOHANDLE_SET_LINE_VALUES_IOCTL, &v1_data) != 0 ||
+        ioctl(v1_req.fd, GPIOHANDLE_GET_LINE_VALUES_IOCTL, &v1_data) != 0 || v1_data.values[0] != 0) {
+        fprintf(stderr, "[App] ERROR: v1 SET/GET_LINE_VALUES failed\n");
+        close(v1_req.fd);
+        close(chip_fd);
+        return 1;
+    }
+    close(v1_req.fd);
+
+    // ABI v2 line request + lineinfo USED check + set/get values
+    struct gpio_v2_line_request v2_req;
+    memset(&v2_req, 0, sizeof(v2_req));
+    v2_req.offsets[0] = 2;
+    v2_req.offsets[1] = 3;
+    v2_req.num_lines = 2;
+    v2_req.config.flags = GPIO_V2_LINE_FLAG_OUTPUT;
+    v2_req.config.num_attrs = 1;
+    v2_req.config.attrs[0].mask = 0x3ULL;
+    v2_req.config.attrs[0].attr.id = GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES;
+    v2_req.config.attrs[0].attr.values = 0x1ULL;
+    snprintf(v2_req.consumer, sizeof(v2_req.consumer), "fbb-v2-test");
+    if (ioctl(chip_fd, GPIO_V2_GET_LINE_IOCTL, &v2_req) != 0 || v2_req.fd < 0) {
+        perror("GPIO_V2_GET_LINE_IOCTL failed");
+        close(chip_fd);
+        return 1;
+    }
+    struct gpio_v2_line_info v2_li;
+    memset(&v2_li, 0, sizeof(v2_li));
+    v2_li.offset = 2;
+    if (ioctl(chip_fd, GPIO_V2_GET_LINEINFO_IOCTL, &v2_li) != 0 || !(v2_li.flags & GPIO_V2_LINE_FLAG_USED)) {
+        fprintf(stderr, "[App] ERROR: GPIO_V2_GET_LINEINFO_IOCTL USED flag missing\n");
+        close(v2_req.fd);
+        close(chip_fd);
+        return 1;
+    }
+    struct gpio_v2_line_values v2_vals = { .bits = 0, .mask = 0x3ULL };
+    if (ioctl(v2_req.fd, GPIO_V2_LINE_GET_VALUES_IOCTL, &v2_vals) != 0 || (v2_vals.bits & 0x3ULL) != 0x1ULL) {
+        fprintf(stderr, "[App] ERROR: v2 GET_VALUES mismatch (bits=0x%llx)\n", (unsigned long long)v2_vals.bits);
+        close(v2_req.fd);
+        close(chip_fd);
+        return 1;
+    }
+    v2_vals.bits = 0x2ULL;
+    if (ioctl(v2_req.fd, GPIO_V2_LINE_SET_VALUES_IOCTL, &v2_vals) != 0 ||
+        ioctl(v2_req.fd, GPIO_V2_LINE_GET_VALUES_IOCTL, &v2_vals) != 0 || (v2_vals.bits & 0x3ULL) != 0x2ULL) {
+        fprintf(stderr, "[App] ERROR: v2 SET/GET_VALUES mismatch (bits=0x%llx)\n", (unsigned long long)v2_vals.bits);
+        close(v2_req.fd);
+        close(chip_fd);
+        return 1;
+    }
+    close(v2_req.fd);
+
+    // Edge event request cleanly returns ENOTSUP in synchronous Medium-scope mode
+    struct gpioevent_request ev_req;
+    memset(&ev_req, 0, sizeof(ev_req));
+    errno = 0;
+    if (ioctl(chip_fd, GPIO_GET_LINEEVENT_IOCTL, &ev_req) != -1 || errno != ENOTSUP) {
+        fprintf(stderr, "[App] ERROR: Expected ENOTSUP for GPIO_GET_LINEEVENT_IOCTL, got errno=%d\n", errno);
+        close(chip_fd);
+        return 1;
+    }
+    close(chip_fd);
+    printf("[App] SUCCESS: /dev/gpiochip0 ABI v1 & v2 ioctl tests passed!\n");
     return 0;
 }

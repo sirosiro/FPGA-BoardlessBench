@@ -119,6 +119,22 @@ int main() {
     TEST_ASSERT(rx_read[6] == 0xBE, "Verify failed (Byte 2)");
     TEST_ASSERT(rx_read[7] == 0xEF, "Verify failed (Byte 3)");
 
+    // 1.9 SPI config ioctl roundtrip & half-duplex write() verification
+    uint8_t wr_mode = SPI_MODE_3, rd_mode = 0;
+    uint32_t wr_hz = 4000000, rd_hz = 0;
+    TEST_ASSERT(ioctl(flash_fd, SPI_IOC_WR_MODE, &wr_mode) == 0, "SPI_IOC_WR_MODE failed");
+    TEST_ASSERT(ioctl(flash_fd, SPI_IOC_RD_MODE, &rd_mode) == 0 && rd_mode == SPI_MODE_3, "SPI_IOC_RD_MODE mismatch");
+    TEST_ASSERT(ioctl(flash_fd, SPI_IOC_WR_MAX_SPEED_HZ, &wr_hz) == 0, "SPI_IOC_WR_MAX_SPEED_HZ failed");
+    TEST_ASSERT(ioctl(flash_fd, SPI_IOC_RD_MAX_SPEED_HZ, &rd_hz) == 0 && rd_hz == 4000000, "SPI_IOC_RD_MAX_SPEED_HZ mismatch");
+
+    uint8_t cmd_wren = 0x06;
+    TEST_ASSERT(write(flash_fd, &cmd_wren, 1) == 1, "Half-duplex write(WREN) failed");
+    spi_transfer(flash_fd, tx_status, rx_status, 2);
+    TEST_ASSERT((rx_status[1] & 0x02) != 0, "WEL bit not set after half-duplex write()");
+    uint8_t cmd_wrdi = 0x04;
+    TEST_ASSERT(write(flash_fd, &cmd_wrdi, 1) == 1, "Half-duplex write(WRDI) failed");
+    std::cout << "[SPI Test] SPI config ioctl & half-duplex write() passed.\n";
+
     close(flash_fd);
     std::cout << "[SPI Test] SPI Flash tests passed.\n";
 

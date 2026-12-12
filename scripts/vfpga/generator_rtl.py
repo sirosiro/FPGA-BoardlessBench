@@ -113,6 +113,32 @@ class SimulatorGenerator(BaseGenerator):
         # SHMベースアドレス (最小のデバイスベースアドレス)
         min_base = min(d.base_addr for d in devs) if devs else 0
 
+        # Valid SHM address ranges and Simple-Mode DMA controller definitions
+        mem_ranges = [
+            "    { 0x%08xu, 0x%08xu }" % (d.base_addr, getattr(d, "size", 0))
+            for d in devs
+            if getattr(d, "size", 0) > 0
+        ]
+        if not mem_ranges:
+            mem_ranges = ["    { 0u, 0u }"]
+
+        dma_ctrl_defs = []
+        for route_idx, dev in enumerate(devs):
+            if dev.type != "dma":
+                continue
+            reg_map = {r.name.upper(): int(r.offset, 0) for r in dev.registers}
+            cr_off = (dev.base_addr - min_base + reg_map.get("CDMACR", reg_map.get("CR", 0x00))) // 4
+            sr_off = (dev.base_addr - min_base + reg_map.get("CDMASR", reg_map.get("SR", 0x04))) // 4
+            sa_off = (dev.base_addr - min_base + reg_map.get("SA", 0x18)) // 4
+            da_off = (dev.base_addr - min_base + reg_map.get("DA", 0x20)) // 4
+            btt_off = (dev.base_addr - min_base + reg_map.get("BTT", 0x28)) // 4
+            dma_ctrl_defs.append(
+                "    { %d, %d, %d, %d, %d, %d }" % (route_idx, cr_off, sr_off, sa_off, da_off, btt_off)
+            )
+        num_dma_ctrls = len(dma_ctrl_defs)
+        if not dma_ctrl_defs:
+            dma_ctrl_defs = ["    { -1, 0, 0, 0, 0, 0 }"]
+
         return """
 #include <stdio.h>
 #include <iostream>
@@ -646,6 +672,131 @@ void handle_sigterm(int sig) {
 struct RegMeta { const char* name; uint32_t addr; uint8_t is_wo; };
 static RegMeta registers[] = { %s };
 
+struct ShmMemRange { uint32_t base; uint32_t size; };
+static ShmMemRange shm_mem_ranges[] = {
+%s
+};
+
+struct SimpleDmaCtrl {
+    int route_idx;
+    uint32_t cr_off;
+    uint32_t sr_off;
+    uint32_t sa_off;
+    uint32_t da_off;
+    uint32_t btt_off;
+};
+#define FBB_NUM_DMA_CTRLS %d
+static SimpleDmaCtrl dma_ctrls[] = {
+%s
+};
+
+static void notify_uio_irq(int route_idx) {
+    if (route_idx < 0) return;
+    int irq_sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (irq_sock < 0) return;
+    struct sockaddr_un irq_addr;
+    memset(&irq_addr, 0, sizeof(irq_addr));
+    irq_addr.sun_family = AF_UNIX;
+    snprintf(irq_addr.sun_path, sizeof(irq_addr.sun_path), "/tmp/fbb_uio_irq_%%d", route_idx);
+    if (connect(irq_sock, (struct sockaddr*)&irq_addr, sizeof(irq_addr)) == 0) {
+        uint64_t val = 1;
+        send(irq_sock, &val, sizeof(val), 0);
+    }
+    close(irq_sock);
+}
+
+static bool is_valid_dma_range(uint32_t addr, uint32_t len) {
+    if (len == 0 || addr < SHM_BASE_ADDR) return false;
+    uint64_t end = (uint64_t)addr + (uint64_t)len;
+    if (end > (uint64_t)SHM_BASE_ADDR + (uint64_t)SHM_SIZE) return false;
+    int num_ranges = (int)(sizeof(shm_mem_ranges) / sizeof(shm_mem_ranges[0]));
+    for (int i = 0; i < num_ranges; i++) {
+        if (shm_mem_ranges[i].size == 0) continue;
+        uint64_t r_start = shm_mem_ranges[i].base;
+        uint64_t r_end = r_start + shm_mem_ranges[i].size;
+        if ((uint64_t)addr >= r_start && end <= r_end) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void process_simple_cdma(volatile uint32_t* shm, uint32_t* old_shm) {
+#if FBB_NUM_DMA_CTRLS > 0
+    static bool dma_init[FBB_NUM_DMA_CTRLS] = {false};
+    static uint32_t last_btt[FBB_NUM_DMA_CTRLS] = {0};
+    static uint32_t last_sr[FBB_NUM_DMA_CTRLS] = {0};
+    const uint32_t max_words = SHM_SIZE / 4;
+
+    for (int d = 0; d < FBB_NUM_DMA_CTRLS; d++) {
+        const SimpleDmaCtrl& c = dma_ctrls[d];
+        if (c.cr_off >= max_words || c.sr_off >= max_words || c.sa_off >= max_words ||
+            c.da_off >= max_words || c.btt_off >= max_words) {
+            continue;
+        }
+        if (!dma_init[d]) {
+            if (shm[c.sr_off] == 0) {
+                shm[c.sr_off] = 0x02u; // CDMASR_IDLE
+            }
+            last_sr[d] = shm[c.sr_off];
+            dma_init[d] = true;
+        }
+
+        // AXI CDMA W1C handling for IOC_Irq (bit 12) when FW writes 0x1000
+        uint32_t cur_sr = shm[c.sr_off];
+        if (cur_sr != last_sr[d] && (last_sr[d] & 0x1000u) && cur_sr == 0x1000u) {
+            cur_sr = (last_sr[d] & ~0x1000u) | 0x02u;
+            shm[c.sr_off] = cur_sr;
+        }
+        last_sr[d] = cur_sr;
+
+        // Soft reset (CDMACR bit 2)
+        if (shm[c.cr_off] & 0x04u) {
+            shm[c.cr_off] &= ~0x04u;
+            shm[c.sr_off] = 0x02u;
+            shm[c.btt_off] = 0;
+            last_btt[d] = 0;
+            last_sr[d] = 0x02u;
+            continue;
+        }
+
+        uint32_t btt = shm[c.btt_off];
+        if (btt == 0) {
+            last_btt[d] = 0;
+            continue;
+        }
+        if (btt != last_btt[d]) {
+            last_btt[d] = btt;
+            uint32_t sa = shm[c.sa_off];
+            uint32_t da = shm[c.da_off];
+            uint32_t cr = shm[c.cr_off];
+            uint32_t sr = shm[c.sr_off];
+
+            if ((sa & 3u) != 0 || (da & 3u) != 0 || !is_valid_dma_range(sa, btt) || !is_valid_dma_range(da, btt)) {
+                uint32_t err_sr = (sr & 0xFFFF0000u) | 0x42u; // IDLE | DMADecErr
+                shm[c.sr_off] = err_sr;
+                last_sr[d] = err_sr;
+            } else {
+                uint8_t* dst_ptr = (uint8_t*)shm + (da - SHM_BASE_ADDR);
+                const uint8_t* src_ptr = (const uint8_t*)shm + (sa - SHM_BASE_ADDR);
+                memmove(dst_ptr, src_ptr, btt);
+
+                uint32_t next_sr = (sr & ~0x40u) | 0x02u; // IDLE, clear DMADecErr
+                if (cr & (1u << 12)) {
+                    next_sr |= (1u << 12); // CDMASR_IOC_IRQ
+                    notify_uio_irq(c.route_idx);
+                }
+                shm[c.sr_off] = next_sr;
+                last_sr[d] = next_sr;
+            }
+        }
+    }
+#else
+    (void)shm;
+#endif
+    (void)old_shm;
+}
+
 template <typename T>
 void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVcdC* m_trace, uint64_t& vtime) {
     PlSpiBridge bridge(PL_SPI_SOCKET);
@@ -701,6 +852,8 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
                 }
                 printf("\\n"); fflush(stdout);
             }
+            // Process Simple-Mode CDMA before syncing SHM registers with RTL
+            process_simple_cdma(shm, old_shm);
             // Synchronize Write from SHM to RTL
             for (int i = 0; i < %d; i++) {
                 uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
@@ -783,19 +936,8 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
             if constexpr (has_irq_out<T>::value) {
                 static int last_irq = 0;
                 if (top->irq_out && !last_irq) {
-                    int irq_sock = socket(AF_UNIX, SOCK_STREAM, 0);
-                    if (irq_sock >= 0) {
-                        struct sockaddr_un irq_addr;
-                        memset(&irq_addr, 0, sizeof(irq_addr));
-                        irq_addr.sun_family = AF_UNIX;
-                        strncpy(irq_addr.sun_path, "/tmp/fbb_uio_irq_0", sizeof(irq_addr.sun_path) - 1);
-                        if (connect(irq_sock, (struct sockaddr*)&irq_addr, sizeof(irq_addr)) == 0) {
-                            uint64_t val = 1;
-                            send(irq_sock, &val, sizeof(val), 0);
-                            last_irq = 1;
-                        }
-                        close(irq_sock);
-                    }
+                    notify_uio_irq(0);
+                    last_irq = 1;
                 } else if (!top->irq_out) {
                     last_irq = 0;
                 }
@@ -856,6 +998,9 @@ int main(int argc, char** argv) {
 """ % (
             min_base,
             ", ".join(reg_defs),
+            ",\n".join(mem_ranges),
+            num_dma_ctrls,
+            ",\n".join(dma_ctrl_defs),
             len(reg_defs),
             len(reg_defs),
             len(reg_defs),

@@ -88,6 +88,25 @@ int main() {
     }
 
     munmap(virt_base, REG_SIZE);
+
+    // Verify repeated mmap/munmap (> MAX_ACTIVE_MAPPINGS=32) frees slots & guard pages
+    for (int i = 0; i < 40; i++) {
+        void *tmp_base = mmap(NULL, REG_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, FPGA_BASE_ADDR);
+        if (tmp_base == MAP_FAILED) {
+            perror("repeated mmap failed");
+            close(fd);
+            return 1;
+        }
+        uint32_t cur = READL(tmp_base, 0x18);
+        (void)cur;
+        if (munmap(tmp_base, REG_SIZE) != 0) {
+            perror("repeated munmap failed");
+            close(fd);
+            return 1;
+        }
+    }
+    printf("[App] SUCCESS: 40x mmap/munmap lifecycle cycles completed cleanly.\n");
+
     close(fd);
     printf("--- /dev/mem Legacy Access Test End ---\n");
     return 0;

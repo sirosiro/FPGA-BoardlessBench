@@ -12,6 +12,7 @@
 #include <linux/i2c-dev.h>
 #include <linux/i2c.h>
 #include <string.h>
+#include <errno.h>
 
 #include "vfpga_device_config.h"
 
@@ -73,7 +74,41 @@ int main() {
         printf("[App] SUCCESS: Multiple I2C buses identified correctly!\n");
     } else {
         printf("[App] FAILURE: Unexpected data (Expected 0x10 and 0x20)\n");
+        return 1;
     }
+
+    // Standard I2C_SLAVE + read() path verification
+    int fd_slave = open(FBB_DEV_PATH_I2C_0, O_RDWR);
+    if (fd_slave < 0) {
+        perror("open I2C_0 failed");
+        return 1;
+    }
+    unsigned char tmp = 0;
+    errno = 0;
+    if (read(fd_slave, &tmp, 1) != -1 || errno != EDESTADDRREQ) {
+        printf("[App] FAILURE: Expected EDESTADDRREQ before I2C_SLAVE, got errno=%d\n", errno);
+        close(fd_slave);
+        return 1;
+    }
+    unsigned long funcs = 0;
+    if (ioctl(fd_slave, I2C_FUNCS, &funcs) < 0 || !(funcs & I2C_FUNC_I2C)) {
+        printf("[App] FAILURE: I2C_FUNCS check failed (funcs=0x%lx)\n", funcs);
+        close(fd_slave);
+        return 1;
+    }
+    if (ioctl(fd_slave, I2C_SLAVE, 0x50) < 0) {
+        perror("ioctl I2C_SLAVE failed");
+        close(fd_slave);
+        return 1;
+    }
+    unsigned char slave_val = 0;
+    if (read(fd_slave, &slave_val, 1) != 1 || slave_val != 0x10) {
+        printf("[App] FAILURE: I2C_SLAVE read() mismatch (got 0x%02X, expected 0x10)\n", slave_val);
+        close(fd_slave);
+        return 1;
+    }
+    close(fd_slave);
+    printf("[App] SUCCESS: I2C_SLAVE + read() returned 0x%02X!\n", slave_val);
 
     printf("--- Multi-I2C Test End ---\n");
     return 0;

@@ -47,6 +47,7 @@
 #include <sys/eventfd.h>
 #include <linux/can.h>
 #include <linux/can/raw.h>
+#include <linux/gpio.h>
 #include <net/if.h>
 #include <dirent.h>
 
@@ -64,7 +65,9 @@ typedef enum {
     FBB_DEV_SPI,      // SPI bus
     FBB_DEV_UART,     // UART PTY master
     FBB_DEV_RPMSG,    // VirtIO/RPMsg vring
-    FBB_DEV_CAN       // SocketCAN bus
+    FBB_DEV_CAN,      // SocketCAN bus
+    FBB_DEV_GPIOCHIP, // /dev/gpiochip*
+    FBB_DEV_GPIOLINE  // Requested GPIO line handle FD
 } FbbDeviceType;
 
 #define MAX_CAN_FILTERS 16
@@ -78,6 +81,10 @@ typedef struct {
     int can_loopback;
     int can_recv_own_msgs;
     char can_sock_path[108];
+    int i2c_slave_addr;
+    uint8_t spi_mode;
+    uint8_t spi_bits_per_word;
+    uint32_t spi_max_speed_hz;
 } FbbDeviceContext;
 
 static FbbDeviceContext fd_contexts[MAX_FDS];
@@ -88,6 +95,7 @@ static int (*original_openat)(int dirfd, const char *pathname, int flags, mode_t
 static int (*original_openat64)(int dirfd, const char *pathname, int flags, mode_t mode) = NULL;
 static int (*original_ioctl)(int fd, unsigned long request, void *argp) = NULL;
 static void* (*original_mmap)(void *addr, size_t length, int prot, int flags, int fd, off_t offset) = NULL;
+static int (*original_munmap)(void *addr, size_t length) = NULL;
 static ssize_t (*original_write)(int fd, const void *buf, size_t count) = NULL;
 static ssize_t (*original_read)(int fd, void *buf, size_t count) = NULL;
 static int (*original_close)(int fd) = NULL;
@@ -122,6 +130,180 @@ struct fbb_reg_perm {
 };
 static struct fbb_reg_perm reg_perms[] = { %s };
 static int num_reg_perms = %d;
+
+struct fbb_gpio_chip {
+    char name[32];
+    char label[32];
+    uint32_t lines;
+    int dir_output_is_1;
+    int32_t out_off[4];
+    int32_t in_off[4];
+    int32_t dir_off[4];
+};
+#define FBB_NUM_GPIO_CHIPS %d
+static struct fbb_gpio_chip gpio_chips[] = {
+%s
+};
+
+#define MAX_GPIO_HANDLES 64
+struct fbb_gpio_handle {
+    int in_use;
+    int refcnt;
+    int chip_idx;
+    uint32_t num_lines;
+    uint32_t offsets[64];
+    uint64_t flags[64];
+    char consumer[32];
+};
+static struct fbb_gpio_handle gpio_handles[MAX_GPIO_HANDLES];
+static pthread_mutex_t gpio_mutex = PTHREAD_MUTEX_INITIALIZER;
+static volatile uint8_t *fbb_gpio_shm = NULL;
+
+static int parse_gpiochip_path(const char *pathname, int *out_chip_idx) {
+    if (!pathname || strncmp(pathname, "/dev/gpiochip", 13) != 0) return 0;
+    const char *p = pathname + 13;
+    if (*p == '\0') return 0;
+    char *endptr = NULL;
+    long idx = strtol(p, &endptr, 10);
+    if (!endptr || *endptr != '\0' || idx < 0 || idx >= FBB_NUM_GPIO_CHIPS) return 0;
+    if (out_chip_idx) *out_chip_idx = (int)idx;
+    return 1;
+}
+
+static volatile uint8_t *get_gpio_shm(void) {
+    if (fbb_gpio_shm) return fbb_gpio_shm;
+    if (!original_open) original_open = dlsym(RTLD_NEXT, "open");
+    if (!original_mmap) original_mmap = dlsym(RTLD_NEXT, "mmap");
+    if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+    if (!original_open || !original_mmap || !original_close) return NULL;
+
+    int fd = original_open(SHM_FILE, O_RDWR, 0666);
+    if (fd < 0) return NULL;
+    void *ptr = original_mmap(NULL, SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    original_close(fd);
+    if (ptr == MAP_FAILED || !ptr) return NULL;
+    fbb_gpio_shm = (volatile uint8_t *)ptr;
+    return fbb_gpio_shm;
+}
+
+static int gpio_check_line_busy(int chip_idx, uint32_t line, char *out_consumer, size_t consumer_sz, uint64_t *out_flags) {
+    for (int i = 0; i < MAX_GPIO_HANDLES; i++) {
+        if (!gpio_handles[i].in_use || gpio_handles[i].chip_idx != chip_idx) continue;
+        for (uint32_t k = 0; k < gpio_handles[i].num_lines; k++) {
+            if (gpio_handles[i].offsets[k] == line) {
+                if (out_consumer && consumer_sz > 0) {
+                    strncpy(out_consumer, gpio_handles[i].consumer, consumer_sz - 1);
+                    out_consumer[consumer_sz - 1] = '\0';
+                }
+                if (out_flags) *out_flags = gpio_handles[i].flags[k];
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void gpio_shm_set_bit(int32_t byte_off, uint32_t bit, int val) {
+    if (byte_off < 0 || (size_t)byte_off + 4 > SHM_SIZE) return;
+    volatile uint8_t *shm = get_gpio_shm();
+    if (!shm) return;
+    volatile uint32_t *reg = (volatile uint32_t *)(shm + byte_off);
+    uint32_t mask = (1U << bit);
+    if (val) *reg = (*reg | mask);
+    else *reg = (*reg & ~mask);
+}
+
+static int gpio_shm_get_bit(int32_t byte_off, uint32_t bit) {
+    if (byte_off < 0 || (size_t)byte_off + 4 > SHM_SIZE) return 0;
+    volatile uint8_t *shm = get_gpio_shm();
+    if (!shm) return 0;
+    volatile uint32_t *reg = (volatile uint32_t *)(shm + byte_off);
+    return ((*reg >> bit) & 1U) ? 1 : 0;
+}
+
+static void gpio_apply_line_config(int chip_idx, uint32_t line, uint64_t flags, int set_val, int logical_val) {
+    uint32_t bank = line / 32;
+    uint32_t bit = line %% 32;
+    if (bank >= 4) return;
+    const struct fbb_gpio_chip *chip = &gpio_chips[chip_idx];
+    if (flags & GPIO_V2_LINE_FLAG_OUTPUT) {
+        gpio_shm_set_bit(chip->dir_off[bank], bit, chip->dir_output_is_1 ? 1 : 0);
+        if (set_val) {
+            int phys = (flags & GPIO_V2_LINE_FLAG_ACTIVE_LOW) ? !logical_val : !!logical_val;
+            gpio_shm_set_bit(chip->out_off[bank], bit, phys);
+        }
+    } else if (flags & GPIO_V2_LINE_FLAG_INPUT) {
+        gpio_shm_set_bit(chip->dir_off[bank], bit, chip->dir_output_is_1 ? 0 : 1);
+    }
+}
+
+static int gpio_read_line_logical(int chip_idx, uint32_t line, uint64_t flags) {
+    uint32_t bank = line / 32;
+    uint32_t bit = line %% 32;
+    if (bank >= 4) return 0;
+    const struct fbb_gpio_chip *chip = &gpio_chips[chip_idx];
+    int32_t off = (flags & GPIO_V2_LINE_FLAG_OUTPUT) ? chip->out_off[bank] : chip->in_off[bank];
+    int phys = gpio_shm_get_bit(off, bit);
+    return (flags & GPIO_V2_LINE_FLAG_ACTIVE_LOW) ? !phys : phys;
+}
+
+static void gpio_write_line_logical(int chip_idx, uint32_t line, uint64_t flags, int logical_val) {
+    uint32_t bank = line / 32;
+    uint32_t bit = line %% 32;
+    if (bank >= 4 || !(flags & GPIO_V2_LINE_FLAG_OUTPUT)) return;
+    const struct fbb_gpio_chip *chip = &gpio_chips[chip_idx];
+    int phys = (flags & GPIO_V2_LINE_FLAG_ACTIVE_LOW) ? !logical_val : !!logical_val;
+    gpio_shm_set_bit(chip->out_off[bank], bit, phys);
+}
+
+static uint64_t gpio_v1_to_v2_flags(uint32_t v1_flags) {
+    uint64_t f = 0;
+    if (v1_flags & GPIOHANDLE_REQUEST_INPUT) f |= GPIO_V2_LINE_FLAG_INPUT;
+    if (v1_flags & GPIOHANDLE_REQUEST_OUTPUT) f |= GPIO_V2_LINE_FLAG_OUTPUT;
+    if (v1_flags & GPIOHANDLE_REQUEST_ACTIVE_LOW) f |= GPIO_V2_LINE_FLAG_ACTIVE_LOW;
+    if (v1_flags & GPIOHANDLE_REQUEST_OPEN_DRAIN) f |= GPIO_V2_LINE_FLAG_OPEN_DRAIN;
+    if (v1_flags & GPIOHANDLE_REQUEST_OPEN_SOURCE) f |= GPIO_V2_LINE_FLAG_OPEN_SOURCE;
+    return f;
+}
+
+static int alloc_gpio_line_fd(int chip_idx, uint32_t num_lines, const uint32_t *offsets,
+                              const uint64_t *flags, const char *consumer) {
+    if (!original_open) original_open = dlsym(RTLD_NEXT, "open");
+    if (!original_open) { errno = ENOSYS; return -1; }
+    int slot = -1;
+    for (int i = 0; i < MAX_GPIO_HANDLES; i++) {
+        if (!gpio_handles[i].in_use) { slot = i; break; }
+    }
+    if (slot < 0) { errno = EMFILE; return -1; }
+
+    int fd = original_open("/dev/null", O_RDWR | O_CLOEXEC, 0);
+    if (fd < 0 || fd >= MAX_FDS) {
+        if (fd >= 0 && original_close) original_close(fd);
+        errno = EMFILE;
+        return -1;
+    }
+
+    gpio_handles[slot].in_use = 1;
+    gpio_handles[slot].refcnt = 1;
+    gpio_handles[slot].chip_idx = chip_idx;
+    gpio_handles[slot].num_lines = num_lines;
+    for (uint32_t i = 0; i < num_lines; i++) {
+        gpio_handles[slot].offsets[i] = offsets[i];
+        gpio_handles[slot].flags[i] = flags[i];
+    }
+    if (consumer && consumer[0]) {
+        strncpy(gpio_handles[slot].consumer, consumer, sizeof(gpio_handles[slot].consumer) - 1);
+        gpio_handles[slot].consumer[sizeof(gpio_handles[slot].consumer) - 1] = '\0';
+    } else {
+        gpio_handles[slot].consumer[0] = '\0';
+    }
+
+    memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+    fd_contexts[fd].type = FBB_DEV_GPIOLINE;
+    fd_contexts[fd].sub_id = slot;
+    fd_contexts[fd].eventfd_fd = -1;
+    return fd;
+}
 
 /* ========================================================================= */
 /* F-BB Automated Chaos & Fault Injection Engine (Deterministic PRNG)        */
@@ -311,6 +493,8 @@ static pthread_mutex_t mappings_mutex = PTHREAD_MUTEX_INITIALIZER;
 struct active_mapping {
     void *addr;
     size_t size;
+    size_t reserved_size;
+    unsigned long phys_base;
     char path[128];
 };
 #define MAX_ACTIVE_MAPPINGS 32
@@ -331,9 +515,14 @@ static unsigned long resolve_physical_addr(void *base_addr, unsigned long offset
     for (int i = 0; i < num_active_mappings; i++) {
         if (base_addr >= active_mappings[i].addr && 
             (char *)base_addr < (char *)active_mappings[i].addr + active_mappings[i].size) {
+            unsigned long virt_offset = (char *)base_addr - (char *)active_mappings[i].addr;
+            if (active_mappings[i].phys_base != 0) {
+                unsigned long phys_addr = active_mappings[i].phys_base + virt_offset + offset;
+                pthread_mutex_unlock(&mappings_mutex);
+                return phys_addr;
+            }
             for (int r = 0; r < (int)(sizeof(routes)/sizeof(routes[0])); r++) {
                 if (strcmp(active_mappings[i].path, routes[r].path) == 0) {
-                    unsigned long virt_offset = (char *)base_addr - (char *)active_mappings[i].addr;
                     pthread_mutex_unlock(&mappings_mutex);
                     return routes[r].base_addr + virt_offset + offset;
                 }
@@ -614,6 +803,17 @@ static int transfer_i2c_msg_via_socket(int bus_id, struct i2c_msg *msg) {
     }
     close(sock_fd);
     return 0;
+}
+
+static int transfer_i2c_msg_checked(int bus_id, struct i2c_msg *msg) {
+    if (fbb_chaos_should_inject(FBB_CHAOS_TARGET_I2C)) {
+        fbb_chaos_log_event("I2C_NACK", "bus=%%d addr=0x%%02x", bus_id, msg->addr);
+        fprintf(stderr, "\033[1;31m[F-BB CHAOS] Injected I2C NACK (ENXIO) on bus %%d addr 0x%%02x (seed: %%llu, fault #%%llu)\033[0m\n",
+                bus_id, msg->addr, (unsigned long long)fbb_chaos_seed, (unsigned long long)fbb_chaos_count);
+        errno = ENXIO;
+        return -1;
+    }
+    return transfer_i2c_msg_via_socket(bus_id, msg);
 }
 
 static void ensure_dir(void) {
@@ -934,6 +1134,7 @@ static int handle_open_common(int is_at, int dirfd, const char *pathname, int fl
             fd_contexts[fd].type = FBB_DEV_I2C;
             fd_contexts[fd].sub_id = i2c_bus_id;
             fd_contexts[fd].eventfd_fd = -1;
+            fd_contexts[fd].i2c_slave_addr = -1;
         }
         return fd;
     }
@@ -946,6 +1147,9 @@ static int handle_open_common(int is_at, int dirfd, const char *pathname, int fl
             fd_contexts[fd].type = FBB_DEV_SPI;
             fd_contexts[fd].sub_id = spi_code;
             fd_contexts[fd].eventfd_fd = -1;
+            fd_contexts[fd].spi_mode = 0;
+            fd_contexts[fd].spi_bits_per_word = 8;
+            fd_contexts[fd].spi_max_speed_hz = 1000000;
         }
         return fd;
     }
@@ -975,6 +1179,18 @@ static int handle_open_common(int is_at, int dirfd, const char *pathname, int fl
             }
         }
         return master_fd;
+    }
+
+    int gpio_chip_idx = 0;
+    if (parse_gpiochip_path(pathname, &gpio_chip_idx)) {
+        int fd = is_at ? orig_at(dirfd, "/dev/null", flags, mode) : orig_plain("/dev/null", flags, mode);
+        if (fd != -1 && fd < MAX_FDS) {
+            memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+            fd_contexts[fd].type = FBB_DEV_GPIOCHIP;
+            fd_contexts[fd].sub_id = gpio_chip_idx;
+            fd_contexts[fd].eventfd_fd = -1;
+        }
+        return fd;
     }
 
     return is_at ? orig_at(dirfd, pathname, flags, mode) : orig_plain(pathname, flags, mode);
@@ -1027,6 +1243,8 @@ DIR *opendir(const char *name) {
 
 int access(const char *pathname, int mode) {
     if (!original_access) original_access = dlsym(RTLD_NEXT, "access");
+    int chip_idx = 0;
+    if (parse_gpiochip_path(pathname, &chip_idx)) return 0;
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_access(pathname, mode);
@@ -1034,13 +1252,25 @@ int access(const char *pathname, int mode) {
 
 int faccessat(int dirfd, const char *pathname, int mode, int flags) {
     if (!original_faccessat) original_faccessat = dlsym(RTLD_NEXT, "faccessat");
+    int chip_idx = 0;
+    if (parse_gpiochip_path(pathname, &chip_idx)) return 0;
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_faccessat(dirfd, pathname, mode, flags);
 }
 
+static int fill_virtual_gpiochip_stat(int chip_idx, struct stat *statbuf) {
+    if (!statbuf) { errno = EFAULT; return -1; }
+    memset(statbuf, 0, sizeof(*statbuf));
+    statbuf->st_mode = S_IFCHR | 0660;
+    statbuf->st_rdev = (dev_t)((254 << 8) | chip_idx);
+    return 0;
+}
+
 int stat(const char *pathname, struct stat *statbuf) {
     if (!original_stat) original_stat = dlsym(RTLD_NEXT, "stat");
+    int chip_idx = 0;
+    if (parse_gpiochip_path(pathname, &chip_idx)) return fill_virtual_gpiochip_stat(chip_idx, statbuf);
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_stat(pathname, statbuf);
@@ -1048,6 +1278,8 @@ int stat(const char *pathname, struct stat *statbuf) {
 
 int lstat(const char *pathname, struct stat *statbuf) {
     if (!original_lstat) original_lstat = dlsym(RTLD_NEXT, "lstat");
+    int chip_idx = 0;
+    if (parse_gpiochip_path(pathname, &chip_idx)) return fill_virtual_gpiochip_stat(chip_idx, statbuf);
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_lstat(pathname, statbuf);
@@ -1055,6 +1287,8 @@ int lstat(const char *pathname, struct stat *statbuf) {
 
 int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     if (!original_fstatat) original_fstatat = dlsym(RTLD_NEXT, "fstatat");
+    int chip_idx = 0;
+    if (parse_gpiochip_path(pathname, &chip_idx)) return fill_virtual_gpiochip_stat(chip_idx, statbuf);
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_fstatat(dirfd, pathname, statbuf, flags);
@@ -1068,6 +1302,13 @@ static void sync_duped_context(int oldfd, int newfd) {
                 fd_contexts[newfd].eventfd_fd = -1; // newfd itself refers to the duplicated eventfd
             } else if (fd_contexts[newfd].type == FBB_DEV_CAN) {
                 fd_contexts[newfd].can_sock_path[0] = '\0';
+            } else if (fd_contexts[newfd].type == FBB_DEV_GPIOLINE) {
+                int slot = fd_contexts[newfd].sub_id;
+                pthread_mutex_lock(&gpio_mutex);
+                if (slot >= 0 && slot < MAX_GPIO_HANDLES && gpio_handles[slot].in_use) {
+                    gpio_handles[slot].refcnt++;
+                }
+                pthread_mutex_unlock(&gpio_mutex);
             }
         } else {
             memset(&fd_contexts[newfd], 0, sizeof(FbbDeviceContext));
@@ -1110,6 +1351,16 @@ int close(int fd) {
             if (fd_contexts[fd].can_sock_path[0]) {
                 unlink(fd_contexts[fd].can_sock_path);
             }
+        } else if (fd_contexts[fd].type == FBB_DEV_GPIOLINE) {
+            int slot = fd_contexts[fd].sub_id;
+            pthread_mutex_lock(&gpio_mutex);
+            if (slot >= 0 && slot < MAX_GPIO_HANDLES && gpio_handles[slot].in_use) {
+                if (--gpio_handles[slot].refcnt <= 0) {
+                    gpio_handles[slot].in_use = 0;
+                    gpio_handles[slot].refcnt = 0;
+                }
+            }
+            pthread_mutex_unlock(&gpio_mutex);
         }
         memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
         fd_contexts[fd].eventfd_fd = -1;
@@ -1130,23 +1381,33 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
     if (fd >= 0 && fd < MAX_FDS && fd_contexts[fd].type != FBB_DEV_NONE) {
         FbbDeviceContext ctx = fd_contexts[fd];
         int target_idx = -1;
+        unsigned long mapped_phys_base = 0;
         if (ctx.type == FBB_DEV_MEM) {
+            off_t orig_offset = offset;
             for (int i = 0; i < (int)(sizeof(routes)/sizeof(routes[0])); i++) {
-                if ((unsigned long)offset >= routes[i].base_addr && (unsigned long)offset < (routes[i].base_addr + routes[i].size)) {
-                    target_idx = i; offset = (off_t)(routes[i].base_addr - routes[0].base_addr); break;
+                if ((unsigned long)orig_offset >= routes[i].base_addr && (unsigned long)orig_offset < (routes[i].base_addr + routes[i].size)) {
+                    target_idx = i;
+                    unsigned long sub_offset = (unsigned long)orig_offset - routes[i].base_addr;
+                    offset = (off_t)((routes[i].base_addr - routes[0].base_addr) + sub_offset);
+                    mapped_phys_base = (unsigned long)orig_offset;
+                    break;
                 }
             }
             if (target_idx == -1 && (sizeof(routes)/sizeof(routes[0])) > 0) {
                 target_idx = 0;
                 offset = 0;
+                mapped_phys_base = routes[0].base_addr;
             }
         } else if (ctx.type == FBB_DEV_UIO) {
             target_idx = ctx.sub_id;
             offset = (off_t)(routes[target_idx].base_addr - routes[0].base_addr);
+            mapped_phys_base = routes[target_idx].base_addr;
         }
         
         if (target_idx != -1) {
             if (!original_open) original_open = dlsym(RTLD_NEXT, "open");
+            if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+            if (!original_munmap) original_munmap = dlsym(RTLD_NEXT, "munmap");
             int shm_fd = original_open ? original_open(routes[target_idx].shm_path, O_RDWR, 0666) : -1;
             if (shm_fd < 0) {
                 fprintf(stderr, "[Shim] ERROR: Failed to open %%s! (errno: %%d)\n", routes[target_idx].shm_path, errno);
@@ -1156,25 +1417,25 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
                 void *reserved = original_mmap(addr, reserve_size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
                 if (reserved == MAP_FAILED) {
                     fprintf(stderr, "[Shim] ERROR: mmap reservation failed! (errno: %%d)\n", errno);
-                    close(shm_fd);
+                    original_close(shm_fd);
                     return MAP_FAILED;
                 }
                 void *res = original_mmap(reserved, length, prot, flags | MAP_FIXED, shm_fd, offset);
                 if (res == MAP_FAILED) {
                     fprintf(stderr, "[Shim] ERROR: original_mmap MAP_FIXED failed! (shm_fd: %%d, length: %%zu, offset: %%ld, errno: %%d)\n", shm_fd, length, (long)offset, errno);
-                    // Use system munmap directly
-                    int (*real_munmap)(void *, size_t) = dlsym(RTLD_NEXT, "munmap");
-                    if (real_munmap) real_munmap(reserved, reserve_size);
-                    close(shm_fd);
+                    if (original_munmap) original_munmap(reserved, reserve_size);
+                    original_close(shm_fd);
                     return MAP_FAILED;
                 }
-                close(shm_fd); 
+                original_close(shm_fd);
                 
-                // Track this mapping for SIGSEGV handling
+                // Track this mapping for SIGSEGV handling & munmap lifecycle
                 pthread_mutex_lock(&mappings_mutex);
                 if (num_active_mappings < MAX_ACTIVE_MAPPINGS) {
                     active_mappings[num_active_mappings].addr = res;
                     active_mappings[num_active_mappings].size = length;
+                    active_mappings[num_active_mappings].reserved_size = reserve_size;
+                    active_mappings[num_active_mappings].phys_base = mapped_phys_base;
                     strncpy(active_mappings[num_active_mappings].path, routes[target_idx].path, sizeof(active_mappings[num_active_mappings].path) - 1);
                     active_mappings[num_active_mappings].path[sizeof(active_mappings[num_active_mappings].path) - 1] = '\0';
                     num_active_mappings++;
@@ -1190,6 +1451,26 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 
 void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t offset) {
     return mmap(addr, length, prot, flags, fd, (off_t)offset);
+}
+
+int munmap(void *addr, size_t length) {
+    if (!original_munmap) original_munmap = dlsym(RTLD_NEXT, "munmap");
+    size_t unmap_len = length;
+    pthread_mutex_lock(&mappings_mutex);
+    for (int i = 0; i < num_active_mappings; i++) {
+        if (active_mappings[i].addr == addr && length >= active_mappings[i].size) {
+            if (active_mappings[i].reserved_size > unmap_len) {
+                unmap_len = active_mappings[i].reserved_size;
+            }
+            for (int j = i; j < num_active_mappings - 1; j++) {
+                active_mappings[j] = active_mappings[j + 1];
+            }
+            num_active_mappings--;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mappings_mutex);
+    return original_munmap(addr, unmap_len);
 }
 
 /**
@@ -1508,6 +1789,7 @@ static void __attribute__((constructor)) init_fbb_core(void) {
     original_openat64 = dlsym(RTLD_NEXT, "openat64");
     original_ioctl = dlsym(RTLD_NEXT, "ioctl");
     original_mmap = dlsym(RTLD_NEXT, "mmap");
+    original_munmap = dlsym(RTLD_NEXT, "munmap");
     original_write = dlsym(RTLD_NEXT, "write");
     original_read = dlsym(RTLD_NEXT, "read");
     original_close = dlsym(RTLD_NEXT, "close");
@@ -1533,10 +1815,246 @@ static void __attribute__((constructor)) init_fbb_core(void) {
     init_fbb_chaos();
 }
 
+static int resolve_gpio_v2_line_cfg(const struct gpio_v2_line_config *cfg, uint32_t line_idx,
+                                    uint64_t *out_flags, int *out_set_val, int *out_val) {
+    uint64_t flags = cfg->flags;
+    int set_val = 0;
+    int val = 0;
+    uint64_t bit = (line_idx < 64) ? (1ULL << line_idx) : 0ULL;
+    for (uint32_t a = 0; a < cfg->num_attrs && a < GPIO_V2_LINE_NUM_ATTRS_MAX; a++) {
+        if (!(cfg->attrs[a].mask & bit)) continue;
+        if (cfg->attrs[a].attr.id == GPIO_V2_LINE_ATTR_ID_FLAGS) {
+            flags = cfg->attrs[a].attr.flags;
+        } else if (cfg->attrs[a].attr.id == GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES) {
+            set_val = 1;
+            val = (cfg->attrs[a].attr.values & bit) ? 1 : 0;
+        }
+    }
+    if ((flags & (GPIO_V2_LINE_FLAG_EDGE_RISING | GPIO_V2_LINE_FLAG_EDGE_FALLING)) != 0) {
+        return -1;
+    }
+    *out_flags = flags;
+    if (out_set_val) *out_set_val = set_val;
+    if (out_val) *out_val = val;
+    return 0;
+}
+
+static int handle_gpiochip_ioctl(int chip_idx, unsigned long request, void *argp) {
+    if (chip_idx < 0 || chip_idx >= FBB_NUM_GPIO_CHIPS) { errno = ENODEV; return -1; }
+    const struct fbb_gpio_chip *chip = &gpio_chips[chip_idx];
+
+    if (request == GPIO_GET_CHIPINFO_IOCTL) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct gpiochip_info *info = (struct gpiochip_info *)argp;
+        memset(info, 0, sizeof(*info));
+        snprintf(info->name, sizeof(info->name), "%%s", chip->name);
+        snprintf(info->label, sizeof(info->label), "%%s", chip->label);
+        info->lines = chip->lines;
+        return 0;
+    }
+    if (request == GPIO_GET_LINEINFO_IOCTL) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct gpioline_info *li = (struct gpioline_info *)argp;
+        if (li->line_offset >= chip->lines) { errno = EINVAL; return -1; }
+        uint32_t off = li->line_offset;
+        memset(li, 0, sizeof(*li));
+        li->line_offset = off;
+        snprintf(li->name, sizeof(li->name), "gpio-%%u", off);
+        pthread_mutex_lock(&gpio_mutex);
+        uint64_t lflags = 0;
+        if (gpio_check_line_busy(chip_idx, off, li->consumer, sizeof(li->consumer), &lflags)) {
+            li->flags |= GPIOLINE_FLAG_KERNEL;
+            if (lflags & GPIO_V2_LINE_FLAG_OUTPUT) li->flags |= GPIOLINE_FLAG_IS_OUT;
+            if (lflags & GPIO_V2_LINE_FLAG_ACTIVE_LOW) li->flags |= GPIOLINE_FLAG_ACTIVE_LOW;
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        return 0;
+    }
+    if (request == GPIO_V2_GET_LINEINFO_IOCTL) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct gpio_v2_line_info *li = (struct gpio_v2_line_info *)argp;
+        if (li->offset >= chip->lines) { errno = EINVAL; return -1; }
+        uint32_t off = li->offset;
+        memset(li, 0, sizeof(*li));
+        li->offset = off;
+        snprintf(li->name, sizeof(li->name), "gpio-%%u", off);
+        pthread_mutex_lock(&gpio_mutex);
+        uint64_t lflags = 0;
+        if (gpio_check_line_busy(chip_idx, off, li->consumer, sizeof(li->consumer), &lflags)) {
+            li->flags = lflags | GPIO_V2_LINE_FLAG_USED;
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        return 0;
+    }
+    if (request == GPIO_GET_LINEHANDLE_IOCTL) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct gpiohandle_request *req = (struct gpiohandle_request *)argp;
+        if (req->lines == 0 || req->lines > GPIOHANDLES_MAX) { errno = EINVAL; return -1; }
+        uint64_t mapped_flags = gpio_v1_to_v2_flags(req->flags);
+        uint64_t per_flags[64];
+        pthread_mutex_lock(&gpio_mutex);
+        for (uint32_t i = 0; i < req->lines; i++) {
+            if (req->lineoffsets[i] >= chip->lines) {
+                pthread_mutex_unlock(&gpio_mutex);
+                errno = EINVAL;
+                return -1;
+            }
+            if (gpio_check_line_busy(chip_idx, req->lineoffsets[i], NULL, 0, NULL)) {
+                pthread_mutex_unlock(&gpio_mutex);
+                errno = EBUSY;
+                return -1;
+            }
+            per_flags[i] = mapped_flags;
+        }
+        int line_fd = alloc_gpio_line_fd(chip_idx, req->lines, req->lineoffsets, per_flags, req->consumer_label);
+        if (line_fd < 0) {
+            pthread_mutex_unlock(&gpio_mutex);
+            return -1;
+        }
+        for (uint32_t i = 0; i < req->lines; i++) {
+            int set_val = (mapped_flags & GPIO_V2_LINE_FLAG_OUTPUT) ? 1 : 0;
+            gpio_apply_line_config(chip_idx, req->lineoffsets[i], per_flags[i], set_val, req->default_values[i] ? 1 : 0);
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        req->fd = line_fd;
+        return 0;
+    }
+    if (request == GPIO_V2_GET_LINE_IOCTL) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct gpio_v2_line_request *req = (struct gpio_v2_line_request *)argp;
+        if (req->num_lines == 0 || req->num_lines > GPIO_V2_LINES_MAX) { errno = EINVAL; return -1; }
+        uint64_t per_flags[64];
+        int set_vals[64];
+        int init_vals[64];
+        pthread_mutex_lock(&gpio_mutex);
+        for (uint32_t i = 0; i < req->num_lines; i++) {
+            if (req->offsets[i] >= chip->lines) {
+                pthread_mutex_unlock(&gpio_mutex);
+                errno = EINVAL;
+                return -1;
+            }
+            if (gpio_check_line_busy(chip_idx, req->offsets[i], NULL, 0, NULL)) {
+                pthread_mutex_unlock(&gpio_mutex);
+                errno = EBUSY;
+                return -1;
+            }
+            if (resolve_gpio_v2_line_cfg(&req->config, i, &per_flags[i], &set_vals[i], &init_vals[i]) < 0) {
+                pthread_mutex_unlock(&gpio_mutex);
+                errno = ENOTSUP;
+                return -1;
+            }
+        }
+        int line_fd = alloc_gpio_line_fd(chip_idx, req->num_lines, req->offsets, per_flags, req->consumer);
+        if (line_fd < 0) {
+            pthread_mutex_unlock(&gpio_mutex);
+            return -1;
+        }
+        for (uint32_t i = 0; i < req->num_lines; i++) {
+            gpio_apply_line_config(chip_idx, req->offsets[i], per_flags[i], set_vals[i], init_vals[i]);
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        req->fd = line_fd;
+        return 0;
+    }
+    if (request == GPIO_GET_LINEEVENT_IOCTL) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    errno = EINVAL;
+    return -1;
+}
+
+static int handle_gpioline_ioctl(int slot, unsigned long request, void *argp) {
+    pthread_mutex_lock(&gpio_mutex);
+    if (slot < 0 || slot >= MAX_GPIO_HANDLES || !gpio_handles[slot].in_use) {
+        pthread_mutex_unlock(&gpio_mutex);
+        errno = EBADF;
+        return -1;
+    }
+    struct fbb_gpio_handle *h = &gpio_handles[slot];
+
+    if (request == GPIOHANDLE_GET_LINE_VALUES_IOCTL) {
+        if (!argp) { pthread_mutex_unlock(&gpio_mutex); errno = EFAULT; return -1; }
+        struct gpiohandle_data *data = (struct gpiohandle_data *)argp;
+        for (uint32_t i = 0; i < h->num_lines; i++) {
+            data->values[i] = (uint8_t)gpio_read_line_logical(h->chip_idx, h->offsets[i], h->flags[i]);
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        return 0;
+    }
+    if (request == GPIOHANDLE_SET_LINE_VALUES_IOCTL) {
+        if (!argp) { pthread_mutex_unlock(&gpio_mutex); errno = EFAULT; return -1; }
+        const struct gpiohandle_data *data = (const struct gpiohandle_data *)argp;
+        for (uint32_t i = 0; i < h->num_lines; i++) {
+            gpio_write_line_logical(h->chip_idx, h->offsets[i], h->flags[i], data->values[i] ? 1 : 0);
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        return 0;
+    }
+    if (request == GPIOHANDLE_SET_CONFIG_IOCTL) {
+        if (!argp) { pthread_mutex_unlock(&gpio_mutex); errno = EFAULT; return -1; }
+        const struct gpiohandle_config *cfg = (const struct gpiohandle_config *)argp;
+        uint64_t new_flags = gpio_v1_to_v2_flags(cfg->flags);
+        for (uint32_t i = 0; i < h->num_lines; i++) {
+            h->flags[i] = new_flags;
+            int set_val = (new_flags & GPIO_V2_LINE_FLAG_OUTPUT) ? 1 : 0;
+            gpio_apply_line_config(h->chip_idx, h->offsets[i], new_flags, set_val, cfg->default_values[i] ? 1 : 0);
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        return 0;
+    }
+    if (request == GPIO_V2_LINE_GET_VALUES_IOCTL) {
+        if (!argp) { pthread_mutex_unlock(&gpio_mutex); errno = EFAULT; return -1; }
+        struct gpio_v2_line_values *vals = (struct gpio_v2_line_values *)argp;
+        for (uint32_t i = 0; i < h->num_lines; i++) {
+            uint64_t bit = 1ULL << i;
+            if (vals->mask & bit) {
+                int v = gpio_read_line_logical(h->chip_idx, h->offsets[i], h->flags[i]);
+                if (v) vals->bits |= bit;
+                else vals->bits &= ~bit;
+            }
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        return 0;
+    }
+    if (request == GPIO_V2_LINE_SET_VALUES_IOCTL) {
+        if (!argp) { pthread_mutex_unlock(&gpio_mutex); errno = EFAULT; return -1; }
+        const struct gpio_v2_line_values *vals = (const struct gpio_v2_line_values *)argp;
+        for (uint32_t i = 0; i < h->num_lines; i++) {
+            uint64_t bit = 1ULL << i;
+            if (vals->mask & bit) {
+                gpio_write_line_logical(h->chip_idx, h->offsets[i], h->flags[i], (vals->bits & bit) ? 1 : 0);
+            }
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        return 0;
+    }
+    if (request == GPIO_V2_LINE_SET_CONFIG_IOCTL) {
+        if (!argp) { pthread_mutex_unlock(&gpio_mutex); errno = EFAULT; return -1; }
+        const struct gpio_v2_line_config *cfg = (const struct gpio_v2_line_config *)argp;
+        for (uint32_t i = 0; i < h->num_lines; i++) {
+            uint64_t nf = 0;
+            int sv = 0, iv = 0;
+            if (resolve_gpio_v2_line_cfg(cfg, i, &nf, &sv, &iv) < 0) {
+                pthread_mutex_unlock(&gpio_mutex);
+                errno = ENOTSUP;
+                return -1;
+            }
+            h->flags[i] = nf;
+            gpio_apply_line_config(h->chip_idx, h->offsets[i], nf, sv, iv);
+        }
+        pthread_mutex_unlock(&gpio_mutex);
+        return 0;
+    }
+    pthread_mutex_unlock(&gpio_mutex);
+    errno = EINVAL;
+    return -1;
+}
+
 /**
  * @intent:responsibility
  *   ioctl() を横取りし、I2C（I2C_RDWR）、SPI（SPI_IOC_MESSAGE）、SocketCAN（SIOCGIFINDEX）、
- *   RPMsg の各制御コマンドをエミュレータ層へディスパッチする。
+ *   GPIO（/dev/gpiochip* v1/v2）、RPMsg の各制御コマンドをエミュレータ層へディスパッチする。
  */
 int ioctl(int fd, unsigned long request, ...) {
     va_list args; va_start(args, request); void *argp = va_arg(args, void *); va_end(args);
@@ -1553,29 +2071,85 @@ int ioctl(int fd, unsigned long request, ...) {
                 if (!data || !data->msgs) { errno = EFAULT; return -1; }
                 int ret = 0;
                 for (unsigned int i = 0; i < data->nmsgs; i++) {
-                    if (fbb_chaos_should_inject(FBB_CHAOS_TARGET_I2C)) {
-                        fbb_chaos_log_event("I2C_NACK", "bus=%%d addr=0x%%02x", i2c_bus_id, data->msgs[i].addr);
-                        fprintf(stderr, "\033[1;31m[F-BB CHAOS] Injected I2C NACK (ENXIO) on bus %%d addr 0x%%02x (seed: %%llu, fault #%%llu)\033[0m\n",
-                                i2c_bus_id, data->msgs[i].addr, (unsigned long long)fbb_chaos_seed, (unsigned long long)fbb_chaos_count);
-                        errno = ENXIO;
-                        return -1;
-                    }
-                    if (transfer_i2c_msg_via_socket(i2c_bus_id, &data->msgs[i]) < 0) {
+                    if (transfer_i2c_msg_checked(i2c_bus_id, &data->msgs[i]) < 0) {
                         ret = -1;
+                        if (errno == ENXIO) return -1;
                     }
                 }
                 return ret;
             }
-            if (request == I2C_SLAVE || request == I2C_SLAVE_FORCE) return 0;
+            if (request == I2C_SLAVE || request == I2C_SLAVE_FORCE) {
+                int slave_addr = (int)((uintptr_t)argp & 0x3FF);
+                fd_contexts[fd].i2c_slave_addr = slave_addr;
+                return 0;
+            }
+            if (request == I2C_TENBIT) return 0;
+            if (request == I2C_FUNCS) {
+                if (!argp) { errno = EFAULT; return -1; }
+                *(unsigned long *)argp = I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL;
+                return 0;
+            }
         }
         if (ctx.type == FBB_DEV_SPI) {
             int spi_code = ctx.sub_id;
             int bus_id = (spi_code >> 8) & 0xFF;
             int cs = spi_code & 0xFF;
-            
-            // request の _IOC_TYPE が SPI_IOC_MAGIC ('k') の場合
-            // SPI_IOC_MESSAGE(N) は _IOC_TYPE == 'k' であるため
-            if (((request >> 8) & 0xFF) == 'k') {
+
+            if (request == SPI_IOC_WR_MODE) {
+                if (!argp) { errno = EFAULT; return -1; }
+                fd_contexts[fd].spi_mode = *(const uint8_t *)argp;
+                return 0;
+            }
+            if (request == SPI_IOC_RD_MODE) {
+                if (!argp) { errno = EFAULT; return -1; }
+                *(uint8_t *)argp = fd_contexts[fd].spi_mode;
+                return 0;
+            }
+#ifdef SPI_IOC_WR_MODE32
+            if (request == SPI_IOC_WR_MODE32) {
+                if (!argp) { errno = EFAULT; return -1; }
+                fd_contexts[fd].spi_mode = (uint8_t)(*(const uint32_t *)argp);
+                return 0;
+            }
+#endif
+#ifdef SPI_IOC_RD_MODE32
+            if (request == SPI_IOC_RD_MODE32) {
+                if (!argp) { errno = EFAULT; return -1; }
+                *(uint32_t *)argp = fd_contexts[fd].spi_mode;
+                return 0;
+            }
+#endif
+            if (request == SPI_IOC_WR_BITS_PER_WORD) {
+                if (!argp) { errno = EFAULT; return -1; }
+                fd_contexts[fd].spi_bits_per_word = *(const uint8_t *)argp;
+                return 0;
+            }
+            if (request == SPI_IOC_RD_BITS_PER_WORD) {
+                if (!argp) { errno = EFAULT; return -1; }
+                *(uint8_t *)argp = fd_contexts[fd].spi_bits_per_word;
+                return 0;
+            }
+            if (request == SPI_IOC_WR_MAX_SPEED_HZ) {
+                if (!argp) { errno = EFAULT; return -1; }
+                fd_contexts[fd].spi_max_speed_hz = *(const uint32_t *)argp;
+                return 0;
+            }
+            if (request == SPI_IOC_RD_MAX_SPEED_HZ) {
+                if (!argp) { errno = EFAULT; return -1; }
+                *(uint32_t *)argp = fd_contexts[fd].spi_max_speed_hz;
+                return 0;
+            }
+            if (request == SPI_IOC_RD_LSB_FIRST) {
+                if (!argp) { errno = EFAULT; return -1; }
+                *(uint8_t *)argp = 0;
+                return 0;
+            }
+            if (request == SPI_IOC_WR_LSB_FIRST) {
+                return 0;
+            }
+
+            // request の _IOC_TYPE が SPI_IOC_MAGIC ('k'), _IOC_NR が 0 (SPI_IOC_MESSAGE(N)) の場合
+            if (((request >> 8) & 0xFF) == 'k' && (request & 0xFF) == 0) {
                 size_t size = (request >> 16) & 0x3FFF; // _IOC_SIZE 展開
                 if (size > 0 && (size %% sizeof(struct spi_ioc_transfer)) == 0) {
                     unsigned int nmsgs = size / sizeof(struct spi_ioc_transfer);
@@ -1589,7 +2163,9 @@ int ioctl(int fd, unsigned long request, ...) {
                     }
                     return ret;
                 }
-                return 0; // その他の RD_MODE などの設定コマンド is dummy success
+            }
+            if (((request >> 8) & 0xFF) == 'k') {
+                return 0;
             }
         }
         if (ctx.type == FBB_DEV_CAN) {
@@ -1611,13 +2187,73 @@ int ioctl(int fd, unsigned long request, ...) {
             }
             return 0;
         }
+        if (ctx.type == FBB_DEV_GPIOCHIP) {
+            return handle_gpiochip_ioctl(ctx.sub_id, request, argp);
+        }
+        if (ctx.type == FBB_DEV_GPIOLINE) {
+            return handle_gpioline_ioctl(ctx.sub_id, request, argp);
+        }
     }
     return original_ioctl(fd, request, argp);
 }
 
+static ssize_t i2c_rw_bytes(int fd, void *buf, size_t count, int is_read) {
+    if (fd_contexts[fd].i2c_slave_addr < 0) {
+        errno = EDESTADDRREQ;
+        return -1;
+    }
+    if (count == 0) return 0;
+    if (!buf) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (count > 0xFFFF) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct i2c_msg msg;
+    msg.addr = (uint16_t)fd_contexts[fd].i2c_slave_addr;
+    msg.flags = is_read ? I2C_M_RD : 0;
+    msg.len = (uint16_t)count;
+    msg.buf = (uint8_t *)buf;
+    if (transfer_i2c_msg_checked(fd_contexts[fd].sub_id, &msg) < 0) {
+        return -1;
+    }
+    return (ssize_t)count;
+}
+
+static ssize_t spi_rw_bytes(int fd, void *buf, size_t count, int is_read) {
+    if (count == 0) return 0;
+    if (!buf) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (count > 0xFFFF) {
+        errno = EINVAL;
+        return -1;
+    }
+    int spi_code = fd_contexts[fd].sub_id;
+    int bus_id = (spi_code >> 8) & 0xFF;
+    int cs = spi_code & 0xFF;
+    struct spi_ioc_transfer xfer;
+    memset(&xfer, 0, sizeof(xfer));
+    if (is_read) {
+        xfer.rx_buf = (unsigned long)(uintptr_t)buf;
+    } else {
+        xfer.tx_buf = (unsigned long)(uintptr_t)buf;
+    }
+    xfer.len = (uint32_t)count;
+    xfer.speed_hz = fd_contexts[fd].spi_max_speed_hz;
+    xfer.bits_per_word = fd_contexts[fd].spi_bits_per_word;
+    if (transfer_spi_msg_via_socket(bus_id, cs, &xfer) < 0) {
+        return -1;
+    }
+    return (ssize_t)count;
+}
+
 /**
  * @intent:responsibility
- *   write() を横取りし、UIO IRQ アンマスク応答や SocketCAN フレーム送信を適切に処理する。
+ *   write() を横取りし、UIO IRQ アンマスク応答、I2C/SPI 書込み、SocketCAN フレーム送信を適切に処理する。
  */
 ssize_t write(int fd, const void *buf, size_t count) {
     if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
@@ -1632,6 +2268,10 @@ ssize_t write(int fd, const void *buf, size_t count) {
             }
             errno = EINVAL;
             return -1;
+        } else if (fd_contexts[fd].type == FBB_DEV_I2C) {
+            return i2c_rw_bytes(fd, (void *)buf, count, 0);
+        } else if (fd_contexts[fd].type == FBB_DEV_SPI) {
+            return spi_rw_bytes(fd, (void *)buf, count, 0);
         } else if (fd_contexts[fd].type == FBB_DEV_CAN) {
             if (!buf || count < sizeof(struct can_frame)) { errno = EINVAL; return -1; }
             if (fbb_chaos_should_inject(FBB_CHAOS_TARGET_CAN)) {
@@ -1649,7 +2289,7 @@ ssize_t write(int fd, const void *buf, size_t count) {
 
 /**
  * @intent:responsibility
- *   read() を横取りし、UIO 割り込みの eventfd 待機や SocketCAN の受信フィルタリング処理を実行する。
+ *   read() を横取りし、UIO 割り込みの eventfd 待機、I2C/SPI 読出し、SocketCAN の受信フィルタリング処理を実行する。
  */
 ssize_t read(int fd, void *buf, size_t count) {
     if (!original_read) original_read = dlsym(RTLD_NEXT, "read");
@@ -1678,6 +2318,10 @@ ssize_t read(int fd, void *buf, size_t count) {
             }
             errno = EBADF;
             return -1;
+        } else if (fd_contexts[fd].type == FBB_DEV_I2C) {
+            return i2c_rw_bytes(fd, buf, count, 1);
+        } else if (fd_contexts[fd].type == FBB_DEV_SPI) {
+            return spi_rw_bytes(fd, buf, count, 1);
         } else if (fd_contexts[fd].type == FBB_DEV_CAN) {
             while (1) {
                 struct can_frame temp_frame;
@@ -2031,6 +2675,8 @@ static void __attribute__((constructor)) init_mcore_mapping(void) {
                 if (num_active_mappings < MAX_ACTIVE_MAPPINGS) {
                     active_mappings[num_active_mappings].addr = mapped;
                     active_mappings[num_active_mappings].size = routes[i].size;
+                    active_mappings[num_active_mappings].reserved_size = 0;
+                    active_mappings[num_active_mappings].phys_base = routes[i].base_addr;
                     strncpy(active_mappings[num_active_mappings].path, routes[i].path, sizeof(active_mappings[num_active_mappings].path) - 1);
                     active_mappings[num_active_mappings].path[sizeof(active_mappings[num_active_mappings].path) - 1] = '\0';
                     num_active_mappings++;
@@ -2064,6 +2710,10 @@ static void __attribute__((destructor)) cleanup_shim(void) {
             metal_finish();
         }
 #endif
+    }
+    if (fbb_gpio_shm) {
+        if (original_munmap) original_munmap((void *)fbb_gpio_shm, SHM_SIZE);
+        fbb_gpio_shm = NULL;
     }
 }
 

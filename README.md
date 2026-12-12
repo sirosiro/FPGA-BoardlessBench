@@ -217,7 +217,7 @@ my_timer: timer@40001000 {
 ホストPC上で動作するFWアプリケーションは、実機上で動かすコードと **1行も書き換える必要がありません**。
 
 * **Aコア（Linux）アプリケーション**:
-  [LD_PRELOAD](./docs/architecture/AddInfo_LD_PRELOAD.md) により、`/dev/mem` や UIO への `open`/`mmap`/`read`/`write`/`ioctl` や `poll`/`select`/`epoll`・`O_NONBLOCK` 待機、`/sys/class/uio/*` の動的検出、シリアル通信（`tcsetattr`）、SDカード（`mount`/`umount`）を自動インターセプト。仮想FPGAレジスタやI2C、UART、SPI、CANバスへ透過的にルーティングします。型安全な状態管理機構（`FbbDeviceContext`）により、`dup*` 複製やOSのファイル記述子（FD）リサイクル時にも競合を起こさず自動クリーンアップします。
+  [LD_PRELOAD](./docs/architecture/AddInfo_LD_PRELOAD.md) により、`/dev/mem` や UIO への `open`/`mmap`/`munmap`/`read`/`write`/`ioctl` や `poll`/`select`/`epoll`・`O_NONBLOCK` 待機、`/sys/class/uio/*` の動的検出、`/dev/gpiochip*`（`linux/gpio.h` v1/v2 同期 `ioctl`）、I2C/SPI 標準 `read`/`write`（`I2C_SLAVE` / 半二重 SPI）、シリアル通信（`tcsetattr`）、SDカード（`mount`/`umount`）を自動インターセプト。仮想FPGAレジスタやI2C、UART、SPI、CANバスへ透過的にルーティングします。型安全な状態管理機構（`FbbDeviceContext`）により、`dup*` 複製やOSのファイル記述子（FD）リサイクル時にも競合を起こさず自動クリーンアップします。
 * **Mコア（ベアメタル/RTOS）アプリケーション**:
   起動時に `libfpgashim.so` のコンストラクタが介入し、[MAP_FIXED_NOREPLACE](./docs/architecture/AddInfo_MAP_FIXED_NOREPLACE.md) を使用して共有メモリを **実機と同一の物理アドレス（例: `0x40001000`）へ強制マッピング**。実機コードで多用されるポインタ直叩き（`*(volatile uint32_t*)(0x40001000) = value`）を、ホストPC上でセグフォを起こさず100%透過実行します（詳細は [RTOS/ベアメタルFWエミュレーション](./docs/architecture/AddInfo_RTOS.md) を参照）。
 * **100% の実機可搬性を担保するヘッダー分離設計 (Host-Environment-Independent Portability)**:
@@ -542,7 +542,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 | [04_dev_mem_legacy](tests/scenarios/04_dev_mem_legacy/) | レガシーな `/dev/mem` とマクロ/ポインタを用いた物理メモリ直接アクセス | `/dev/mem` エミュレーション, レガシーコード互換 |
 | [04b_dev_mem_violation_legacy](tests/scenarios/04b_dev_mem_violation_legacy/) | レガシーな物理メモリ直叩きにおける境界外アクセスのトラップ（ガードページ/AddressSanitizer）および対話型UARTメニュー選択機能の検証 | /dev/mem エミュレーション, C-Shim ガードページ (PROT_NONE), AddressSanitizer, UART PTY ブリッジ |
 | [05_multi_v_files](tests/scenarios/05_multi_v_files/) | 複数ファイルの Verilog モジュールを結合した回路シミュレーション | 複数 Verilog リンク, サブモジュール同期 |
-| [06_gpio](tests/scenarios/06_gpio/) | AXI GPIO 互換レジスタによる多チャンネル・双方向の入出力制御 | GPIO エミュレーション, チャンネル切替 |
+| [06_gpio](tests/scenarios/06_gpio/) | AXI GPIO 互換レジスタによる多チャンネル・双方向の入出力制御および `/dev/gpiochip0`（ABI v1/v2 同期 `ioctl`）検証 | GPIO エミュレーション, チャンネル切替, `/dev/gpiochip*`, `ioctl` |
 | [06b_hub75_matrix_64x64](tests/scenarios/06b_hub75_matrix_64x64/) | HUB75E インターフェース経由での 64x64 RGB LED マトリクスパネル（24-bit 12,288バイト共有メモリ）制御、並びに PPA 独立ペイン・アスペクト比固定全画面 / 基板一体化表示切替の検証。 | HUB75 インターフェース, PPA 独立ペイン, 64x64 RGB LED Matrix, 24-bit カラー, シームレスレスポンシブ画面 |
 | [06c_hub75_matrix_daisy_chain](tests/scenarios/06c_hub75_matrix_daisy_chain/) | 2枚の HUB75 パネルを横方向に数珠繋ぎ（デイジーチェーン 128x64 解像度・24,576バイト）接続し、複数パネルにまたがる物理シミュレーションやウルトラワイド横スクロールテキストの検証。 | HUB75 デイジーチェーン, 128x64 ウルトラワイド LED ビジョン, クロスパネル描画, トポロジー配線表示 |
 | [07_minimum_template](tests/scenarios/07_minimum_template/) | 波形ファイル（vfpga.vcd）出力確認用の最小構成テンプレート | 最軽量シミュレータ設定, VCD 出力 |
@@ -558,7 +558,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 | [17_amp_mcore_Rust_embassy](tests/scenarios/17_amp_mcore_Rust_embassy/) | Rust を用いた Embassy 非同期駆動型OSエミュレーションと RTL タイマーポーリングの検証 | Embassy, Rust, `async/await`, RTLタイマー |
 | [18_amp_mcore_Rust_rtic](tests/scenarios/18_amp_mcore_Rust_rtic/) | Rust を用いた RTIC リアルタイム割り込み駆動タスクディスパッチの検証（対称設計） | RTIC, Rust, 仮想割り込み (SIGUSR1), 対称設計 |
 | [19_acore_sd](tests/scenarios/19_acore_sd/) | Aコア（Linux環境）アプリケーションにおける仮想SDカードマウント・読み書き検証 | システムコールフックエミュレーション, `mount`/`umount` フック, 対話型UARTメニュー, 512MB仮想容量, Text/HEXプレビューア |
-| [20_dma_cdma](tests/scenarios/20_dma_cdma/) | Zynq AXI CDMA IP (`xlnx,axi-cdma-1.00.a`) による超高速・高信頼 DMA エミュレーションおよび事前境界チェックの検証 | AXI CDMA, `memcpy` エミュレーション, アライメント判定 (`DMADecErr`), アンダーラン (Stale Data), オーバーラン (`OVERRUN_ERR`) |
+| [20_dma_cdma](tests/scenarios/20_dma_cdma/) | Zynq AXI CDMA IP (`xlnx,axi-cdma-1.00.a`) による Simple モード自動 DMA 転送・完了 IRQ 通知および境界チェックの検証 | AXI CDMA, 自動転送 (`BTT`), 完了 IRQ, アライメント判定 (`DMADecErr`), アンダーラン, オーバーラン |
 | [20b_mcore_cdma](tests/scenarios/20b_mcore_cdma/) | AMP Mコア (Cortex-M / ベアメタル) による AXI CDMA オフロード制御 & リアルタイム DMA エミュレーションの検証 | AMP, Mコアベアメタル, AXI CDMA オフロード, ゼロコピー DRAM 共有, `remoteproc` 連携 |
 | [21_can_socketcan_ecu](tests/scenarios/21_can_socketcan_ecu/) | Linux SocketCAN (`AF_CAN`) API の完全透過エミュレーション、車載 ECU テレメトリ配信、および OBD-II 診断プロトコル (PID 0D / 0C) 応答検証 | SocketCAN, 車載 ECU ゲートウェイ, OBD-II / UDS 診断, `0x7DF`/`0x7E8`, CAN Bus Analyzer ペイン |
 | [22_ros2_control_minimal](tests/scenarios/22_ros2_control_minimal/) | ロボット制御フレームワーク `ros2_control` の UIO ハードウェア境界および決定論的 1kHz リアルタイム制御ループ（ジッター計測、差動二輪対称閉ループ、E-STOP 即時遮断、プロトコル違反検知、32-bit ラップアラウンド耐性）のゼロインストール検証 | ros2_control, `SystemInterface`, UIO MMIO, 1kHz タイマ割込待機, 双輪エンコーダ, ハードウェア E-STOP, プロトコル・アサーション |
@@ -859,31 +859,31 @@ F-BBは、ハードウェア記述言語（RTL）から、低レイヤーのシ�
 
 ビルド成果物（`build`, `dist`, `obj_dir`）、外部パッケージ（`node_modules`）、および一時ファイルを除外し、`./tests/run_tests.sh --clean --cleanall` によって動的取得される外部 RTOS・スケジューラ（FreeRTOS, ThreadX, CMSIS_5, simple-functions-scheduler 等）を除外したリポジトリ全体の静的ソースコードを `cloc` (Count Lines of Code v1.90) にて計測した結果です。
 
-F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 57,298 行 (約 57.3k LOC)**、総行数 **72,166 行**（全 441 ファイル）で構成されています。
+F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 58,561 行 (約 58.6k LOC)**、総行数 **73,707 行**（全 441 ファイル）で構成されています。
 
 > **Project Scale Summary (`cloc` 計測値):**
-> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **57,298 Lines of Code** *(総行数 72,166行 / 441ファイル / コメント 4,866行 / 空行 10,002行)*
-> - **主要言語構成:** *(Markdown/Doc: ~14.7k LOC, C/C++: ~14.3k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~8.6k LOC, JSON: ~7.7k LOC, Python: ~5.0k LOC, JavaScript: ~2.7k LOC)*
+> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **58,561 Lines of Code** *(総行数 73,707行 / 441ファイル / コメント 5,007行 / 空行 10,139行)*
+> - **主要言語構成:** *(Markdown/Doc: ~14.8k LOC, C/C++: ~15.3k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~8.8k LOC, JSON: ~7.7k LOC, Python: ~5.2k LOC, JavaScript: ~2.7k LOC)*
 
 | 言語分類 (cloc) | 拡張子 | ファイル数 | 空行 (Blank) | コメント (Comment) | 実コード (Pure LOC) | 総行数 (Total Lines) | 主な構成要素と役割 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Markdown** | `.md` | 139 | 5,294 | 0 | **14,749行** | **20,043行** | システム仕様書、ADR、初学者学習ロードマップ、全38シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
-| **JSX** | `.jsx` | 22 | 691 | 241 | **8,627行** | **9,559行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン） |
-| **JSON / Manifest** | `.json` | 36 | 0 | 0 | **7,667行** | **7,667行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
-| **C++** | `.cpp` | 25 | 1,012 | 989 | **6,540行** | **8,541行** | Verilator シミュレーションコア、PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
-| **C** | `.c` | 39 | 943 | 780 | **6,240行** | **7,963行** | システムコール横取り Shim、エミュレータデーモン、カオス障害注入エンジン、全シナリオ FW（SFS 連携 M コア含む） |
-| **Python** | `.py` / CLI | 21 | 890 | 1,777 | **4,999行** | **7,666行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成、GDB 拡張自動生成、PPA プラグイン自動起動 |
+| **Markdown** | `.md` | 139 | 5,294 | 0 | **14,775行** | **20,069行** | システム仕様書、ADR、初学者学習ロードマップ、全38シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
+| **JSX** | `.jsx` | 22 | 700 | 243 | **8,752行** | **9,695行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン） |
+| **JSON / Manifest** | `.json` | 36 | 0 | 0 | **7,672行** | **7,672行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
+| **C** | `.c` | 39 | 1,025 | 794 | **7,148行** | **8,967行** | システムコール横取り Shim、エミュレータデーモン、カオス障害注入エンジン、全シナリオ FW（SFS 連携 M コア含む） |
+| **C++** | `.cpp` | 25 | 1,025 | 993 | **6,659行** | **8,677行** | Verilator シミュレーションコア、PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
+| **Python** | `.py` / CLI | 21 | 923 | 1,898 | **5,211行** | **8,032行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成、GDB 拡張自動生成、PPA プラグイン自動起動 |
 | **JavaScript** | `.js` | 4 | 291 | 113 | **2,664行** | **3,068行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO書き込み・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API |
 | **C/C++ Header** | `.h` / `.hpp` | 42 | 229 | 335 | **1,476行** | **2,040行** | 統一 CLI パーサー (`cli_helper.hpp`)、デバイス共通ヘッダー、レジスタ定義、SFINAE特性 (`sim_traits.h`)、Shimマクロ、Mコア BSP、hardware_interface 互換層 |
-| **Verilog** | `.v` | 22 | 134 | 235 | **1,330行** | **1,699行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, PWM/QEI/E-STOP回路含む) |
+| **Verilog** | `.v` | 22 | 134 | 235 | **1,198行** | **1,567行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, PWM/QEI/E-STOP回路含む) |
 | **Bourne Shell** | `.sh` | 43 | 219 | 208 | **1,158行** | **1,585行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
 | **CMake** | `CMakeLists.txt` / `.cmake` | 26 | 135 | 70 | **906行** | **1,111行** | マルチターゲットビルド設定（シナリオ・PPA・カーネル・ハードウェア抽象化層） |
 | **Other / Rust** | `.rs` / `.css` / 他 | 22 | 164 | 118 | **942行** | **1,224行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
-| **合計 (SUM Total)** | **-** | **441** | **10,002** | **4,866** | **57,298行** | **72,166行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
+| **合計 (SUM Total)** | **-** | **441** | **10,139** | **5,007** | **58,561行** | **73,707行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
 
 
 > **コード生成エンジンによる動的コード**
-> 上記の静的コードに加えて、GTR/DTSを読み込んだ際に Python スクリプトが、外部テンプレート `libfpgashim.c.template` を基にして **C言語 Shim (`libfpgashim.c` / 約2,150行)** を動的生成するほか、**C++ シミュレーションラッパー (`sim_main.cpp` / 約740行)**、**Verilog スケルトン (`vfpga_top.v` / 約40行)**、**Rust PAC (`fbb_pac.rs` / 約80行)**、**GDB 拡張スクリプト (`fbb_gdb.py` / 約250行)** および **`.gdbinit`** などをビルド・デバッグ時に自動生成します。
+> 上記の静的コードに加えて、GTR/DTSを読み込んだ際に Python スクリプトが、外部テンプレート `libfpgashim.c.template` を基にして **C言語 Shim (`libfpgashim.c` / 約2,830行)** を動的生成するほか、**C++ シミュレーションラッパー (`sim_main.cpp` / 約740〜860行)**、**Verilog スケルトン (`vfpga_top.v` / 約40行)**、**Rust PAC (`fbb_pac.rs` / 約80行)**、**GDB 拡張スクリプト (`fbb_gdb.py` / 約250行)** および **`.gdbinit`** などをビルド・デバッグ時に自動生成します。
 
 ### アーキテクチャにおける各言語の役割
 - **Verilog (RTL)**: テスト対象となるFPGA内の回路ロジック。
