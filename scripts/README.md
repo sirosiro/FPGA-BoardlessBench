@@ -16,7 +16,7 @@ FPGA-BoardlessBench (F-BB) の中心的なエンジンです。**DTSファイル
 ### 生成されるファイルと役割
 - **`src/include/vfpga_system_config.h`**: 共有メモリサイズ、レジスタ数、ソケットパスなどを含む、F-BBシステムシミュレーション用のCヘッダー。
 - **`vfpga_device_config.h`**: シナリオ固有の論理デバイスパス定義（`main.c` 等のファームウェアがインクルード）を含むCヘッダー。
-- **`src/shim/libfpgashim.c`**: UIO, I2C, UART, `/dev/mem` 等のアクセスをフックし、シミュレータへリダイレクトする Shim ライブラリ。仮想 `remoteproc` の API 制御パス (`/sys/class/remoteproc/...`) や、ファームウェア配置パス (`/lib/firmware/...`) の `/tmp/fbb` へのリダイレクトも自動生成されます。
+- **`src/shim/libfpgashim.c`**: UIO（`eventfd` 直接 FD 返却による `poll`/`select`/`epoll`・`O_NONBLOCK`・mask/unmask 対応を含む）, I2C, UART, `/dev/mem` 等のアクセスをフックし、シミュレータへリダイレクトする Shim ライブラリ。`/sys/class/uio/...`、仮想 `remoteproc` の API 制御パス (`/sys/class/remoteproc/...`)、およびファームウェア配置パス (`/lib/firmware/...`) の `/tmp/fbb` へのリダイレクトも自動生成されます。
 - **`src/rtl/vfpga_top.v`**: DTSの定義に基づいた **118ピン標準インターフェース** を備えた Verilog のトップモジュール・スケルトン。
 - **`src/sim/sim_main.cpp`**: Verilator 用の C++ ラッパー。共有メモリと RTL 信号の同期を司るブリッジエンジン。
 - **`dashboard/data/board_manifest.json`**: ダッシュボードがデバイス構成やレジスタ一覧、およびHDMIプレビュー用出力パス（`hdmi_output_path`）を把握するためのメタデータファイル。

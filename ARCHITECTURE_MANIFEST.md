@@ -101,13 +101,14 @@
 * **設計根拠**:
   ヘテロジニアス AMP システムにおけるリアルタイム DMA オフロードの学習価値を提供しつつ、コアエミュレーションエンジンの破壊的変更をゼロに抑えて堅牢性と単一情報源 (Single Source of Truth) を維持するため。
 
-#### **ADR #008: UIO 非同期割り込み（IRQ）エミュレーションと `eventfd` 透過ブロッキング機構の導入**
+#### **ADR #008: UIO 非同期割り込み（IRQ）エミュレーションと `eventfd` 直接 FD 化・sysfs 動的検出の導入**
 * **背景と課題**:
-  既存の F-BB は UIO の MMIO アクセスやポーリング処理に主眼が置かれており、実機ファームウェアの多くで多用される **「割り込み駆動（IRQ-driven）型ドライバ（`/dev/uio*` に対する `read()` / `poll()` ブロック待機）」** の透過的検証手段が不足していました。
+  既存の F-BB は UIO の MMIO アクセスやポーリング処理に主眼が置かれており、実機ファームウェアや汎用ミドルウェアで多用される **「割り込み駆動型ドライバ（`/dev/uio*` に対する `read()` / `poll()` / `select()` / `epoll` 待機、`O_NONBLOCK` 制御、および `/sys/class/uio/*` によるデバイス動的検出）」** の透過的検証手段が不足していました。
 * **決定事項**:
-  1. **C-Shim への `eventfd` 統合**: `open("/dev/uio*")` 時に Linux ネイティブの `eventfd(0, EFD_CLOEXEC)` を内部生成し、`FbbDeviceContext` で一括追跡・管理します。
-  2. **システムコールの透過横取り**: FW 側の `/dev/uio*` に対する `read()` 呼び出しを横取りし、内部の `eventfd` に対する `read()` へ差し替えることで、RTL またはコントローラから割込が発せられるまで FW プロセスを安全かつ高速にブロック待機させます。
-  3. **割込再有効化 (`uio_unmask`) のサポート**: FW が `/dev/uio*` へ `1` (uint32_t) を書き込んだ際の割り込み再有効化シーケンスを透過的に捕捉します。
+  1. **C-Shim での `eventfd` FD 直接返却**: `open("/dev/uio*")` 時に Linux ネイティブの `eventfd(0, EFD_CLOEXEC)`（`O_NONBLOCK` 指定時は `EFD_NONBLOCK` 付与）を生成して FD 自体を直接アプリケーションへ返却し、`dup` / `dup2` / `dup3` / `close` 時の `FbbDeviceContext` 同期および二重クローズ防止を組み込みます。これにより **`poll()` / `select()` / `epoll` や `O_NONBLOCK`（`EAGAIN`）がカーネル標準機構として透過動作**します。
+  2. **IRQ 通知と 4 バイト `read()` 互換変換**: 内部リスナースレッド（`uio_irq_listener_thread`）は UIO `write()` フックを避けて `original_write` で `eventfd` を直接駆動し、`read()` は 8 バイト `eventfd` 値を標準 UIO 仕様の 4 バイト（`uint32_t`）割り込み積算回数へ変換して返却します。
+  3. **割込有効/無効制御 (`write`)**: FW が `/dev/uio*` へ `1`（unmask）または `0`（mask）の `uint32_t` を書き込む制御応答を透過的に捕捉します。
+  4. **`/sys/class/uio/` 仮想 sysfs 動的検出**: `vlogic_controller.py`（および C-Shim 遅延フォールバック）により `/tmp/fbb/sys/class/uio/<uioX>/{name,version,event,maps/map0/*}` を生成し、`open*` / `fopen*` / `opendir` / `access` / `faccessat` / `stat` / `lstat` / `fstatat` のパスリダイレクトにより `/dev/uio*` ハードコード不要の汎用探索をサポートします。
 * **設計根拠**:
   ファームウェアソースコードに条件分岐（`#ifdef`）を一切挟まず、プロダクション水準の割込駆動コードがそのまま動作する 100% 実機透過性を達成し、検証対応範囲を劇的に拡張するため。
 

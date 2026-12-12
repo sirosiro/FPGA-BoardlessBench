@@ -99,7 +99,19 @@ static int (*original_getsockopt)(int sockfd, int level, int optname, void *optv
 static ssize_t (*original_sendto)(int sockfd, const void *buf, size_t len, int flags, const struct sockaddr *dest_addr, socklen_t addrlen) = NULL;
 static ssize_t (*original_recvfrom)(int sockfd, void *buf, size_t len, int flags, struct sockaddr *src_addr, socklen_t *addrlen) = NULL;
 
-struct mmap_route { unsigned long base_addr; unsigned long size; const char *shm_path; const char *path; };
+static int (*original_dup)(int oldfd) = NULL;
+static int (*original_dup2)(int oldfd, int newfd) = NULL;
+static int (*original_dup3)(int oldfd, int newfd, int flags) = NULL;
+static FILE* (*original_fopen)(const char *pathname, const char *mode) = NULL;
+static FILE* (*original_fopen64)(const char *pathname, const char *mode) = NULL;
+static DIR* (*original_opendir)(const char *name) = NULL;
+static int (*original_access)(const char *pathname, int mode) = NULL;
+static int (*original_faccessat)(int dirfd, const char *pathname, int mode, int flags) = NULL;
+static int (*original_stat)(const char *pathname, struct stat *statbuf) = NULL;
+static int (*original_lstat)(const char *pathname, struct stat *statbuf) = NULL;
+static int (*original_fstatat)(int dirfd, const char *pathname, struct stat *statbuf, int flags) = NULL;
+
+struct mmap_route { unsigned long base_addr; unsigned long size; const char *shm_path; const char *path; const char *dev_name; };
 static struct mmap_route routes[] = { %s };
 
 struct fbb_reg_perm {
@@ -415,16 +427,21 @@ static void* uio_irq_listener_thread(void *arg) {
 
     listen(listen_fd, 5);
 
+    if (!original_read) original_read = dlsym(RTLD_NEXT, "read");
+    if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
+    if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+
     while (1) {
         int client_fd = accept(listen_fd, NULL, NULL);
         if (client_fd < 0) break;
         uint64_t val = 1;
-        read(client_fd, &val, sizeof(val));
-        close(client_fd);
+        ssize_t rn = original_read(client_fd, &val, sizeof(val));
+        if (rn <= 0) val = 1;
+        original_close(client_fd);
         uint64_t evt = (val > 0) ? val : 1;
-        write(efd, &evt, sizeof(evt));
+        if (original_write(efd, &evt, sizeof(evt)) < 0 && errno == EBADF) break;
     }
-    close(listen_fd);
+    original_close(listen_fd);
     unlink(sock_path);
     return NULL;
 }
@@ -599,19 +616,6 @@ static int transfer_i2c_msg_via_socket(int bus_id, struct i2c_msg *msg) {
     return 0;
 }
 
-static const char *redirect_firmware_path(const char *pathname) {
-    if (pathname != NULL && strncmp(pathname, "/lib/firmware/", 14) == 0) {
-        static char redirected_path[1024];
-        mkdir("/tmp", 0777);
-        mkdir("/tmp/fbb", 0777);
-        mkdir("/tmp/fbb/lib", 0777);
-        mkdir("/tmp/fbb/lib/firmware", 0777);
-        snprintf(redirected_path, sizeof(redirected_path), "/tmp/fbb/lib/firmware/%%s", pathname + 14);
-        return redirected_path;
-    }
-    return pathname;
-}
-
 static void ensure_dir(void) {
     mkdir("/tmp", 0777);
     mkdir("/tmp/fbb", 0777);
@@ -619,6 +623,110 @@ static void ensure_dir(void) {
     mkdir("/tmp/fbb/sys/class", 0777);
     mkdir("/tmp/fbb/sys/class/remoteproc", 0777);
     mkdir("/tmp/fbb/sys/class/remoteproc/remoteproc0", 0777);
+    mkdir("/tmp/fbb/sys/class/uio", 0777);
+}
+
+static void write_sysfs_text(const char *path, const char *text) {
+    if (!original_open) original_open = dlsym(RTLD_NEXT, "open");
+    if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
+    if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+    if (!original_open || !original_write || !original_close) return;
+    int fd = original_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd >= 0) {
+        original_write(fd, text, strlen(text));
+        original_close(fd);
+    }
+}
+
+static void ensure_uio_sysfs(void) {
+    ensure_dir();
+    if (!original_access) original_access = dlsym(RTLD_NEXT, "access");
+    for (int i = 0; i < (int)(sizeof(routes) / sizeof(routes[0])); i++) {
+        if (!routes[i].path || strncmp(routes[i].path, "/dev/uio", 8) != 0) continue;
+        const char *uio_name = routes[i].path + 5; // "uio0", "uio1", ...
+        char uio_dir[256];
+        char maps_dir[288];
+        char map0_dir[320];
+        char file_path[384];
+        char buf[128];
+
+        snprintf(uio_dir, sizeof(uio_dir), "/tmp/fbb/sys/class/uio/%%s", uio_name);
+        snprintf(file_path, sizeof(file_path), "%%s/name", uio_dir);
+        if (original_access && original_access(file_path, F_OK) == 0) {
+            continue; // Already populated by controller or previous check
+        }
+        mkdir(uio_dir, 0777);
+        snprintf(maps_dir, sizeof(maps_dir), "%%s/maps", uio_dir);
+        mkdir(maps_dir, 0777);
+        snprintf(map0_dir, sizeof(map0_dir), "%%s/map0", maps_dir);
+        mkdir(map0_dir, 0777);
+
+        const char *dev_name = (routes[i].dev_name && routes[i].dev_name[0]) ? routes[i].dev_name : uio_name;
+        snprintf(buf, sizeof(buf), "%%s\n", dev_name);
+        write_sysfs_text(file_path, buf);
+
+        snprintf(file_path, sizeof(file_path), "%%s/version", uio_dir);
+        write_sysfs_text(file_path, "1.0\n");
+
+        snprintf(file_path, sizeof(file_path), "%%s/event", uio_dir);
+        write_sysfs_text(file_path, "0\n");
+
+        snprintf(file_path, sizeof(file_path), "%%s/name", map0_dir);
+        write_sysfs_text(file_path, buf);
+
+        snprintf(file_path, sizeof(file_path), "%%s/addr", map0_dir);
+        snprintf(buf, sizeof(buf), "0x%%08lx\n", routes[i].base_addr);
+        write_sysfs_text(file_path, buf);
+
+        snprintf(file_path, sizeof(file_path), "%%s/size", map0_dir);
+        snprintf(buf, sizeof(buf), "0x%%lx\n", routes[i].size);
+        write_sysfs_text(file_path, buf);
+
+        snprintf(file_path, sizeof(file_path), "%%s/offset", map0_dir);
+        write_sysfs_text(file_path, "0x0\n");
+    }
+}
+
+static const char *redirect_sys_path(const char *pathname, char *buf, size_t buf_sz, int *is_remoteproc_write) {
+    if (is_remoteproc_write) *is_remoteproc_write = 0;
+    if (pathname == NULL) return NULL;
+    if (strncmp(pathname, "/lib/firmware/", 14) == 0) {
+        mkdir("/tmp", 0777);
+        mkdir("/tmp/fbb", 0777);
+        mkdir("/tmp/fbb/lib", 0777);
+        mkdir("/tmp/fbb/lib/firmware", 0777);
+        snprintf(buf, buf_sz, "/tmp/fbb/lib/firmware/%%s", pathname + 14);
+        return buf;
+    }
+    if (strcmp(pathname, "/sys/class/remoteproc/remoteproc0/firmware") == 0) {
+        ensure_dir();
+        if (is_remoteproc_write) *is_remoteproc_write = 1;
+        snprintf(buf, buf_sz, "/tmp/fbb/sys/class/remoteproc/remoteproc0/firmware");
+        return buf;
+    }
+    if (strcmp(pathname, "/sys/class/remoteproc/remoteproc0/state") == 0) {
+        ensure_dir();
+        if (is_remoteproc_write) *is_remoteproc_write = 1;
+        snprintf(buf, buf_sz, "/tmp/fbb/sys/class/remoteproc/remoteproc0/state");
+        return buf;
+    }
+    if (strcmp(pathname, "/sys/class/uio") == 0) {
+        ensure_uio_sysfs();
+        snprintf(buf, buf_sz, "/tmp/fbb/sys/class/uio");
+        return buf;
+    }
+    if (strncmp(pathname, "/sys/class/uio/", 15) == 0) {
+        ensure_uio_sysfs();
+        snprintf(buf, buf_sz, "/tmp/fbb/sys/class/uio/%%s", pathname + 15);
+        return buf;
+    }
+    if (strcmp(pathname, "/sys/firmware/devicetree/base/compatible") == 0) {
+        return "/tmp/fbb_compatible";
+    }
+    if (strcmp(pathname, "/sys/firmware/devicetree/base/model") == 0) {
+        return "/tmp/fbb_model";
+    }
+    return pathname;
 }
 
 #define MAX_TRACKED_TERMIOS 64
@@ -763,298 +871,85 @@ int tcsetattr(int fd, int optional_actions, const struct termios *termios_p) {
  *   open() システムコールを横取りし、/dev/uio*, /dev/mem, /dev/i2c-*, /dev/spidev*, /dev/ttyPS*,
  *   /sys/class/remoteproc/ 配下（remoteproc0/firmware, state等）への要求を仮想デバイスコンテキスト（FbbDeviceContext）へ関連付ける。
  */
-int open(const char *pathname, int flags, ...) {
-    mode_t mode = 0; if (flags & O_CREAT) { va_list arg; va_start(arg, flags); mode = (mode_t)va_arg(arg, int); va_end(arg); }
-    if (!original_open) original_open = dlsym(RTLD_NEXT, "open");
-    pathname = redirect_firmware_path(pathname);
+static int try_open_rpmsg(const char *pathname) {
 %s
-    if (pathname != NULL && strcmp(pathname, "/sys/class/remoteproc/remoteproc0/firmware") == 0) {
-        ensure_dir();
-        return original_open("/tmp/fbb/sys/class/remoteproc/remoteproc0/firmware", flags | O_CREAT, mode ? mode : 0666);
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/class/remoteproc/remoteproc0/state") == 0) {
-        ensure_dir();
-        return original_open("/tmp/fbb/sys/class/remoteproc/remoteproc0/state", flags | O_CREAT, mode ? mode : 0666);
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/firmware/devicetree/base/compatible") == 0) {
-        pathname = "/tmp/fbb_compatible";
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/firmware/devicetree/base/model") == 0) {
-        pathname = "/tmp/fbb_model";
-    }
-    int route_idx = 0;
-    if (find_route_by_path(pathname, &route_idx)) {
-        int fd = original_open("/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            if (route_idx == -1) {
-                fd_contexts[fd].type = FBB_DEV_MEM;
-                fd_contexts[fd].eventfd_fd = -1;
-            } else {
-                fd_contexts[fd].type = FBB_DEV_UIO;
-                fd_contexts[fd].sub_id = route_idx;
-                fd_contexts[fd].eventfd_fd = eventfd(0, EFD_CLOEXEC);
-                setup_uio_irq_listener(route_idx, fd_contexts[fd].eventfd_fd);
-            }
-        }
-        return fd;
-    }
-    int i2c_bus_id = 0;
-    if (is_i2c_device(pathname, &i2c_bus_id)) {
-        int fd = original_open("/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            fd_contexts[fd].type = FBB_DEV_I2C;
-            fd_contexts[fd].sub_id = i2c_bus_id;
-        }
-        return fd;
-    }
-    int spi_code = 0;
-    if (is_spi_device(pathname, &spi_code)) {
-        int fd = original_open("/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            fd_contexts[fd].type = FBB_DEV_SPI;
-            fd_contexts[fd].sub_id = spi_code;
-        }
-        return fd;
-    }
-    int uart_id = 0;
-    if (is_uart_device(pathname, &uart_id)) {
-        int master_fd = posix_openpt(O_RDWR | O_NOCTTY);
-        if (master_fd != -1) {
-            grantpt(master_fd); unlockpt(master_fd);
-            char *slave_name = ptsname(master_fd);
-            if (slave_name) {
-                char map_path[512];
-                snprintf(map_path, sizeof(map_path), "%%s/dashboard/data/vfpga_uart_%%d", PROJECT_ROOT, uart_id);
-                int map_fd = original_open(map_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                if (map_fd != -1) {
-                    write(map_fd, slave_name, strlen(slave_name));
-                    close(map_fd);
-                }
-            }
-            if (master_fd < MAX_FDS) {
-                fd_contexts[master_fd].type = FBB_DEV_UART;
-                fd_contexts[master_fd].sub_id = uart_id;
-                init_uart_state_file(uart_id);
-            }
-        }
-        return master_fd;
-    }
-    return original_open(pathname, flags, mode);
+    return -2;
 }
 
-int open64(const char *pathname, int flags, ...) {
-    mode_t mode = 0; if (flags & O_CREAT) { va_list arg; va_start(arg, flags); mode = (mode_t)va_arg(arg, int); va_end(arg); }
-    if (!original_open64) original_open64 = dlsym(RTLD_NEXT, "open64");
-    pathname = redirect_firmware_path(pathname);
-%s
-    if (pathname != NULL && strcmp(pathname, "/sys/class/remoteproc/remoteproc0/firmware") == 0) {
-        ensure_dir();
-        return original_open64("/tmp/fbb/sys/class/remoteproc/remoteproc0/firmware", flags | O_CREAT, mode ? mode : 0666);
+static int open_uio_eventfd(int route_idx, int flags) {
+    int efd_flags = EFD_CLOEXEC;
+    if (flags & O_NONBLOCK) efd_flags |= EFD_NONBLOCK;
+    int fd = eventfd(0, efd_flags);
+    if (fd != -1 && fd < MAX_FDS) {
+        memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+        fd_contexts[fd].type = FBB_DEV_UIO;
+        fd_contexts[fd].sub_id = route_idx;
+        fd_contexts[fd].eventfd_fd = fd;
+        setup_uio_irq_listener(route_idx, fd);
     }
-    if (pathname != NULL && strcmp(pathname, "/sys/class/remoteproc/remoteproc0/state") == 0) {
-        ensure_dir();
-        return original_open64("/tmp/fbb/sys/class/remoteproc/remoteproc0/state", flags | O_CREAT, mode ? mode : 0666);
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/firmware/devicetree/base/compatible") == 0) {
-        pathname = "/tmp/fbb_compatible";
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/firmware/devicetree/base/model") == 0) {
-        pathname = "/tmp/fbb_model";
-    }
-    int route_idx = 0;
-    if (find_route_by_path(pathname, &route_idx)) {
-        int fd = original_open64("/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            if (route_idx == -1) {
-                fd_contexts[fd].type = FBB_DEV_MEM;
-                fd_contexts[fd].eventfd_fd = -1;
-            } else {
-                fd_contexts[fd].type = FBB_DEV_UIO;
-                fd_contexts[fd].sub_id = route_idx;
-                fd_contexts[fd].eventfd_fd = eventfd(0, EFD_CLOEXEC);
-                setup_uio_irq_listener(route_idx, fd_contexts[fd].eventfd_fd);
-            }
-        }
-        return fd;
-    }
-    int i2c_bus_id = 0;
-    if (is_i2c_device(pathname, &i2c_bus_id)) {
-        int fd = original_open64("/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            fd_contexts[fd].type = FBB_DEV_I2C;
-            fd_contexts[fd].sub_id = i2c_bus_id;
-        }
-        return fd;
-    }
-    int spi_code = 0;
-    if (is_spi_device(pathname, &spi_code)) {
-        int fd = original_open64("/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            fd_contexts[fd].type = FBB_DEV_SPI;
-            fd_contexts[fd].sub_id = spi_code;
-        }
-        return fd;
-    }
-    int uart_id = 0;
-    if (is_uart_device(pathname, &uart_id)) {
-        int master_fd = posix_openpt(O_RDWR | O_NOCTTY);
-        if (master_fd != -1) {
-            grantpt(master_fd); unlockpt(master_fd);
-            char *slave_name = ptsname(master_fd);
-            if (slave_name) {
-                char map_path[512];
-                snprintf(map_path, sizeof(map_path), "%%s/dashboard/data/vfpga_uart_%%d", PROJECT_ROOT, uart_id);
-                int map_fd = original_open64(map_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                if (map_fd != -1) {
-                    write(map_fd, slave_name, strlen(slave_name));
-                    close(map_fd);
-                }
-            }
-            if (master_fd < MAX_FDS) {
-                fd_contexts[master_fd].type = FBB_DEV_UART;
-                fd_contexts[master_fd].sub_id = uart_id;
-                init_uart_state_file(uart_id);
-            }
-        }
-        return master_fd;
-    }
-    return original_open64(pathname, flags, mode);
+    return fd;
 }
 
-int openat(int dirfd, const char *pathname, int flags, ...) {
-    mode_t mode = 0; if (flags & O_CREAT) { va_list arg; va_start(arg, flags); mode = (mode_t)va_arg(arg, int); va_end(arg); }
-    if (!original_openat) original_openat = dlsym(RTLD_NEXT, "openat");
-    pathname = redirect_firmware_path(pathname);
-%s
-    if (pathname != NULL && strcmp(pathname, "/sys/class/remoteproc/remoteproc0/firmware") == 0) {
-        ensure_dir();
-        return original_openat(dirfd, "/tmp/fbb/sys/class/remoteproc/remoteproc0/firmware", flags | O_CREAT, mode ? mode : 0666);
+/**
+ * @intent:responsibility
+ *   /dev/uio*, /dev/mem, /dev/i2c-*, /dev/spidev*, /dev/ttyPS*, /sys/class/remoteproc,
+ *   /sys/class/uio への各種オープン系システムコールを共通処理し、FbbDeviceContext へ登録する。
+ */
+static int handle_open_common(int is_at, int dirfd, const char *pathname, int flags, mode_t mode,
+                              int (*orig_plain)(const char *, int, mode_t),
+                              int (*orig_at)(int, const char *, int, mode_t)) {
+    char path_buf[1024];
+    int is_rproc = 0;
+    pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), &is_rproc);
+    if (is_rproc) {
+        int rflags = flags | O_CREAT;
+        mode_t rmode = mode ? mode : 0666;
+        return is_at ? orig_at(dirfd, pathname, rflags, rmode) : orig_plain(pathname, rflags, rmode);
     }
-    if (pathname != NULL && strcmp(pathname, "/sys/class/remoteproc/remoteproc0/state") == 0) {
-        ensure_dir();
-        return original_openat(dirfd, "/tmp/fbb/sys/class/remoteproc/remoteproc0/state", flags | O_CREAT, mode ? mode : 0666);
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/firmware/devicetree/base/compatible") == 0) {
-        pathname = "/tmp/fbb_compatible";
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/firmware/devicetree/base/model") == 0) {
-        pathname = "/tmp/fbb_model";
-    }
-    int route_idx = 0;
-    if (find_route_by_path(pathname, &route_idx)) {
-        int fd = original_openat(dirfd, "/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            if (route_idx == -1) {
-                fd_contexts[fd].type = FBB_DEV_MEM;
-                fd_contexts[fd].eventfd_fd = -1;
-            } else {
-                fd_contexts[fd].type = FBB_DEV_UIO;
-                fd_contexts[fd].sub_id = route_idx;
-                fd_contexts[fd].eventfd_fd = eventfd(0, EFD_CLOEXEC);
-                setup_uio_irq_listener(route_idx, fd_contexts[fd].eventfd_fd);
-            }
-        }
-        return fd;
-    }
-    int i2c_bus_id = 0;
-    if (is_i2c_device(pathname, &i2c_bus_id)) {
-        int fd = original_openat(dirfd, "/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            fd_contexts[fd].type = FBB_DEV_I2C;
-            fd_contexts[fd].sub_id = i2c_bus_id;
-        }
-        return fd;
-    }
-    int spi_code = 0;
-    if (is_spi_device(pathname, &spi_code)) {
-        int fd = original_openat(dirfd, "/dev/null", flags, mode);
-        if (fd != -1 && fd < MAX_FDS) {
-            fd_contexts[fd].type = FBB_DEV_SPI;
-            fd_contexts[fd].sub_id = spi_code;
-        }
-        return fd;
-    }
-    int uart_id = 0;
-    if (is_uart_device(pathname, &uart_id)) {
-        int master_fd = posix_openpt(O_RDWR | O_NOCTTY);
-        if (master_fd != -1) {
-            grantpt(master_fd); unlockpt(master_fd);
-            char *slave_name = ptsname(master_fd);
-            if (slave_name) {
-                char map_path[512];
-                snprintf(map_path, sizeof(map_path), "%%s/dashboard/data/vfpga_uart_%%d", PROJECT_ROOT, uart_id);
-                int map_fd = original_openat(AT_FDCWD, map_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                if (map_fd != -1) {
-                    write(map_fd, slave_name, strlen(slave_name));
-                    close(map_fd);
-                }
-            }
-            if (master_fd < MAX_FDS) {
-                fd_contexts[master_fd].type = FBB_DEV_UART;
-                fd_contexts[master_fd].sub_id = uart_id;
-                init_uart_state_file(uart_id);
-            }
-        }
-        return master_fd;
-    }
-    return original_openat(dirfd, pathname, flags, mode);
-}
 
-int openat64(int dirfd, const char *pathname, int flags, ...) {
-    mode_t mode = 0; if (flags & O_CREAT) { va_list arg; va_start(arg, flags); mode = (mode_t)va_arg(arg, int); va_end(arg); }
-    if (!original_openat64) original_openat64 = dlsym(RTLD_NEXT, "openat64");
-    pathname = redirect_firmware_path(pathname);
-%s
-    if (pathname != NULL && strcmp(pathname, "/sys/class/remoteproc/remoteproc0/firmware") == 0) {
-        ensure_dir();
-        return original_openat64(dirfd, "/tmp/fbb/sys/class/remoteproc/remoteproc0/firmware", flags | O_CREAT, mode ? mode : 0666);
+    int rpmsg_fd = try_open_rpmsg(pathname);
+    if (rpmsg_fd != -2) {
+        return rpmsg_fd;
     }
-    if (pathname != NULL && strcmp(pathname, "/sys/class/remoteproc/remoteproc0/state") == 0) {
-        ensure_dir();
-        return original_openat64(dirfd, "/tmp/fbb/sys/class/remoteproc/remoteproc0/state", flags | O_CREAT, mode ? mode : 0666);
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/firmware/devicetree/base/compatible") == 0) {
-        pathname = "/tmp/fbb_compatible";
-    }
-    if (pathname != NULL && strcmp(pathname, "/sys/firmware/devicetree/base/model") == 0) {
-        pathname = "/tmp/fbb_model";
-    }
+
     int route_idx = 0;
     if (find_route_by_path(pathname, &route_idx)) {
-        int fd = original_openat64(dirfd, "/dev/null", flags, mode);
+        if (route_idx != -1) {
+            return open_uio_eventfd(route_idx, flags);
+        }
+        int fd = is_at ? orig_at(dirfd, "/dev/null", flags, mode) : orig_plain("/dev/null", flags, mode);
         if (fd != -1 && fd < MAX_FDS) {
-            if (route_idx == -1) {
-                fd_contexts[fd].type = FBB_DEV_MEM;
-                fd_contexts[fd].eventfd_fd = -1;
-            } else {
-                fd_contexts[fd].type = FBB_DEV_UIO;
-                fd_contexts[fd].sub_id = route_idx;
-                fd_contexts[fd].eventfd_fd = eventfd(0, EFD_CLOEXEC);
-                setup_uio_irq_listener(route_idx, fd_contexts[fd].eventfd_fd);
-            }
+            memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+            fd_contexts[fd].type = FBB_DEV_MEM;
+            fd_contexts[fd].eventfd_fd = -1;
         }
         return fd;
     }
+
     int i2c_bus_id = 0;
     if (is_i2c_device(pathname, &i2c_bus_id)) {
-        int fd = original_openat64(dirfd, "/dev/null", flags, mode);
+        int fd = is_at ? orig_at(dirfd, "/dev/null", flags, mode) : orig_plain("/dev/null", flags, mode);
         if (fd != -1 && fd < MAX_FDS) {
+            memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
             fd_contexts[fd].type = FBB_DEV_I2C;
             fd_contexts[fd].sub_id = i2c_bus_id;
             fd_contexts[fd].eventfd_fd = -1;
         }
         return fd;
     }
+
     int spi_code = 0;
     if (is_spi_device(pathname, &spi_code)) {
-        int fd = original_openat64(dirfd, "/dev/null", flags, mode);
+        int fd = is_at ? orig_at(dirfd, "/dev/null", flags, mode) : orig_plain("/dev/null", flags, mode);
         if (fd != -1 && fd < MAX_FDS) {
+            memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
             fd_contexts[fd].type = FBB_DEV_SPI;
             fd_contexts[fd].sub_id = spi_code;
             fd_contexts[fd].eventfd_fd = -1;
         }
         return fd;
     }
+
     int uart_id = 0;
     if (is_uart_device(pathname, &uart_id)) {
         int master_fd = posix_openpt(O_RDWR | O_NOCTTY);
@@ -1064,13 +959,15 @@ int openat64(int dirfd, const char *pathname, int flags, ...) {
             if (slave_name) {
                 char map_path[512];
                 snprintf(map_path, sizeof(map_path), "%%s/dashboard/data/vfpga_uart_%%d", PROJECT_ROOT, uart_id);
-                int map_fd = original_openat64(AT_FDCWD, map_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+                int map_fd = is_at ? orig_at(AT_FDCWD, map_path, O_WRONLY | O_CREAT | O_TRUNC, 0666)
+                                   : orig_plain(map_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
                 if (map_fd != -1) {
                     write(map_fd, slave_name, strlen(slave_name));
                     close(map_fd);
                 }
             }
             if (master_fd < MAX_FDS) {
+                memset(&fd_contexts[master_fd], 0, sizeof(FbbDeviceContext));
                 fd_contexts[master_fd].type = FBB_DEV_UART;
                 fd_contexts[master_fd].sub_id = uart_id;
                 fd_contexts[master_fd].eventfd_fd = -1;
@@ -1079,7 +976,125 @@ int openat64(int dirfd, const char *pathname, int flags, ...) {
         }
         return master_fd;
     }
-    return original_openat64(dirfd, pathname, flags, mode);
+
+    return is_at ? orig_at(dirfd, pathname, flags, mode) : orig_plain(pathname, flags, mode);
+}
+
+int open(const char *pathname, int flags, ...) {
+    mode_t mode = 0; if (flags & O_CREAT) { va_list arg; va_start(arg, flags); mode = (mode_t)va_arg(arg, int); va_end(arg); }
+    if (!original_open) original_open = dlsym(RTLD_NEXT, "open");
+    return handle_open_common(0, AT_FDCWD, pathname, flags, mode, original_open, NULL);
+}
+
+int open64(const char *pathname, int flags, ...) {
+    mode_t mode = 0; if (flags & O_CREAT) { va_list arg; va_start(arg, flags); mode = (mode_t)va_arg(arg, int); va_end(arg); }
+    if (!original_open64) original_open64 = dlsym(RTLD_NEXT, "open64");
+    return handle_open_common(0, AT_FDCWD, pathname, flags, mode, original_open64, NULL);
+}
+
+int openat(int dirfd, const char *pathname, int flags, ...) {
+    mode_t mode = 0; if (flags & O_CREAT) { va_list arg; va_start(arg, flags); mode = (mode_t)va_arg(arg, int); va_end(arg); }
+    if (!original_openat) original_openat = dlsym(RTLD_NEXT, "openat");
+    return handle_open_common(1, dirfd, pathname, flags, mode, NULL, original_openat);
+}
+
+int openat64(int dirfd, const char *pathname, int flags, ...) {
+    mode_t mode = 0; if (flags & O_CREAT) { va_list arg; va_start(arg, flags); mode = (mode_t)va_arg(arg, int); va_end(arg); }
+    if (!original_openat64) original_openat64 = dlsym(RTLD_NEXT, "openat64");
+    return handle_open_common(1, dirfd, pathname, flags, mode, NULL, original_openat64);
+}
+
+FILE *fopen(const char *pathname, const char *mode) {
+    if (!original_fopen) original_fopen = dlsym(RTLD_NEXT, "fopen");
+    char path_buf[1024];
+    pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
+    return original_fopen(pathname, mode);
+}
+
+FILE *fopen64(const char *pathname, const char *mode) {
+    if (!original_fopen64) original_fopen64 = dlsym(RTLD_NEXT, "fopen64");
+    char path_buf[1024];
+    pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
+    return original_fopen64(pathname, mode);
+}
+
+DIR *opendir(const char *name) {
+    if (!original_opendir) original_opendir = dlsym(RTLD_NEXT, "opendir");
+    char path_buf[1024];
+    name = redirect_sys_path(name, path_buf, sizeof(path_buf), NULL);
+    return original_opendir(name);
+}
+
+int access(const char *pathname, int mode) {
+    if (!original_access) original_access = dlsym(RTLD_NEXT, "access");
+    char path_buf[1024];
+    pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
+    return original_access(pathname, mode);
+}
+
+int faccessat(int dirfd, const char *pathname, int mode, int flags) {
+    if (!original_faccessat) original_faccessat = dlsym(RTLD_NEXT, "faccessat");
+    char path_buf[1024];
+    pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
+    return original_faccessat(dirfd, pathname, mode, flags);
+}
+
+int stat(const char *pathname, struct stat *statbuf) {
+    if (!original_stat) original_stat = dlsym(RTLD_NEXT, "stat");
+    char path_buf[1024];
+    pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
+    return original_stat(pathname, statbuf);
+}
+
+int lstat(const char *pathname, struct stat *statbuf) {
+    if (!original_lstat) original_lstat = dlsym(RTLD_NEXT, "lstat");
+    char path_buf[1024];
+    pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
+    return original_lstat(pathname, statbuf);
+}
+
+int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
+    if (!original_fstatat) original_fstatat = dlsym(RTLD_NEXT, "fstatat");
+    char path_buf[1024];
+    pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
+    return original_fstatat(dirfd, pathname, statbuf, flags);
+}
+
+static void sync_duped_context(int oldfd, int newfd) {
+    if (newfd >= 0 && newfd < MAX_FDS && oldfd >= 0 && oldfd < MAX_FDS && oldfd != newfd) {
+        if (fd_contexts[oldfd].type != FBB_DEV_NONE) {
+            fd_contexts[newfd] = fd_contexts[oldfd];
+            if (fd_contexts[newfd].type == FBB_DEV_UIO) {
+                fd_contexts[newfd].eventfd_fd = -1; // newfd itself refers to the duplicated eventfd
+            } else if (fd_contexts[newfd].type == FBB_DEV_CAN) {
+                fd_contexts[newfd].can_sock_path[0] = '\0';
+            }
+        } else {
+            memset(&fd_contexts[newfd], 0, sizeof(FbbDeviceContext));
+            fd_contexts[newfd].eventfd_fd = -1;
+        }
+    }
+}
+
+int dup(int oldfd) {
+    if (!original_dup) original_dup = dlsym(RTLD_NEXT, "dup");
+    int newfd = original_dup(oldfd);
+    sync_duped_context(oldfd, newfd);
+    return newfd;
+}
+
+int dup2(int oldfd, int newfd) {
+    if (!original_dup2) original_dup2 = dlsym(RTLD_NEXT, "dup2");
+    int res = original_dup2(oldfd, newfd);
+    if (res >= 0) sync_duped_context(oldfd, res);
+    return res;
+}
+
+int dup3(int oldfd, int newfd, int flags) {
+    if (!original_dup3) original_dup3 = dlsym(RTLD_NEXT, "dup3");
+    int res = original_dup3(oldfd, newfd, flags);
+    if (res >= 0) sync_duped_context(oldfd, res);
+    return res;
 }
 
 /**
@@ -1089,19 +1104,15 @@ int openat64(int dirfd, const char *pathname, int flags, ...) {
 int close(int fd) {
     if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
     if (fd >= 0 && fd < MAX_FDS) {
-        if (fd_contexts[fd].type == FBB_DEV_UIO && fd_contexts[fd].eventfd_fd >= 0) {
+        if (fd_contexts[fd].type == FBB_DEV_UIO && fd_contexts[fd].eventfd_fd >= 0 && fd_contexts[fd].eventfd_fd != fd) {
             original_close(fd_contexts[fd].eventfd_fd);
-            fd_contexts[fd].eventfd_fd = -1;
         } else if (fd_contexts[fd].type == FBB_DEV_CAN) {
             if (fd_contexts[fd].can_sock_path[0]) {
                 unlink(fd_contexts[fd].can_sock_path);
             }
         }
-        fd_contexts[fd].type = FBB_DEV_NONE;
-        fd_contexts[fd].sub_id = 0;
-        fd_contexts[fd].can_ifindex = 0;
-        fd_contexts[fd].num_can_filters = 0;
-        fd_contexts[fd].can_sock_path[0] = '\0';
+        memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+        fd_contexts[fd].eventfd_fd = -1;
     }
     return original_close(fd);
 }
@@ -1500,6 +1511,17 @@ static void __attribute__((constructor)) init_fbb_core(void) {
     original_write = dlsym(RTLD_NEXT, "write");
     original_read = dlsym(RTLD_NEXT, "read");
     original_close = dlsym(RTLD_NEXT, "close");
+    original_dup = dlsym(RTLD_NEXT, "dup");
+    original_dup2 = dlsym(RTLD_NEXT, "dup2");
+    original_dup3 = dlsym(RTLD_NEXT, "dup3");
+    original_fopen = dlsym(RTLD_NEXT, "fopen");
+    original_fopen64 = dlsym(RTLD_NEXT, "fopen64");
+    original_opendir = dlsym(RTLD_NEXT, "opendir");
+    original_access = dlsym(RTLD_NEXT, "access");
+    original_faccessat = dlsym(RTLD_NEXT, "faccessat");
+    original_stat = dlsym(RTLD_NEXT, "stat");
+    original_lstat = dlsym(RTLD_NEXT, "lstat");
+    original_fstatat = dlsym(RTLD_NEXT, "fstatat");
     original_tcsetattr = dlsym(RTLD_NEXT, "tcsetattr");
     original_socket = dlsym(RTLD_NEXT, "socket");
     original_bind = dlsym(RTLD_NEXT, "bind");
@@ -1601,10 +1623,15 @@ ssize_t write(int fd, const void *buf, size_t count) {
     if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
     if (fd >= 0 && fd < MAX_FDS) {
         if (fd_contexts[fd].type == FBB_DEV_UIO) {
-            if (count == sizeof(uint32_t) && buf != NULL && *(const uint32_t *)buf == 1) {
-                // UIO unmask ACK (re-enabling IRQ)
-                return sizeof(uint32_t);
+            if (count == sizeof(uint32_t) && buf != NULL) {
+                uint32_t cmd = *(const uint32_t *)buf;
+                if (cmd == 0 || cmd == 1) {
+                    // UIO mask (0) / unmask (1) ACK
+                    return sizeof(uint32_t);
+                }
             }
+            errno = EINVAL;
+            return -1;
         } else if (fd_contexts[fd].type == FBB_DEV_CAN) {
             if (!buf || count < sizeof(struct can_frame)) { errno = EINVAL; return -1; }
             if (fbb_chaos_should_inject(FBB_CHAOS_TARGET_CAN)) {
@@ -1635,7 +1662,7 @@ ssize_t read(int fd, void *buf, size_t count) {
                 errno = ETIMEDOUT;
                 return -1;
             }
-            int efd = fd_contexts[fd].eventfd_fd;
+            int efd = (fd_contexts[fd].eventfd_fd >= 0) ? fd_contexts[fd].eventfd_fd : fd;
             if (efd >= 0) {
                 uint64_t irq_val = 0;
                 ssize_t res = original_read(efd, &irq_val, sizeof(irq_val));
@@ -1644,7 +1671,8 @@ ssize_t read(int fd, void *buf, size_t count) {
                         *(uint32_t *)buf = (uint32_t)irq_val;
                         return sizeof(uint32_t);
                     }
-                    return 0;
+                    errno = EINVAL;
+                    return -1;
                 }
                 return res;
             }

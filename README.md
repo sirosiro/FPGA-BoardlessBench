@@ -217,7 +217,7 @@ my_timer: timer@40001000 {
 ホストPC上で動作するFWアプリケーションは、実機上で動かすコードと **1行も書き換える必要がありません**。
 
 * **Aコア（Linux）アプリケーション**:
-  [LD_PRELOAD](./docs/architecture/AddInfo_LD_PRELOAD.md) により、`/dev/mem` や UIO への `open`/`mmap`/`ioctl`、シリアル通信（`tcsetattr`）、SDカード（`mount`/`umount`）を自動インターセプト。仮想FPGAレジスタやI2C、UART、SPI、CANバスへ透過的にルーティングします。型安全な状態管理機構（`FbbDeviceContext`）により、OSのファイル記述子（FD）リサイクル時にも競合を起こさず自動クリーンアップします。
+  [LD_PRELOAD](./docs/architecture/AddInfo_LD_PRELOAD.md) により、`/dev/mem` や UIO への `open`/`mmap`/`read`/`write`/`ioctl` や `poll`/`select`/`epoll`・`O_NONBLOCK` 待機、`/sys/class/uio/*` の動的検出、シリアル通信（`tcsetattr`）、SDカード（`mount`/`umount`）を自動インターセプト。仮想FPGAレジスタやI2C、UART、SPI、CANバスへ透過的にルーティングします。型安全な状態管理機構（`FbbDeviceContext`）により、`dup*` 複製やOSのファイル記述子（FD）リサイクル時にも競合を起こさず自動クリーンアップします。
 * **Mコア（ベアメタル/RTOS）アプリケーション**:
   起動時に `libfpgashim.so` のコンストラクタが介入し、[MAP_FIXED_NOREPLACE](./docs/architecture/AddInfo_MAP_FIXED_NOREPLACE.md) を使用して共有メモリを **実機と同一の物理アドレス（例: `0x40001000`）へ強制マッピング**。実機コードで多用されるポインタ直叩き（`*(volatile uint32_t*)(0x40001000) = value`）を、ホストPC上でセグフォを起こさず100%透過実行します（詳細は [RTOS/ベアメタルFWエミュレーション](./docs/architecture/AddInfo_RTOS.md) を参照）。
 * **100% の実機可搬性を担保するヘッダー分離設計 (Host-Environment-Independent Portability)**:
@@ -529,7 +529,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 | シナリオフォルダ | 概要 | 検証対象技術 |
 | :--- | :--- | :--- |
 | [01_standard_uio](tests/scenarios/01_standard_uio/) | 標準 UIO を介した基本レジスタ R/W とシミュレータ同期の検証 | UIO, `mmap`, Verilator 同期 |
-| [01b_uio_irq_interrupt](tests/scenarios/01b_uio_irq_interrupt/) | UIO ドライバの非同期割り込み（IRQ）駆動動作および `eventfd` 透過ブロッキング待機・待機解除（Wakeup）シーケンスの検証 | UIO, IRQ, `eventfd`, `uio_unmask`, 割り込み駆動 |
+| [01b_uio_irq_interrupt](tests/scenarios/01b_uio_irq_interrupt/) | `/sys/class/uio` 動的検出、`O_NONBLOCK`（`EAGAIN`）、`poll()` + `read()` による UIO 非同期割り込み（IRQ）待機・解除シーケンスの検証 | UIO, IRQ, `eventfd`, `poll`, `O_NONBLOCK`, `/sys/class/uio`, `uio_unmask` |
 | [01c_protocol_assertion](tests/scenarios/01c_protocol_assertion/) | C-Shim アクセストラッカーによる Read-Only レジスタへの誤アクセス検知・アサーションログと Transaction Logger のリアルタイム検証 | プロトコル・アサーション, Transaction Logger, `: RO`/`: WO`/`: RW` 属性 |
 | [01d_chaos_fault_injection](tests/scenarios/01d_chaos_fault_injection/) | 決定論的シード（PRNG）再現型カオス・障害注入エンジンによる I2C NACK/タイムアウト、SPI ビット反転、UIO タイムアウト、CDMA DecErr、SocketCAN パケットドロップの耐障害性・自動復旧検証 | カオス・障害注入, PRNG 決定論的シード再現, ゼロオーバーヘッド, 耐障害性, 自動復旧 |
 | [01e_axi_contention_audio](tests/scenarios/01e_axi_contention_audio/) | AXI バス帯域競合 ＆ PS側 DRAM 可変レイテンシ・カオス注入によるオーディオ FIFO アンダーラン（0.5μs デッドライン違反）の決定論的再現・検証 | AXI4 Master, DRAM ストール, FIFO アンダーラン, デッドライン検証, シード再現 |

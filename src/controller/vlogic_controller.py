@@ -4,6 +4,7 @@ import re
 import os
 import mmap
 import glob
+import shutil
 import socket
 import threading
 import select
@@ -218,6 +219,38 @@ def get_peripherals_from_dts(dts_path):
     except Exception as e:
         print(f"[Python] Error parsing peripherals in DTS: {e}")
     return peripherals
+
+def setup_uio_sysfs(dts_path):
+    """Populate Linux-compatible /sys/class/uio/uioX metadata under /tmp/fbb/sys/class/uio."""
+    uio_root = "/tmp/fbb/sys/class/uio"
+    try:
+        shutil.rmtree(uio_root, ignore_errors=True)
+        os.makedirs(uio_root, exist_ok=True)
+        if not os.path.exists(dts_path):
+            return
+        board_model = DTSParser.parse(dts_path)
+        for dev in board_model.get_uio_devices():
+            if not dev.path or not dev.path.startswith("/dev/uio"):
+                continue
+            uio_name = os.path.basename(dev.path)
+            dev_dir = os.path.join(uio_root, uio_name)
+            map0_dir = os.path.join(dev_dir, "maps", "map0")
+            os.makedirs(map0_dir, exist_ok=True)
+            files = {
+                os.path.join(dev_dir, "name"): f"{dev.name}\n",
+                os.path.join(dev_dir, "version"): "1.0\n",
+                os.path.join(dev_dir, "event"): "0\n",
+                os.path.join(map0_dir, "name"): f"{dev.name}\n",
+                os.path.join(map0_dir, "addr"): f"0x{dev.base_addr:08x}\n",
+                os.path.join(map0_dir, "size"): f"0x{dev.size:x}\n",
+                os.path.join(map0_dir, "offset"): "0x0\n",
+            }
+            for fpath, content in files.items():
+                with open(fpath, "w") as fp:
+                    fp.write(content)
+    except Exception as e:
+        print(f"[Python] Warning: Could not populate /sys/class/uio metadata: {e}")
+
 
 def get_shm_info_from_dts(dts_path):
     regions = []
@@ -591,6 +624,8 @@ def main():
             f_act.write(scenario_dir + "\n")
     except Exception as e:
         print(f"[Python] Warning: Could not write active scenario file: {e}")
+
+    setup_uio_sysfs(dts_path)
     
     # Clean up old virtual UART mapping files to prevent loopback daemons from reading stale PTY names
     glob_pattern = os.path.join(PROJECT_ROOT, "dashboard/data/vfpga_uart_*")

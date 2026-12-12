@@ -35,7 +35,7 @@ class ShimGenerator(BaseGenerator):
         for dev in mmap_devs:
             reg_parts = dev.base_reg.split()
             if len(reg_parts) >= 2:
-                mmap_routes.append('    { %s, %s, SHM_FILE, "%s" }' % (reg_parts[0], reg_parts[1], dev.path))
+                mmap_routes.append('    { %s, %s, SHM_FILE, "%s", "%s" }' % (reg_parts[0], reg_parts[1], dev.path, dev.name))
         for i, dev in enumerate(model.devices):
             if dev.type == "i2c":
                 bus_id = dev.extra_props.get("bus_id", "1")
@@ -86,8 +86,5 @@ class ShimGenerator(BaseGenerator):
             " ".join(i2c_matches),
             " ".join(uart_matches),
             " ".join(spi_matches),
-            "\n".join(rpmsg_matches),
-            "\n".join(rpmsg_matches),
-            "\n".join(rpmsg_matches),
             "\n".join(rpmsg_matches),
         )

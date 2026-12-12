@@ -8,7 +8,7 @@
 ---
 
 ## このシナリオのゴール
-**「C言語プログラムを無駄に `sleep` させず、FPGAから割り込み通知が届くまでスマートに待機（ブロック）する」**
+**「`/sys/class/uio` からデバイスを自動検出し、C言語プログラムを無駄に `sleep` させず、FPGAから割り込み通知が届くまで `poll()` ＋ `read()` でスマートに待機（ブロック）する」**
 
 ---
 
@@ -18,7 +18,7 @@
 ```mermaid
 flowchart LR
     subgraph CPU ["CPU (C言語: main.c)"]
-        C_Wait["read() で待機\n(CPU負荷 0% で休止)"]
+        C_Wait["poll() + read() で待機\n(CPU負荷 0% で休止)"]
         C_Handle["起きて処理再開！\n(INT_ACK を書く)"]
     end
 
@@ -35,18 +35,21 @@ flowchart LR
 
 ---
 
-## 3つの基本ステップ（コードの読み方）
+## 基本ステップ（コードの読み方）
 
-[main.c](main.c) で行っていることは、以下の3ステップです。
+[main.c](main.c) で行っていることは、標準的な Linux UIO ドライバの手順そのものです。
 
-1. **タイマーを動かし、割り込み待ち受けをONにする**
+1. **`/sys/class/uio` からデバイスを動的検出して `mmap` する**
+   - `opendir("/sys/class/uio")` で `uio0` の `name`（`vfpga_irq_timer`）と `maps/map0/size`（`0x1000`）を読み取り、ハードコードなしで `/dev/uio0` を特定・オープンします。
+   - 割り込み発生前の `poll()` タイムアウト（`0`）および `O_NONBLOCK` での `read()`（`EAGAIN`）も合わせて検証します。
+2. **タイマーを動かし、割り込み待ち受けをONにする**
    - `regs[0] = 0x1;` でタイマーをスタートします。
-   - `write(fd, &unmask, 4);` でLinuxに「このデバイスからの割り込み通知を受け取る準備ができたよ」と伝えます。
-2. **割り込みが来るまで眠って待つ (`read`)**
-   - `read(fd, &irq_count, sizeof(irq_count));` を呼ぶと、FPGAから合図が届くまでプログラムが一時停止（休止）します。CPUを1%も無駄遣いしません。
-3. **合図を受け取ったら了解の返事をする (`INT_ACK`)**
-   - FPGAが割り込みを発生させると、`read` がパッと解除されて処理が再開します。
-   - `regs[REG_INT_ACK_OFFSET / 4] = 0x1;` と書いて、「通知を受け取ったから合図（フラグ）を消していいよ」とFPGAに伝えます。
+   - `write(fd, &unmask, 4);`（値 `1`）で Linux に「このデバイスからの割り込み通知を受け取る準備ができたよ」と伝えます（マスク時は `0`）。
+3. **割り込みが来るまで眠って待つ (`poll` + `read`)**
+   - `poll(&pfd, 1, 5000)` および `read(fd, &irq_count, sizeof(irq_count))` を呼ぶと、FPGA から合図が届くまでプログラムが一時停止（休止）します。CPU を無駄遣いしません。
+4. **合図を受け取ったら了解の返事をする (`INT_ACK`)**
+   - FPGA が割り込みを発生させると、`poll()` が `POLLIN` で起床し、`read()` で累計割り込み回数を取得して処理を再開します。
+   - `regs[REG_INT_ACK_OFFSET / 4] = 0x1;` と書いて、「通知を受け取ったから合図（フラグ）を消していいよ」と FPGA に伝えます。
 
 ---
 
@@ -61,15 +64,19 @@ flowchart LR
 **期待される出力例：**
 ```text
 === Scenario 01b: UIO Asynchronous Interrupt (IRQ) Test ===
+[FW Main] Discovered /dev/uio0 (vfpga_irq_timer, size=0x1000) via /sys/class/uio.
 [FW Main] Successfully mapped UIO MMIO registers.
+[FW Main] Idle poll() timeout check PASSED (returned 0).
+[FW Main] Non-blocking read() EAGAIN check PASSED.
 [FW Main] Hardware Timer Enabled (CTRL = 1).
-[FW Main] UIO Interrupt Unmasked. Waiting for IRQ via read()...
+[FW Main] UIO Interrupt Unmasked. Waiting for IRQ via poll() + read()...
+[FW Main] poll() woke up with POLLIN.
 [FW IRQ Handler] Interrupt Received! Accumulated IRQs: 1
 [FW IRQ Handler] STATUS reg: 0x00000001, CNT reg: 1
 [FW IRQ Handler] INT_ACK written. IRQ successfully handled.
 === Scenario 01b Test Result: SUCCESS ===
 ```
-`read()` の行で待機し、FPGAのタイマーが設定値に達した瞬間に即座に応答していることが確認できます！
+`poll()` / `read()` で待機し、FPGAのタイマーが設定値に達した瞬間に即座に応答していることが確認できます！
 
 ---
 
@@ -86,7 +93,7 @@ flowchart LR
   割り込みが届くまでの時間が変化することが実感できます！
 
 - **チャレンジ2（ソフトウェア編: C言語）:**  
-  [main.c](main.c#L46-L75) では、現在 1 回だけ割り込みを受け取ってすぐに終了しています。  
+  [main.c](main.c#L135-L183) では、現在 1 回だけ割り込みを受け取ってすぐに終了しています。  
   これを、**「定期タイマーのように 5 回連続で割り込みを受け取るループ」** に改造してみましょう！
   ```c
   for (int i = 0; i < 5; i++) {

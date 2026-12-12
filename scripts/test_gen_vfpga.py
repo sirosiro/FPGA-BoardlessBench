@@ -65,12 +65,16 @@ class TestVFPGAEngine(unittest.TestCase):
         gen = ShimGenerator()
         content = gen.generate(model)
         # MMAP ルートの確認
-        self.assertIn("{ 0x40000000, 0x1000, SHM_FILE, \"/dev/uio0\" }", content)
+        self.assertIn('{ 0x40000000, 0x1000, SHM_FILE, "/dev/uio0", "vfpga_reg" }', content)
         # I2C マッチングの確認
-        self.assertIn("strcmp(pathname, \"/dev/i2c-1\") == 0", content)
-        # 基本的な関数の存在確認
+        self.assertIn('strcmp(pathname, "/dev/i2c-1") == 0', content)
+        # 基本的な関数・UIO eventfd / sysfs フックの存在確認
         self.assertIn("int open(const char *pathname, int flags, ...)", content)
         self.assertIn("void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)", content)
+        self.assertIn("static int open_uio_eventfd(int route_idx, int flags)", content)
+        self.assertIn('strncmp(pathname, "/sys/class/uio/", 15) == 0', content)
+        self.assertIn("DIR *opendir(const char *name)", content)
+        self.assertIn("FILE *fopen(const char *pathname, const char *mode)", content)
 
     def test_rtl_generator(self):
         model = DTSParser.parse("test_sample.dts")
