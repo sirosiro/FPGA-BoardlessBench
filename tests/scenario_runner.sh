@@ -76,6 +76,30 @@ while [[ $# -gt 0 ]]; do
             export FBB_CHAOS_STALL_MAX="$2"
             shift 2
             ;;
+        --plant-sync=*)
+            export FBB_PLANT_SYNC_MODE="${1#--plant-sync=}"
+            shift
+            ;;
+        --plant-sync)
+            export FBB_PLANT_SYNC_MODE="$2"
+            shift 2
+            ;;
+        --plant-sync-reg=*)
+            export FBB_PLANT_SYNC_REG="${1#--plant-sync-reg=}"
+            shift
+            ;;
+        --plant-sync-reg)
+            export FBB_PLANT_SYNC_REG="$2"
+            shift 2
+            ;;
+        --plant-start-gate=*)
+            export FBB_PLANT_START_GATE="${1#--plant-start-gate=}"
+            shift
+            ;;
+        --plant-start-gate)
+            export FBB_PLANT_START_GATE="$2"
+            shift 2
+            ;;
         *) 
             if [ -d "$1" ]; then 
                 SCENARIO_PATH="$1"

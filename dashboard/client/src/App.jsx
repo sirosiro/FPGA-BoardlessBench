@@ -21,10 +21,12 @@ function DashboardInner() {
     monitorState, 
     hiddenTraceKeys, 
     pluginPaneStates,
+    chaosConfig,
     setTracerState, 
     setMonitorState, 
     setHiddenTraceKeys,
-    restorePluginPaneStates
+    restorePluginPaneStates,
+    restoreChaosConfig
   } = useDashboard();
   const apiRef = useRef(null);
   const [saveStatus, setSaveStatus] = useState('Save Layout');
@@ -47,11 +49,12 @@ function DashboardInner() {
         if (layoutData && Object.keys(layoutData).length > 0) {
           // Restore pane selection / display states if present
           if (layoutData._fbb_pane_state) {
-            const { tracer, monitor, hiddenTraceKeys: savedHidden, panes: savedPanes } = layoutData._fbb_pane_state;
+            const { tracer, monitor, hiddenTraceKeys: savedHidden, panes: savedPanes, chaos: savedChaos } = layoutData._fbb_pane_state;
             if (tracer) setTracerState(prev => ({ ...prev, ...tracer }));
             if (monitor) setMonitorState(prev => ({ ...prev, ...monitor }));
             if (savedHidden) setHiddenTraceKeys(savedHidden);
             restorePluginPaneStates(savedPanes || {});
+            if (savedChaos) restoreChaosConfig(savedChaos);
           } else {
             restorePluginPaneStates({});
           }
@@ -108,9 +111,12 @@ function DashboardInner() {
         if (layoutData?._fbb_pane_state?.panes) {
           restorePluginPaneStates(layoutData._fbb_pane_state.panes);
         }
+        if (layoutData?._fbb_pane_state?.chaos) {
+          restoreChaosConfig(layoutData._fbb_pane_state.chaos);
+        }
       })
       .catch(() => {});
-  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates]);
+  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates, restoreChaosConfig]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -372,12 +378,13 @@ function DashboardInner() {
     if (!apiRef.current) return;
     const layoutData = apiRef.current.toJSON();
 
-    // Preserve Registers, Tracer, and DPPA plugin display states
+    // Preserve Registers, Tracer, Chaos, and DPPA plugin display states
     layoutData._fbb_pane_state = {
       tracer: tracerState,
       monitor: monitorState,
       hiddenTraceKeys: hiddenTraceKeys,
-      panes: pluginPaneStates
+      panes: pluginPaneStates,
+      chaos: chaosConfig
     };
 
     const layoutUrl = screenParam && screenParam !== 'main' && screenParam !== 'default'

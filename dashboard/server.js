@@ -109,6 +109,16 @@ setInterval(checkProtocolViolations, 300);
 // Multi-Core Scenario Lifecycle & Chaos Engine Controller
 // ============================================================================
 let activeScenarioProcess = null;
+let lastLoadedChaosScenarioDir = null;
+const DEFAULT_CHAOS_TARGETS = {
+    i2c: true,
+    spi: true,
+    uio: true,
+    can: true,
+    cdma: true,
+    axi_stall: true,
+    plant_bitflip: true
+};
 let currentChaosConfig = {
     enabled: false,
     mode: 'random', // 'off', 'random', 'fixed'
@@ -116,8 +126,45 @@ let currentChaosConfig = {
     rate: 0.20,
     stall_min: 8,
     stall_max: 32,
-    targets: { i2c: true, spi: true, uio: true, can: true, cdma: true, axi_stall: true, plant_bitflip: true }
+    plant_sync_mode: 'realtime',
+    targets: { ...DEFAULT_CHAOS_TARGETS }
 };
+
+function mergeChaosConfig(base, incoming) {
+    if (!incoming || typeof incoming !== 'object') return { ...base };
+    const nextMode = incoming.mode !== undefined
+        ? incoming.mode
+        : (incoming.enabled === false ? 'off' : (incoming.enabled ? 'random' : base.mode));
+    return {
+        ...base,
+        ...incoming,
+        mode: nextMode,
+        enabled: nextMode !== 'off',
+        seed: incoming.seed !== undefined ? String(incoming.seed) : (base.seed || ''),
+        rate: incoming.rate !== undefined ? Number(incoming.rate) : base.rate,
+        stall_min: incoming.stall_min !== undefined ? Number(incoming.stall_min) : base.stall_min,
+        stall_max: incoming.stall_max !== undefined ? Number(incoming.stall_max) : base.stall_max,
+        plant_sync_mode: incoming.plant_sync_mode === 'commit' ? 'commit' : (incoming.plant_sync_mode === 'realtime' ? 'realtime' : (base.plant_sync_mode || 'realtime')),
+        targets: {
+            ...DEFAULT_CHAOS_TARGETS,
+            ...(base.targets || {}),
+            ...(incoming.targets && typeof incoming.targets === 'object' ? incoming.targets : {})
+        }
+    };
+}
+
+function resolveLayoutPath(screenQuery) {
+    const projRoot = manifest.project_root || path.join(__dirname, '..');
+    const scnDir = manifest.scenario_dir || '.';
+    const screen = screenQuery ? String(screenQuery).replace(/[^a-zA-Z0-9_-]/g, '') : null;
+    const layoutFilename = screen && screen !== 'default' && screen !== 'main'
+        ? `fbb_layout_${screen}.json`
+        : 'fbb_layout.json';
+    const layoutPath = path.isAbsolute(scnDir)
+        ? path.join(scnDir, layoutFilename)
+        : path.join(projRoot, scnDir, layoutFilename);
+    return { layoutPath, layoutFilename, screen };
+}
 
 let lastChaosLogSize = 0;
 const CHAOS_LOG_PATH = '/tmp/fbb_chaos_injection.log';
@@ -419,6 +466,15 @@ function buildChaosEnv(baseEnv, chaos) {
         delete env.FBB_CHAOS_STALL_MIN;
         delete env.FBB_CHAOS_STALL_MAX;
     }
+    if (chaos && chaos.plant_sync_mode === 'commit') {
+        env.FBB_PLANT_SYNC_MODE = 'commit';
+        if (!env.FBB_PLANT_LOCKSTEP_TIMEOUT_MS) {
+            env.FBB_PLANT_LOCKSTEP_TIMEOUT_MS = '2000';
+        }
+    } else {
+        delete env.FBB_PLANT_SYNC_MODE;
+        delete env.FBB_PLANT_LOCKSTEP_TIMEOUT_MS;
+    }
     return env;
 }
 
@@ -653,6 +709,18 @@ function loadManifest() {
             const newManifest = JSON.parse(data);
             const pathChanged = newManifest.hdmi_output_path !== manifest.hdmi_output_path;
             manifest = newManifest;
+            if (newManifest.scenario_dir && newManifest.scenario_dir !== lastLoadedChaosScenarioDir) {
+                lastLoadedChaosScenarioDir = newManifest.scenario_dir;
+                try {
+                    const { layoutPath } = resolveLayoutPath(null);
+                    if (fs.existsSync(layoutPath)) {
+                        const savedLayout = JSON.parse(fs.readFileSync(layoutPath, 'utf8'));
+                        if (savedLayout && savedLayout._fbb_pane_state && savedLayout._fbb_pane_state.chaos) {
+                            currentChaosConfig = mergeChaosConfig(currentChaosConfig, savedLayout._fbb_pane_state.chaos);
+                        }
+                    }
+                } catch (e) { }
+            }
             if (pathChanged) {
                 setupHdmiWatcher();
             }
@@ -1533,8 +1601,14 @@ io.on('connection', (socket) => {
     });
 
     socket.on('chaos:update_config', (config) => {
-        currentChaosConfig = { ...currentChaosConfig, ...config };
-        broadcastScenarioStatus();
+        const quiet = !!(config && config._quiet);
+        if (config && typeof config === 'object') {
+            const { _quiet, ...rest } = config;
+            currentChaosConfig = mergeChaosConfig(currentChaosConfig, rest);
+        }
+        if (!quiet) {
+            broadcastScenarioStatus();
+        }
     });
 
     socket.on('amr:command', (cmd) => {
@@ -1883,15 +1957,7 @@ app.get('/api/plugins/panes/:pluginId/:filename', (req, res) => {
 
 
 app.get('/api/layout', (req, res) => {
-    const projRoot = manifest.project_root || path.join(__dirname, '..');
-    const scnDir = manifest.scenario_dir || '.';
-    const screen = req.query.screen ? String(req.query.screen).replace(/[^a-zA-Z0-9_-]/g, '') : null;
-    const layoutFilename = screen && screen !== 'default' && screen !== 'main'
-        ? `fbb_layout_${screen}.json`
-        : 'fbb_layout.json';
-    const layoutPath = path.isAbsolute(scnDir)
-        ? path.join(scnDir, layoutFilename)
-        : path.join(projRoot, scnDir, layoutFilename);
+    const { layoutPath, layoutFilename } = resolveLayoutPath(req.query.screen);
     try {
         if (fs.existsSync(layoutPath)) {
             const data = fs.readFileSync(layoutPath, 'utf8');
@@ -1908,21 +1974,16 @@ app.get('/api/layout', (req, res) => {
 // POST /api/layout - Save layout file to the active scenario folder (supports ?screen=<id>)
 // @intent:rationale 現在のペイン配置データを、指定されたテストシナリオフォルダ配下に fbb_layout.json（または ?screen=<id> 指定時は fbb_layout_${screen}.json）として永続化保存します。
 app.post('/api/layout', (req, res) => {
-    const projRoot = manifest.project_root || path.join(__dirname, '..');
-    const scnDir = manifest.scenario_dir || '.';
-    const screen = req.query.screen ? String(req.query.screen).replace(/[^a-zA-Z0-9_-]/g, '') : null;
-    const layoutFilename = screen && screen !== 'default' && screen !== 'main'
-        ? `fbb_layout_${screen}.json`
-        : 'fbb_layout.json';
-    const layoutPath = path.isAbsolute(scnDir)
-        ? path.join(scnDir, layoutFilename)
-        : path.join(projRoot, scnDir, layoutFilename);
+    const { layoutPath, screen } = resolveLayoutPath(req.query.screen);
     try {
         const dir = path.dirname(layoutPath);
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true });
         }
         fs.writeFileSync(layoutPath, JSON.stringify(req.body, null, 4), 'utf8');
+        if ((!screen || screen === 'default' || screen === 'main') && req.body?._fbb_pane_state?.chaos) {
+            currentChaosConfig = mergeChaosConfig(currentChaosConfig, req.body._fbb_pane_state.chaos);
+        }
         console.log(`[Backend] Layout saved successfully to ${layoutPath}`);
         return res.json({ success: true, path: layoutPath, screen: screen || 'default' });
     } catch (e) {

@@ -227,6 +227,23 @@
 * **設計根拠**:
   F-BB コアの汎用性とプラグイン完全隔離原則を厳格に維持したまま、あらゆる物理制御系プラグインにおいて「PS → `/dev/uio0` → 実 Verilator RTL → 外部物理プラント → 実 Verilator RTL」という実機同一の閉ループ検証を標準機能として提供するため。
 
+#### **ADR #019: 決定論的 Plant-in-the-Loop 同期プロトコル（即時 SHM フラッシュ・Start-Gate・汎用 `: WO` コミットストローブ同期）**
+* **背景と課題**:
+  ADR #018 の `FbbPlantBridge` と `plant_bitflip` カオス注入（ADR #011）の組み合わせにおいて、PRNG 自体はシード固定時に 100% 決定的である一方、`vfpga_sim`・外部物理プラント・Aコア FW が別プロセスで実時間（`pace_realtime()`）非同期動作するため、① `run_sim_loop` での RTL→SHM 反映が `pace_realtime()` 後に遅延する 1 フレーム境界競合、② FW 起動完了前の `step_cycles` / `step_seq` / PRNG 先行消費、③ 実行中の OS スケジューリング・GC 停止によるフレームずれが発生し、同一 `FBB_CHAOS_SEED` でも結果が分岐し得る課題があった。また、UI で `Fixed Seed` 実行時に `RTL Simulator` を再起動せず Aコアのみ再起動した場合に PRNG 状態が残留する運用リスクも存在した。
+* **決定事項**（プラグイン完全隔離原則と 100% 実機透過性を厳格に維持）:
+  1. **ステップ直後の即時 RTL → SHM フラッシュ（常時有効）**:
+     `SimulatorGenerator` 生成の `run_sim_loop` において、`FbbPlantBridge` のステップ交換（`FbbPlantStepResp` 反映 + `top->eval()`）の**直後かつ `pace_realtime()` の前**に RTL→SHM レジスタ同期を実行し、FW 側へ実時間待機分の決定論的マージン（10 ms 周期で約 9.5 ms）と `<1 ms` の応答可視性を提供する。
+  2. **汎用 MMIO アクティビティ Start-Gate (`FBB_PLANT_START_GATE=auto | write | off`)**:
+     リセット初期値同期ループ直後に全登録レジスタの `old_shm[off] = shm[off]` ベースラインを確立した上で、ゲート閉塞中は `step_cycles` 駆動・`FbbPlantStepReq`・`plant_chaos` PRNG 進行を保留し、FW による初回 MMIO 書き込みで解放する。既定値 `auto` は `FBB_CHAOS_MODE=1` または `FBB_PLANT_SYNC_MODE=commit` 時のみ有効（`write`）とし、通常の非カオス開発時は `off` で従来互換と初期テレメトリ即時表示を維持する。
+  3. **汎用 `: WO` コミットストローブ・ロックステップ (`FBB_PLANT_SYNC_MODE=realtime | commit`)**:
+     - シナリオは `config.gtr` のデバイスプロパティ `fbb,plant-sync-reg = "<REG_NAME>";` または環境変数 `FBB_PLANT_SYNC_REG`（レジスタ名または 16 進オフセット）により、任意の汎用 `: WO` 同期レジスタを指定できる。
+     - `commit` モード時、`vfpga_sim` は当該 `: WO` ストローブの書き込み検知を条件にステップ `1, 2, 3, ...` を厳密に 1:1 で進行させる。ストローブ検知時はメモリバリア（Acquire）を挟んで他の全 SHM レジスタを先に RTL へ反映した後に 1 ステップ実行・即時 SHM フラッシュを行うことで、全制御レジスタのアトミック反映と、ARM64 を含む弱順序メモリ環境での安全性を保証する。
+     - `FBB_PLANT_REALTIME=1` では 1 倍速上限を維持しつつ FW 遅延時はシミュレータが安全に待機し、`FBB_PLANT_REALTIME=0`（ヘッドレス CI）では CPU 全速力で 100% ビット一致の再現を実現する。安全ガードとして `FBB_PLANT_LOCKSTEP_TIMEOUT_MS`（既定 `0`＝厳密待機）を備える。
+  4. **CLI・ダッシュボード統合 (`bin/fbb` / `dashboard`)**:
+     `bin/fbb test` に `--plant-sync` / `--plant-start-gate` オプションを追加し、`ChaosPanel` へ `Strict Lockstep (Commit Sync)` トグル、CLI 再現コマンドへの反映、および `Fixed Seed` 時に `RTL Simulator` 未選択のまま再起動しようとした際のコールドリセット警告ガードを追加する。
+* **設計根拠**:
+  C-Shim の `SIGSEGV` / `nanosleep` 横取りや RTL に存在しない擬似 UIO 割り込み合成（`UIO_TIMEOUT` カオスとの競合および実機透過性違反）を避け、実 FPGA のアトミック・コマンド反映ストローブと等価な最小の汎用契約によって、全言語（C/C++/Rust/Python/M-Core）共通の 100% ビット一致再現と高速 CI を両立するため。
+
 ---
 
 

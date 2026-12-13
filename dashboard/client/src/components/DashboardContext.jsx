@@ -1,5 +1,52 @@
-import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
+
+const DEFAULT_CHAOS_TARGETS = {
+  i2c: true,
+  spi: true,
+  uio: true,
+  can: true,
+  cdma: true,
+  axi_stall: true,
+  plant_bitflip: true
+};
+
+const DEFAULT_CHAOS_CONFIG = {
+  enabled: true,
+  mode: 'random',
+  seed: '',
+  rate: 0.20,
+  stall_min: 8,
+  stall_max: 32,
+  plant_sync_mode: 'realtime',
+  targets: { ...DEFAULT_CHAOS_TARGETS }
+};
+
+function normalizeChaosConfig(base, incoming) {
+  const safeBase = base || DEFAULT_CHAOS_CONFIG;
+  if (!incoming || typeof incoming !== 'object') return safeBase;
+  const nextMode = incoming.mode !== undefined
+    ? incoming.mode
+    : (incoming.enabled === false ? 'off' : (incoming.enabled ? 'random' : safeBase.mode));
+  return {
+    ...safeBase,
+    ...incoming,
+    mode: nextMode,
+    enabled: nextMode !== 'off',
+    seed: incoming.seed !== undefined ? String(incoming.seed) : (safeBase.seed || ''),
+    rate: incoming.rate !== undefined ? Number(incoming.rate) : safeBase.rate,
+    stall_min: incoming.stall_min !== undefined ? Number(incoming.stall_min) : safeBase.stall_min,
+    stall_max: incoming.stall_max !== undefined ? Number(incoming.stall_max) : safeBase.stall_max,
+    plant_sync_mode: incoming.plant_sync_mode === 'commit'
+      ? 'commit'
+      : (incoming.plant_sync_mode === 'realtime' ? 'realtime' : (safeBase.plant_sync_mode || 'realtime')),
+    targets: {
+      ...DEFAULT_CHAOS_TARGETS,
+      ...(safeBase.targets || {}),
+      ...(incoming.targets && typeof incoming.targets === 'object' ? incoming.targets : {})
+    }
+  };
+}
 
 const DashboardContext = createContext(null);
 const TelemetryContext = createContext(null);
@@ -106,6 +153,10 @@ export const DashboardProvider = ({ children }) => {
   });
   const [pluginPaneStates, setPluginPaneStates] = useState({});
   const [paneStateRevision, setPaneStateRevision] = useState(0);
+  const [chaosConfig, setChaosConfig] = useState(DEFAULT_CHAOS_CONFIG);
+  const chaosConfigRef = useRef(chaosConfig);
+  chaosConfigRef.current = chaosConfig;
+  const chaosRestoredFromLayoutRef = useRef(false);
   const [memoryError, setMemoryError] = useState(null);
   const [timeTravelState, setTimeTravelState] = useState({
     isLive: true,
@@ -143,7 +194,26 @@ export const DashboardProvider = ({ children }) => {
     });
 
 
+    const handleChaosStatus = (data) => {
+      if (data?.chaos) {
+        const next = normalizeChaosConfig(chaosConfigRef.current, data.chaos);
+        chaosConfigRef.current = next;
+        setChaosConfig(next);
+      }
+    };
+    socket.on('scenario:status', handleChaosStatus);
+
     fetch('/api/manifest').then(res => res.json()).then(setManifest);
+    fetch('/api/scenario/status')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (data?.chaos && !chaosRestoredFromLayoutRef.current) {
+          const next = normalizeChaosConfig(chaosConfigRef.current, data.chaos);
+          chaosConfigRef.current = next;
+          setChaosConfig(next);
+        }
+      })
+      .catch(() => {});
 
     return () => {
       socket.off('connect');
@@ -157,6 +227,7 @@ export const DashboardProvider = ({ children }) => {
       socket.off('display-frame');
       socket.off('display-7seg-frame');
       socket.off('peripheral:frame');
+      socket.off('scenario:status', handleChaosStatus);
     };
   }, []);
 
@@ -193,6 +264,10 @@ export const DashboardProvider = ({ children }) => {
             if (payload.isRestore) {
               setPaneStateRevision(r => r + 1);
             }
+          } else if (type === 'SYNC_CHAOS_CONFIG' && payload) {
+            const next = normalizeChaosConfig(DEFAULT_CHAOS_CONFIG, payload);
+            chaosConfigRef.current = next;
+            setChaosConfig(next);
           }
         };
       }
@@ -360,6 +435,39 @@ export const DashboardProvider = ({ children }) => {
     } catch { /* ignore BroadcastChannel errors */ }
   }, []);
 
+  const updateChaosConfig = useCallback((partial, opts = {}) => {
+    const next = normalizeChaosConfig(chaosConfigRef.current, partial);
+    chaosConfigRef.current = next;
+    setChaosConfig(next);
+    try {
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        const ch = new BroadcastChannel('fbb_dashboard_sync');
+        ch.postMessage({ type: 'SYNC_CHAOS_CONFIG', payload: next });
+        ch.close();
+      }
+    } catch { /* ignore BroadcastChannel errors */ }
+    if (opts.syncServer !== false) {
+      socket.emit('chaos:update_config', { ...next, _quiet: opts.quiet !== false });
+    }
+    return next;
+  }, []);
+
+  const restoreChaosConfig = useCallback((saved) => {
+    if (!saved || typeof saved !== 'object') return;
+    chaosRestoredFromLayoutRef.current = true;
+    const next = normalizeChaosConfig(DEFAULT_CHAOS_CONFIG, saved);
+    chaosConfigRef.current = next;
+    setChaosConfig(next);
+    try {
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        const ch = new BroadcastChannel('fbb_dashboard_sync');
+        ch.postMessage({ type: 'SYNC_CHAOS_CONFIG', payload: next });
+        ch.close();
+      }
+    } catch { /* ignore BroadcastChannel errors */ }
+    socket.emit('chaos:update_config', next);
+  }, []);
+
   const isGpioDev = (d) => {
     if (!d) return false;
     if (d.type === 'gpio') return true;
@@ -415,6 +523,9 @@ export const DashboardProvider = ({ children }) => {
     paneStateRevision,
     updatePluginPaneState,
     restorePluginPaneStates,
+    chaosConfig,
+    updateChaosConfig,
+    restoreChaosConfig,
     memoryError,
     setMemoryError,
   }), [
@@ -437,6 +548,9 @@ export const DashboardProvider = ({ children }) => {
     paneStateRevision,
     updatePluginPaneState,
     restorePluginPaneStates,
+    chaosConfig,
+    updateChaosConfig,
+    restoreChaosConfig,
     memoryError
   ]);
 

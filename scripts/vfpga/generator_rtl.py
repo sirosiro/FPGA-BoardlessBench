@@ -104,7 +104,13 @@ class SimulatorGenerator(BaseGenerator):
         devs = model.get_uio_devices()
         # 全UIO/GPIOデバイスのレジスタを物理アドレスで集約
         reg_defs = []
+        plant_sync_reg_default = ""
         for dev in devs:
+            extra = getattr(dev, "extra_props", None)
+            if isinstance(extra, dict) and not plant_sync_reg_default:
+                raw_sync = extra.get("fbb,plant-sync-reg")
+                if raw_sync:
+                    plant_sync_reg_default = str(raw_sync).strip().strip('"')
             for r in dev.registers:
                 phys_addr = dev.base_addr + int(r.offset, 0)
                 is_wo = 1 if getattr(r, "direction", "RW") == "WO" else 0
@@ -302,6 +308,7 @@ public:
 };
 
 #define SHM_BASE_ADDR 0x%08xU
+#define FBB_DEFAULT_PLANT_SYNC_REG "%s"
 
 struct AxiReadTx {
     uint32_t addr;
@@ -594,12 +601,20 @@ private:
                             (long long)(next_step_ts.tv_nsec - now.tv_nsec);
         if (diff_ns > 0) {
             clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_step_ts, nullptr);
-        } else if (diff_ns < -100000000LL) {
+        } else {
             next_step_ts = now;
         }
     }
 
 public:
+    template <typename T>
+    static constexpr bool is_plant_enabled() {
+        return has_plant_pwm_o<T>::value && has_plant_out_bus<T>::value && has_plant_in_bus<T>::value;
+    }
+
+    void pace() {
+        pace_realtime();
+    }
     void maybe_inject_plant_bitflip(FbbPlantStepResp& resp) {
         if (!__builtin_expect(plant_chaos.enabled, 0) || !plant_chaos.should_inject()) return;
         int active_words[32];
@@ -702,7 +717,6 @@ public:
                     close_socket();
                 }
             }
-            pace_realtime();
             return true;
         } else {
             return false;
@@ -721,6 +735,7 @@ void handle_sigterm(int sig) {
 
 struct RegMeta { const char* name; uint32_t addr; uint8_t is_wo; };
 static RegMeta registers[] = { %s };
+static const int NUM_REGISTERS = %d;
 
 struct ShmMemRange { uint32_t base; uint32_t size; };
 static ShmMemRange shm_mem_ranges[] = {
@@ -870,23 +885,171 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
     top->eval(); m_trace->dump(vtime++);
 
     // Preserve non-zero RTL reset values (e.g. default limits / capability IDs) before first SHM write sync
-    for (int i = 0; i < %d; i++) {
+    for (int i = 0; i < NUM_REGISTERS; i++) {
         if (registers[i].is_wo) {
             uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
-            shm[off] = 0;
-            old_shm[off] = 0;
+            if (off < SHM_SIZE / 4) {
+                shm[off] = 0;
+                old_shm[off] = 0;
+            }
             continue;
         }
         if constexpr (has_addr<T>::value && has_r_data<T>::value) {
             top->addr = registers[i].addr;
             top->eval();
             uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
-            if (top->r_data != 0xdeadbeef && top->r_data != 0 && shm[off] == 0) {
+            if (off < SHM_SIZE / 4 && top->r_data != 0xdeadbeef && top->r_data != 0 && shm[off] == 0) {
                 shm[off] = top->r_data;
                 old_shm[off] = top->r_data;
             }
         }
     }
+
+    const char* gate_env = getenv("FBB_PLANT_START_GATE");
+    const char* sync_mode_env = getenv("FBB_PLANT_SYNC_MODE");
+    const char* sync_reg_env = getenv("FBB_PLANT_SYNC_REG");
+    const char* chaos_env = getenv("FBB_CHAOS_MODE");
+    const char* timeout_env = getenv("FBB_PLANT_LOCKSTEP_TIMEOUT_MS");
+
+    bool chaos_active = (chaos_env && (strcmp(chaos_env, "1") == 0 || strcasecmp(chaos_env, "true") == 0 || strcasecmp(chaos_env, "on") == 0));
+    bool commit_mode_req = (sync_mode_env && (strcasecmp(sync_mode_env, "commit") == 0 || strcasecmp(sync_mode_env, "lockstep") == 0));
+
+    int sync_reg_idx = -1;
+    uint32_t sync_reg_off = 0;
+    const char* sync_spec = (sync_reg_env && sync_reg_env[0] != '\\0') ? sync_reg_env : FBB_DEFAULT_PLANT_SYNC_REG;
+    if (sync_spec && sync_spec[0] != '\\0') {
+        char* endp = nullptr;
+        unsigned long parsed_addr = strtoul(sync_spec, &endp, 0);
+        bool is_num = (endp != sync_spec && *endp == '\\0');
+        for (int i = 0; i < NUM_REGISTERS; i++) {
+            uint32_t phys = registers[i].addr;
+            uint32_t rel = (phys >= SHM_BASE_ADDR) ? (phys - SHM_BASE_ADDR) : phys;
+            if (strcasecmp(registers[i].name, sync_spec) == 0 ||
+                (is_num && (phys == parsed_addr || rel == parsed_addr))) {
+                uint32_t off = (phys - SHM_BASE_ADDR) / 4;
+                if (off < SHM_SIZE / 4) {
+                    sync_reg_idx = i;
+                    sync_reg_off = off;
+                }
+                break;
+            }
+        }
+    }
+
+    bool commit_sync = false;
+    if constexpr (FbbPlantBridge::is_plant_enabled<T>()) {
+        if (commit_mode_req) {
+            if (sync_reg_idx >= 0) {
+                commit_sync = true;
+                printf("[F-BB SYNC] Commit lockstep enabled: reg=%%s (addr=0x%%08x, wo=%%d)\\n",
+                       registers[sync_reg_idx].name, registers[sync_reg_idx].addr, registers[sync_reg_idx].is_wo);
+                fflush(stdout);
+            } else {
+                fprintf(stderr, "[F-BB SYNC] Warning: commit mode requested but sync register '%%s' not found; falling back to realtime.\\n",
+                        sync_spec ? sync_spec : "");
+            }
+        }
+    }
+
+    bool start_gate_enabled = false;
+    if constexpr (FbbPlantBridge::is_plant_enabled<T>()) {
+        if (!gate_env || gate_env[0] == '\\0' || strcasecmp(gate_env, "auto") == 0) {
+            start_gate_enabled = (chaos_active || commit_sync);
+        } else if (strcmp(gate_env, "1") == 0 || strcasecmp(gate_env, "write") == 0 || strcasecmp(gate_env, "true") == 0 || strcasecmp(gate_env, "on") == 0) {
+            start_gate_enabled = true;
+        }
+    }
+
+    long lockstep_timeout_ms = 0;
+    if (timeout_env && timeout_env[0] != '\\0') {
+        long val = atol(timeout_env);
+        if (val > 0) lockstep_timeout_ms = val;
+    }
+
+    if (start_gate_enabled || commit_sync) {
+        for (int i = 0; i < NUM_REGISTERS; i++) {
+            uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
+            if (off >= SHM_SIZE / 4) continue;
+            if (registers[i].is_wo) {
+                shm[off] = 0;
+                old_shm[off] = 0;
+            } else {
+                old_shm[off] = shm[off];
+            }
+        }
+        printf("[F-BB SYNC] Plant Start-Gate=%%s, SyncMode=%%s\\n",
+               start_gate_enabled ? "ON" : "OFF",
+               commit_sync ? "commit" : "realtime");
+        fflush(stdout);
+    }
+
+    bool fw_armed = !start_gate_enabled;
+    struct timespec last_commit_ts;
+    clock_gettime(CLOCK_MONOTONIC, &last_commit_ts);
+
+    auto sync_reg_to_rtl = [&](int idx) -> bool {
+        uint32_t off = (registers[idx].addr - SHM_BASE_ADDR) / 4;
+        if (off >= SHM_SIZE / 4) return false;
+        if (registers[idx].is_wo) {
+            if (shm[off] != 0) {
+                if constexpr (has_addr<T>::value) top->addr = registers[idx].addr;
+                if constexpr (has_w_data<T>::value) top->w_data = shm[off];
+                if constexpr (has_w_en<T>::value) top->w_en = 1;
+                top->eval();
+                if constexpr (has_clk<T>::value) { top->clk = 1; top->eval(); top->clk = 0; top->eval(); }
+                if constexpr (has_w_en<T>::value) top->w_en = 0;
+                shm[off] = 0;
+                old_shm[off] = 0;
+                return true;
+            }
+        } else if (shm[off] != old_shm[off]) {
+            if constexpr (has_addr<T>::value) top->addr = registers[idx].addr;
+            if constexpr (has_w_data<T>::value) top->w_data = shm[off];
+            if constexpr (has_w_en<T>::value) top->w_en = 1;
+            top->eval();
+            if constexpr (has_clk<T>::value) { top->clk = 1; top->eval(); top->clk = 0; top->eval(); }
+            if constexpr (has_w_en<T>::value) top->w_en = 0;
+            old_shm[off] = shm[off];
+
+            // Virtual IPI Register (TRIG) detection, signal relay and auto-clear
+            if (strcmp(registers[idx].name, "TRIG") == 0 && shm[off] == 0) {
+                FILE* pf = fopen("/tmp/fbb/sys/class/remoteproc/remoteproc0/proxy_pid", "r");
+                if (pf) {
+                    int pid = 0;
+                    if (fscanf(pf, "%%d", &pid) == 1 && pid > 0) {
+                        kill(pid, SIGUSR2);
+                    }
+                    fclose(pf);
+                }
+                shm[off] = 0xFFFFFFFF;
+                old_shm[off] = 0xFFFFFFFF;
+                if constexpr (has_addr<T>::value) top->addr = registers[idx].addr;
+                if constexpr (has_w_data<T>::value) top->w_data = 0xFFFFFFFF;
+                if constexpr (has_w_en<T>::value) top->w_en = 1;
+                top->eval();
+                if constexpr (has_clk<T>::value) { top->clk = 1; top->eval(); top->clk = 0; top->eval(); }
+                if constexpr (has_w_en<T>::value) top->w_en = 0;
+            }
+            return true;
+        }
+        return false;
+    };
+
+    auto flush_rtl_to_shm = [&]() {
+        for (int i = 0; i < NUM_REGISTERS; i++) {
+            if (registers[i].is_wo) continue;
+            if constexpr (has_addr<T>::value) top->addr = registers[i].addr;
+            top->eval();
+            uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
+            if (off < SHM_SIZE / 4) {
+                if constexpr (has_r_data<T>::value) {
+                    if (top->r_data != 0xdeadbeef && top->r_data != old_shm[off]) {
+                        shm[off] = top->r_data; old_shm[off] = top->r_data;
+                    }
+                }
+            }
+        }
+    };
 
     printf("[Sim] Simulator Started (SHM: %%s)\\n", SHM_FILE); fflush(stdout);
         int loop_count = 0;
@@ -904,50 +1067,36 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
             }
             // Process Simple-Mode CDMA before syncing SHM registers with RTL
             process_simple_cdma(shm, old_shm);
-            // Synchronize Write from SHM to RTL
-            for (int i = 0; i < %d; i++) {
-                uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
-                if (registers[i].is_wo) {
-                    if (shm[off] != 0) {
-                        if constexpr (has_addr<T>::value) top->addr = registers[i].addr;
-                        if constexpr (has_w_data<T>::value) top->w_data = shm[off];
-                        if constexpr (has_w_en<T>::value) top->w_en = 1;
-                        top->eval();
-                        if constexpr (has_clk<T>::value) { top->clk = 1; top->eval(); top->clk = 0; top->eval(); }
-                        if constexpr (has_w_en<T>::value) top->w_en = 0;
-                        shm[off] = 0;
-                        old_shm[off] = 0;
-                    }
-                } else if (shm[off] != old_shm[off]) {
-                    if constexpr (has_addr<T>::value) top->addr = registers[i].addr;
-                    if constexpr (has_w_data<T>::value) top->w_data = shm[off];
-                    if constexpr (has_w_en<T>::value) top->w_en = 1;
-                    
-                    top->eval(); 
-                    if constexpr (has_clk<T>::value) { top->clk = 1; top->eval(); top->clk = 0; top->eval(); }
-                    
-                    if constexpr (has_w_en<T>::value) top->w_en = 0;
-                    old_shm[off] = shm[off];
 
-                    // Virtual IPI Register (TRIG) detection, signal relay and auto-clear
-                    if (strcmp(registers[i].name, "TRIG") == 0 && shm[off] == 0) {
-                        FILE* pf = fopen("/tmp/fbb/sys/class/remoteproc/remoteproc0/proxy_pid", "r");
-                        if (pf) {
-                            int pid = 0;
-                            if (fscanf(pf, "%%d", &pid) == 1 && pid > 0) {
-                                kill(pid, SIGUSR2);
-                            }
-                            fclose(pf);
-                        }
-                        shm[off] = 0xFFFFFFFF;
-                        old_shm[off] = 0xFFFFFFFF;
-                        if constexpr (has_addr<T>::value) top->addr = registers[i].addr;
-                        if constexpr (has_w_data<T>::value) top->w_data = 0xFFFFFFFF;
-                        if constexpr (has_w_en<T>::value) top->w_en = 1;
-                        top->eval();
-                        if constexpr (has_clk<T>::value) { top->clk = 1; top->eval(); top->clk = 0; top->eval(); }
-                        if constexpr (has_w_en<T>::value) top->w_en = 0;
+            bool sync_triggered = false;
+            if (commit_sync) {
+                sync_triggered = registers[sync_reg_idx].is_wo
+                    ? (shm[sync_reg_off] != 0)
+                    : (shm[sync_reg_off] != old_shm[sync_reg_off]);
+                if (sync_triggered) {
+                    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+                    fw_armed = true;
+                } else if (lockstep_timeout_ms > 0 && fw_armed) {
+                    struct timespec now;
+                    clock_gettime(CLOCK_MONOTONIC, &now);
+                    long long waited_ms = (long long)(now.tv_sec - last_commit_ts.tv_sec) * 1000LL +
+                                          (long long)(now.tv_nsec - last_commit_ts.tv_nsec) / 1000000LL;
+                    if (waited_ms >= lockstep_timeout_ms) {
+                        sync_triggered = true;
                     }
+                }
+            }
+
+            // Synchronize Write from SHM to RTL (atomic batch on commit strobe when commit_sync is active)
+            if (!commit_sync || sync_triggered) {
+                for (int i = 0; i < NUM_REGISTERS; i++) {
+                    if (commit_sync && i == sync_reg_idx) continue;
+                    if (sync_reg_to_rtl(i) && !commit_sync) {
+                        fw_armed = true;
+                    }
+                }
+                if (commit_sync && sync_triggered) {
+                    sync_reg_to_rtl(sync_reg_idx);
                 }
             }
 
@@ -959,22 +1108,24 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
                 }
             }
 
-            // Synchronize Read from RTL to SHM
-            for (int i = 0; i < %d; i++) {
-                if (registers[i].is_wo) continue;
-                if constexpr (has_addr<T>::value) top->addr = registers[i].addr;
-                top->eval();
-                uint32_t off = (registers[i].addr - SHM_BASE_ADDR) / 4;
-                
-                if constexpr (has_r_data<T>::value) {
-                    if (top->r_data != 0xdeadbeef && top->r_data != old_shm[off]) {
-                        shm[off] = top->r_data; old_shm[off] = top->r_data;
-                    }
+            bool plant_driven = false;
+            bool step_executed = false;
+            if constexpr (FbbPlantBridge::is_plant_enabled<T>()) {
+                bool allow_step = fw_armed && (!commit_sync || sync_triggered);
+                if (allow_step) {
+                    top->eval();
+                    plant_driven = plant_bridge.step(top, shm, SHM_SIZE, sim_cycle, axi_engine, m_trace, vtime);
+                    step_executed = plant_driven;
+                    clock_gettime(CLOCK_MONOTONIC, &last_commit_ts);
+                } else {
+                    top->eval();
+                    plant_driven = true;
                 }
-            }
-            top->eval();
-            bool plant_driven = plant_bridge.step(top, shm, SHM_SIZE, sim_cycle, axi_engine, m_trace, vtime);
-            if (!plant_driven) {
+                flush_rtl_to_shm();
+            } else {
+                // Synchronize Read from RTL to SHM (non-plant scenarios)
+                flush_rtl_to_shm();
+                top->eval();
                 if constexpr (has_clk<T>::value) {
                     top->clk = 1;
                     top->eval();
@@ -1014,6 +1165,11 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
                 usleep(100);
             } else {
                 bridge.tick(top);
+                if (step_executed) {
+                    plant_bridge.pace();
+                } else {
+                    usleep(50);
+                }
             }
         }
 }
@@ -1047,13 +1203,12 @@ int main(int argc, char** argv) {
 }
 """ % (
             min_base,
+            plant_sync_reg_default.replace("\\", "\\\\").replace('"', '\\"'),
             ", ".join(reg_defs),
+            len(reg_defs),
             ",\n".join(mem_ranges),
             num_dma_ctrls,
             ",\n".join(dma_ctrl_defs),
-            len(reg_defs),
-            len(reg_defs),
-            len(reg_defs),
         )
 
 

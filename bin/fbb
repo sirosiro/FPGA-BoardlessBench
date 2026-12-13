@@ -381,6 +381,56 @@ Scaffolded F-BB scenario target: {target}.
     print(f"✨ Successfully scaffolded scenario at: {target_dir}")
 
 
+def _build_test_runner_invocation(runner_script, s_dir, args, extra_args=None):
+    """Build command list and environment variables for scenario_runner.sh."""
+    cmd = [runner_script, s_dir] + (list(extra_args) if extra_args else [])
+    if getattr(args, "clean", False):
+        cmd.append("--clean")
+    if getattr(args, "build_only", False):
+        cmd.append("--build-only")
+    if getattr(args, "skip_build", False):
+        cmd.append("--skip-build")
+    if getattr(args, "chaos", False):
+        cmd.append("--chaos")
+    if getattr(args, "seed", None):
+        cmd.append(f"--seed={args.seed}")
+    if getattr(args, "chaos_rate", None):
+        cmd.append(f"--chaos-rate={args.chaos_rate}")
+    if getattr(args, "chaos_targets", None):
+        cmd.append(f"--chaos-targets={args.chaos_targets}")
+    if getattr(args, "stall_min", None) is not None:
+        cmd.append(f"--stall-min={args.stall_min}")
+    if getattr(args, "stall_max", None) is not None:
+        cmd.append(f"--stall-max={args.stall_max}")
+    if getattr(args, "plant_sync", None):
+        cmd.append(f"--plant-sync={args.plant_sync}")
+    if getattr(args, "plant_sync_reg", None):
+        cmd.append(f"--plant-sync-reg={args.plant_sync_reg}")
+    if getattr(args, "plant_start_gate", None):
+        cmd.append(f"--plant-start-gate={args.plant_start_gate}")
+
+    env = os.environ.copy()
+    if getattr(args, "chaos", False):
+        env["FBB_CHAOS_MODE"] = "1"
+    if getattr(args, "seed", None):
+        env["FBB_CHAOS_SEED"] = str(args.seed)
+    if getattr(args, "chaos_rate", None):
+        env["FBB_CHAOS_RATE"] = str(args.chaos_rate)
+    if getattr(args, "chaos_targets", None):
+        env["FBB_CHAOS_TARGETS"] = str(args.chaos_targets)
+    if getattr(args, "stall_min", None) is not None:
+        env["FBB_CHAOS_STALL_MIN"] = str(args.stall_min)
+    if getattr(args, "stall_max", None) is not None:
+        env["FBB_CHAOS_STALL_MAX"] = str(args.stall_max)
+    if getattr(args, "plant_sync", None):
+        env["FBB_PLANT_SYNC_MODE"] = str(args.plant_sync)
+    if getattr(args, "plant_sync_reg", None):
+        env["FBB_PLANT_SYNC_REG"] = str(args.plant_sync_reg)
+    if getattr(args, "plant_start_gate", None):
+        env["FBB_PLANT_START_GATE"] = str(args.plant_start_gate)
+    return cmd, env
+
+
 def command_test(args):
     """
     @intent:responsibility
@@ -423,40 +473,7 @@ def command_test(args):
 
             scenario_name = os.path.basename(s_dir)
             runner_script = os.path.join(PROJECT_ROOT, "tests/scenario_runner.sh")
-            cmd = [runner_script, s_dir]
-
-            if getattr(args, "clean", False):
-                cmd.append("--clean")
-            if getattr(args, "build_only", False):
-                cmd.append("--build-only")
-            if getattr(args, "skip_build", False):
-                cmd.append("--skip-build")
-            if getattr(args, "chaos", False):
-                cmd.append("--chaos")
-            if getattr(args, "seed", None):
-                cmd.append(f"--seed={args.seed}")
-            if getattr(args, "chaos_rate", None):
-                cmd.append(f"--chaos-rate={args.chaos_rate}")
-            if getattr(args, "chaos_targets", None):
-                cmd.append(f"--chaos-targets={args.chaos_targets}")
-            if getattr(args, "stall_min", None) is not None:
-                cmd.append(f"--stall-min={args.stall_min}")
-            if getattr(args, "stall_max", None) is not None:
-                cmd.append(f"--stall-max={args.stall_max}")
-
-            env = os.environ.copy()
-            if getattr(args, "chaos", False):
-                env["FBB_CHAOS_MODE"] = "1"
-            if getattr(args, "seed", None):
-                env["FBB_CHAOS_SEED"] = str(args.seed)
-            if getattr(args, "chaos_rate", None):
-                env["FBB_CHAOS_RATE"] = str(args.chaos_rate)
-            if getattr(args, "chaos_targets", None):
-                env["FBB_CHAOS_TARGETS"] = str(args.chaos_targets)
-            if getattr(args, "stall_min", None) is not None:
-                env["FBB_CHAOS_STALL_MIN"] = str(args.stall_min)
-            if getattr(args, "stall_max", None) is not None:
-                env["FBB_CHAOS_STALL_MAX"] = str(args.stall_max)
+            cmd, env = _build_test_runner_invocation(runner_script, s_dir, args)
 
             action_desc = "Testing"
             if getattr(args, "build_only", False):
@@ -478,40 +495,7 @@ def command_test(args):
                 scenario_name = os.path.basename(s_dir)
                 extra_args = scenarios_input[1:]
                 runner_script = os.path.join(PROJECT_ROOT, "tests/scenario_runner.sh")
-                cmd = [runner_script, s_dir] + extra_args
-
-                if getattr(args, "clean", False):
-                    cmd.append("--clean")
-                if getattr(args, "build_only", False):
-                    cmd.append("--build-only")
-                if getattr(args, "skip_build", False):
-                    cmd.append("--skip-build")
-                if getattr(args, "chaos", False):
-                    cmd.append("--chaos")
-                if getattr(args, "seed", None):
-                    cmd.append(f"--seed={args.seed}")
-                if getattr(args, "chaos_rate", None):
-                    cmd.append(f"--chaos-rate={args.chaos_rate}")
-                if getattr(args, "chaos_targets", None):
-                    cmd.append(f"--chaos-targets={args.chaos_targets}")
-                if getattr(args, "stall_min", None) is not None:
-                    cmd.append(f"--stall-min={args.stall_min}")
-                if getattr(args, "stall_max", None) is not None:
-                    cmd.append(f"--stall-max={args.stall_max}")
-
-                env = os.environ.copy()
-                if getattr(args, "chaos", False):
-                    env["FBB_CHAOS_MODE"] = "1"
-                if getattr(args, "seed", None):
-                    env["FBB_CHAOS_SEED"] = str(args.seed)
-                if getattr(args, "chaos_rate", None):
-                    env["FBB_CHAOS_RATE"] = str(args.chaos_rate)
-                if getattr(args, "chaos_targets", None):
-                    env["FBB_CHAOS_TARGETS"] = str(args.chaos_targets)
-                if getattr(args, "stall_min", None) is not None:
-                    env["FBB_CHAOS_STALL_MIN"] = str(args.stall_min)
-                if getattr(args, "stall_max", None) is not None:
-                    env["FBB_CHAOS_STALL_MAX"] = str(args.stall_max)
+                cmd, env = _build_test_runner_invocation(runner_script, s_dir, args, extra_args=extra_args)
 
                 action_desc = "Testing"
                 if getattr(args, "build_only", False):
@@ -2205,6 +2189,9 @@ def main():
     parser_test.add_argument("--chaos-targets", type=str, default=None, help="Target interfaces (i2c, spi, uio, can, cdma, axi_stall, plant_bitflip, all)")
     parser_test.add_argument("--stall-min", type=int, default=None, help="Minimum AXI contention stall cycles (default: 8)")
     parser_test.add_argument("--stall-max", type=int, default=None, help="Maximum AXI contention stall cycles (default: 32)")
+    parser_test.add_argument("--plant-sync", choices=["realtime", "commit", "lockstep"], default=None, help="Plant-in-the-Loop step sync mode (realtime, commit)")
+    parser_test.add_argument("--plant-sync-reg", type=str, default=None, help="Register name or offset used as :WO commit strobe")
+    parser_test.add_argument("--plant-start-gate", choices=["auto", "write", "off"], default=None, help="Start-Gate behavior before first FW MMIO write (auto, write, off)")
 
     # 3. lab / start
     lab_epilog = """Examples:

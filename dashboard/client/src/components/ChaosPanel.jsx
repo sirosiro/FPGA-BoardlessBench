@@ -6,7 +6,7 @@ import {
 import { useDashboard } from './DashboardContext';
 
 const ChaosPanel = () => {
-  const { socket, manifest } = useDashboard();
+  const { socket, manifest, chaosConfig, updateChaosConfig } = useDashboard();
 
   // Scenario & Core lifecycle state
   const [scenarioName, setScenarioName] = useState('');
@@ -17,21 +17,21 @@ const ChaosPanel = () => {
   ]);
   const [selectedCores, setSelectedCores] = useState({ acore: true, rtl: true });
 
-  // Chaos engine configuration
-  const [chaosMode, setChaosMode] = useState('random'); // 'off', 'random', 'fixed'
-  const [seed, setSeed] = useState('');
-  const [rate, setRate] = useState(20); // 20%
-  const [stallMin, setStallMin] = useState(8);
-  const [stallMax, setStallMax] = useState(32);
-  const [targets, setTargets] = useState({
-    i2c: true,
-    spi: true,
-    uio: true,
-    can: true,
-    cdma: true,
-    axi_stall: true,
-    plant_bitflip: true
-  });
+  // Chaos engine configuration derived from shared DashboardContext (saved/restored with Save Layout)
+  const chaosMode = chaosConfig?.mode || (chaosConfig?.enabled ? 'random' : 'off');
+  const seed = chaosConfig?.seed || '';
+  const rate = Math.round((chaosConfig?.rate !== undefined ? chaosConfig.rate : 0.20) * 100);
+  const stallMin = chaosConfig?.stall_min !== undefined ? chaosConfig.stall_min : 8;
+  const stallMax = chaosConfig?.stall_max !== undefined ? chaosConfig.stall_max : 32;
+  const plantSyncMode = chaosConfig?.plant_sync_mode || 'realtime';
+  const targets = chaosConfig?.targets || {};
+
+  const setChaosMode = (mode) => updateChaosConfig({ mode, enabled: mode !== 'off' });
+  const setSeed = (val) => updateChaosConfig({ seed: val });
+  const setRate = (pct) => updateChaosConfig({ rate: pct / 100.0 });
+  const setStallMin = (val) => updateChaosConfig({ stall_min: val });
+  const setStallMax = (val) => updateChaosConfig({ stall_max: val });
+  const setPlantSyncMode = (mode) => updateChaosConfig({ plant_sync_mode: mode });
 
   // Logs & Injected faults (feed collapsed by default to keep pane compact)
   const [logs, setLogs] = useState([]);
@@ -66,14 +66,6 @@ const ChaosPanel = () => {
               return sel;
             });
           }
-          if (data.chaos) {
-            setChaosMode(data.chaos.mode || (data.chaos.enabled ? 'random' : 'off'));
-            setSeed(data.chaos.seed || '');
-            if (data.chaos.rate !== undefined) setRate(Math.round(data.chaos.rate * 100));
-            if (data.chaos.stall_min !== undefined) setStallMin(data.chaos.stall_min);
-            if (data.chaos.stall_max !== undefined) setStallMax(data.chaos.stall_max);
-            if (data.chaos.targets) setTargets(data.chaos.targets);
-          }
         }
       })
       .catch(() => { });
@@ -91,14 +83,6 @@ const ChaosPanel = () => {
           });
           return next;
         });
-      }
-      if (data.chaos) {
-        setChaosMode(data.chaos.mode || (data.chaos.enabled ? 'random' : 'off'));
-        if (data.chaos.seed) setSeed(data.chaos.seed);
-        if (data.chaos.rate !== undefined) setRate(Math.round(data.chaos.rate * 100));
-        if (data.chaos.stall_min !== undefined) setStallMin(data.chaos.stall_min);
-        if (data.chaos.stall_max !== undefined) setStallMax(data.chaos.stall_max);
-        if (data.chaos.targets) setTargets(data.chaos.targets);
       }
     };
 
@@ -141,6 +125,7 @@ const ChaosPanel = () => {
         rate: rate / 100.0,
         stall_min: stallMin,
         stall_max: stallMax,
+        plant_sync_mode: plantSyncMode,
         targets
       }
     };
@@ -172,6 +157,9 @@ const ChaosPanel = () => {
     if (targets.axi_stall) {
       cmd += ` --stall-min=${stallMin} --stall-max=${stallMax}`;
     }
+    if (plantSyncMode === 'commit') {
+      cmd += ' --plant-sync=commit';
+    }
     navigator.clipboard.writeText(cmd);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -185,10 +173,12 @@ const ChaosPanel = () => {
   };
 
   const toggleTarget = (key) => {
-    setTargets(prev => ({
-      ...prev,
-      [key]: !prev[key]
-    }));
+    updateChaosConfig({
+      targets: {
+        ...targets,
+        [key]: !targets[key]
+      }
+    });
   };
 
   const clearConsole = () => {
@@ -441,6 +431,72 @@ const ChaosPanel = () => {
                 </label>
               ))}
             </div>
+
+            {chaosMode === 'fixed' && !selectedCores.rtl && (
+              <div style={{
+                marginTop: '8px',
+                padding: '8px 10px',
+                borderRadius: '6px',
+                backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                border: '1px solid rgba(245, 158, 11, 0.45)',
+                color: '#fcd34d',
+                fontSize: '11px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', lineHeight: '1.35' }}>
+                  <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '1px', color: '#f59e0b' }} />
+                  <span>
+                    Fixed Seed mode without restarting <code>RTL Simulator</code> reuses the previous PRNG state.
+                  </span>
+                </div>
+                <button
+                  onClick={() => setSelectedCores(prev => ({ ...prev, rtl: true }))}
+                  style={{
+                    alignSelf: 'flex-start',
+                    padding: '3px 8px',
+                    borderRadius: '4px',
+                    border: '1px solid #f59e0b',
+                    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                    color: '#fef3c7',
+                    fontSize: '10px',
+                    fontWeight: '600',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Include RTL Cold Restart
+                </button>
+              </div>
+            )}
+
+            <label style={{
+              marginTop: '8px',
+              padding: '6px 8px',
+              borderRadius: '4px',
+              backgroundColor: plantSyncMode === 'commit' ? 'rgba(168, 85, 247, 0.12)' : '#111827',
+              border: plantSyncMode === 'commit' ? '1px solid rgba(168, 85, 247, 0.4)' : '1px solid #374151',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              fontSize: '11px'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <input
+                  type="checkbox"
+                  checked={plantSyncMode === 'commit'}
+                  onChange={(e) => setPlantSyncMode(e.target.checked ? 'commit' : 'realtime')}
+                  style={{ cursor: 'pointer', accentColor: '#a855f7' }}
+                />
+                <span style={{ fontWeight: '500', color: plantSyncMode === 'commit' ? '#e9d5ff' : '#cbd5e1' }}>
+                  Strict Lockstep (Commit Sync)
+                </span>
+              </div>
+              <span style={{ fontSize: '10px', color: plantSyncMode === 'commit' ? '#c084fc' : '#64748b' }}>
+                {plantSyncMode === 'commit' ? '1:1' : 'RT'}
+              </span>
+            </label>
           </div>
 
           {/* Section 2: Chaos Injection Mode & Seed */}
