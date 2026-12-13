@@ -309,19 +309,11 @@ struct AxiReadTx {
     uint64_t respond_at_cycle;
 };
 
-class AxiStallEngine {
-private:
-    std::deque<AxiReadTx> pipeline;
-    const size_t MAX_OUTSTANDING = 8;
+struct FbbChaosPrng {
     int enabled = 0;
     uint64_t seed = 0;
     uint64_t s[2] = { 0x123456789ABCDEF0ULL, 0x0FEDCBA987654321ULL };
     double rate = 0.10;
-    uint64_t stall_min = 8;
-    uint64_t stall_max = 32;
-    uint64_t total_stalls = 0;
-    uint64_t total_stall_cycles = 0;
-    uint64_t last_log_cycle = 0;
 
     static inline uint64_t splitmix64(uint64_t *state) {
         uint64_t z = (*state += 0x9e3779b97f4a7c15ULL);
@@ -330,7 +322,7 @@ private:
         return z ^ (z >> 31);
     }
 
-    inline uint64_t xorshift128plus() {
+    inline uint64_t next() {
         uint64_t x = s[0];
         uint64_t const y = s[1];
         s[0] = y;
@@ -339,22 +331,29 @@ private:
         return s[1] + y;
     }
 
-public:
-    void init() {
+    inline bool should_inject() {
+        if (!enabled || rate <= 0.0) return false;
+        if (rate >= 1.0) { next(); return true; }
+        uint64_t threshold = (uint64_t)(rate * (double)0xFFFFFFFFFFFFFFFFULL);
+        return next() < threshold;
+    }
+
+    void init(const char* target_a, const char* target_b, uint64_t seed_salt = 0ULL) {
         const char* mode_env = getenv("FBB_CHAOS_MODE");
         if (!mode_env || (strcmp(mode_env, "1") != 0 && strcasecmp(mode_env, "true") != 0 && strcasecmp(mode_env, "on") != 0)) {
             enabled = 0;
             return;
         }
-
         const char* targets_env = getenv("FBB_CHAOS_TARGETS");
         if (targets_env && strlen(targets_env) > 0) {
-            if (!strcasestr(targets_env, "all") && !strcasestr(targets_env, "axi_stall") && !strcasestr(targets_env, "stall")) {
+            bool matched = (strcasestr(targets_env, "all") != nullptr) ||
+                           (target_a && strcasestr(targets_env, target_a) != nullptr) ||
+                           (target_b && strcasestr(targets_env, target_b) != nullptr);
+            if (!matched) {
                 enabled = 0;
                 return;
             }
         }
-
         enabled = 1;
 
         const char* seed_env = getenv("FBB_CHAOS_SEED");
@@ -364,7 +363,7 @@ public:
             seed = (uint64_t)time(NULL) ^ ((uint64_t)getpid() << 16);
         }
 
-        uint64_t sm = seed;
+        uint64_t sm = seed ^ seed_salt;
         s[0] = splitmix64(&sm);
         s[1] = splitmix64(&sm);
         if (s[0] == 0 && s[1] == 0) {
@@ -376,8 +375,26 @@ public:
         if (rate_env && strlen(rate_env) > 0) {
             double r = atof(rate_env);
             if (r > 1.0) r /= 100.0;
-            if (r > 0.0 && r <= 1.0) rate = r;
+            if (r >= 0.0 && r <= 1.0) rate = r;
         }
+    }
+};
+
+class AxiStallEngine {
+private:
+    std::deque<AxiReadTx> pipeline;
+    const size_t MAX_OUTSTANDING = 8;
+    FbbChaosPrng prng;
+    uint64_t stall_min = 8;
+    uint64_t stall_max = 32;
+    uint64_t total_stalls = 0;
+    uint64_t total_stall_cycles = 0;
+    uint64_t last_log_cycle = 0;
+
+public:
+    void init() {
+        prng.init("axi_stall", "stall", 0ULL);
+        if (!prng.enabled) return;
 
         const char* s_min = getenv("FBB_CHAOS_STALL_MIN");
         if (s_min && strlen(s_min) > 0) {
@@ -392,7 +409,7 @@ public:
         }
 
         printf("[F-BB CHAOS] AxiStallEngine initialized: Seed=%%llu, Rate=%%.1f%%%%, Stall=[%%llu, %%llu] cycles\\n",
-               (unsigned long long)seed, rate * 100.0, (unsigned long long)stall_min, (unsigned long long)stall_max);
+               (unsigned long long)prng.seed, prng.rate * 100.0, (unsigned long long)stall_min, (unsigned long long)stall_max);
         fflush(stdout);
     }
 
@@ -417,12 +434,10 @@ public:
             // Handshake 1: Read address accepted
             if (top->m_axi_arvalid && top->m_axi_arready) {
                 uint64_t delay = 1;
-                if (__builtin_expect(enabled, 0)) {
-                    uint64_t r = xorshift128plus();
-                    uint64_t threshold = (uint64_t)(rate * (double)0xFFFFFFFFFFFFFFFFULL);
-                    if (r < threshold) {
+                if (__builtin_expect(prng.enabled, 0)) {
+                    if (prng.should_inject()) {
                         uint64_t span = (stall_max >= stall_min) ? (stall_max - stall_min + 1) : 1;
-                        delay = stall_min + (xorshift128plus() %% span);
+                        delay = stall_min + (prng.next() %% span);
                         total_stalls++;
                         total_stall_cycles += delay;
                         if (current_cycle - last_log_cycle > 100) {
@@ -430,7 +445,7 @@ public:
                             FILE* lf = fopen("/tmp/fbb_chaos_injection.log", "a");
                             if (lf) {
                                 fprintf(lf, "[ts_cycle=%%llu] [CHAOS_AXI_STALL] seed=%%llu stall_cycles=%%llu addr=0x%%08X\\n",
-                                        (unsigned long long)current_cycle, (unsigned long long)seed,
+                                        (unsigned long long)current_cycle, (unsigned long long)prng.seed,
                                         (unsigned long long)delay, (uint32_t)top->m_axi_araddr);
                                 fclose(lf);
                             }
@@ -494,6 +509,8 @@ private:
     struct timespec next_step_ts = {0, 0};
     struct timespec last_conn_attempt = {0, 0};
     bool pacing_init = false;
+    FbbChaosPrng plant_chaos;
+    uint32_t last_bitflip_log_step = 0;
 
     static bool send_all(int fd, const void* buf, size_t len) {
         const uint8_t* p = (const uint8_t*)buf;
@@ -583,6 +600,32 @@ private:
     }
 
 public:
+    void maybe_inject_plant_bitflip(FbbPlantStepResp& resp) {
+        if (!__builtin_expect(plant_chaos.enabled, 0) || !plant_chaos.should_inject()) return;
+        int active_words[32];
+        int n_active = 0;
+        for (int w = 0; w < 32; w++) {
+            if (resp.in_words[w] != 0u) active_words[n_active++] = w;
+        }
+        int target_w = (n_active > 0)
+            ? active_words[plant_chaos.next() %% (uint64_t)n_active]
+            : (int)(plant_chaos.next() %% 32);
+        uint32_t bit_idx = (uint32_t)(plant_chaos.next() %% 32);
+        uint32_t old_val = resp.in_words[target_w];
+        uint32_t new_val = old_val ^ (1u << bit_idx);
+        resp.in_words[target_w] = new_val;
+
+        if (last_bitflip_log_step == 0 || step_seq - last_bitflip_log_step >= 5) {
+            last_bitflip_log_step = step_seq;
+            FILE* lf = fopen("/tmp/fbb_chaos_injection.log", "a");
+            if (lf) {
+                fprintf(lf, "[ts_step=%%u] [CHAOS_PLANT_BITFLIP] seed=%%llu word=%%d bit=%%u old=0x%%08X new=0x%%08X\\n",
+                        step_seq, (unsigned long long)plant_chaos.seed, target_w, bit_idx, old_val, new_val);
+                fclose(lf);
+            }
+        }
+    }
+
     FbbPlantBridge() {
         const char* env_sock = getenv("FBB_PLANT_SOCK");
         socket_path = (env_sock && env_sock[0] != '\\0') ? env_sock : "/tmp/fbb_plant_io.sock";
@@ -597,6 +640,12 @@ public:
         if (env_us) {
             long val = atol(env_us);
             if (val > 0) step_us = val;
+        }
+        plant_chaos.init("plant_bitflip", "plant", 0x9E3779B97F4A7C15ULL);
+        if (plant_chaos.enabled) {
+            printf("[F-BB CHAOS] FbbPlantBridge Bit-Flip initialized: Seed=%%llu, Rate=%%.1f%%%%\\n",
+                   (unsigned long long)plant_chaos.seed, plant_chaos.rate * 100.0);
+            fflush(stdout);
         }
     }
     ~FbbPlantBridge() { close_socket(); }
@@ -643,6 +692,7 @@ public:
                 FbbPlantStepResp resp;
                 if (send_all(sock_fd, &req, sizeof(req)) && recv_all(sock_fd, &resp, sizeof(resp))) {
                     if (resp.magic == FBB_PLANT_MAGIC && resp.version == FBB_PLANT_VERSION) {
+                        maybe_inject_plant_bitflip(resp);
                         for (int w = 0; w < 32; w++) {
                             top->plant_in_bus[w] = resp.in_words[w];
                         }

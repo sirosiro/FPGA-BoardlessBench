@@ -29,7 +29,8 @@ const ChaosPanel = () => {
     uio: true,
     can: true,
     cdma: true,
-    axi_stall: true
+    axi_stall: true,
+    plant_bitflip: true
   });
 
   // Logs & Injected faults (feed collapsed by default to keep pane compact)
@@ -107,6 +108,9 @@ const ChaosPanel = () => {
 
     const handleChaosEvent = ({ timestamp, log }) => {
       setFaultEvents(prev => [...prev.slice(-100), { timestamp, log, id: Math.random() }]);
+      if (log) {
+        setLogs(prev => [...prev.slice(-400), { type: 'chaos', text: `[F-BB CHAOS] ${log}\n`, id: Math.random() }]);
+      }
     };
 
     socket.on('scenario:status', handleStatus);
@@ -163,7 +167,7 @@ const ChaosPanel = () => {
     const activeSeed = seed || '12345';
     const scn = scenarioName || 'active_scenario';
     const activeTargets = Object.entries(targets).filter(([, v]) => v).map(([k]) => k).join(',');
-    let cmd = `bin/fbb test ${scn} --chaos --seed=${activeSeed}`;
+    let cmd = `bin/fbb test ${scn} --chaos --seed=${activeSeed} --chaos-rate=${(rate / 100).toFixed(2)}`;
     if (activeTargets) cmd += ` --chaos-targets=${activeTargets}`;
     if (targets.axi_stall) {
       cmd += ` --stall-min=${stallMin} --stall-max=${stallMax}`;
@@ -591,7 +595,8 @@ const ChaosPanel = () => {
                   { key: 'uio', label: 'UIO (Timeout)' },
                   { key: 'can', label: 'CAN (Drop)' },
                   { key: 'cdma', label: 'CDMA (DecErr)' },
-                  { key: 'axi_stall', label: 'AXI (Stall/DRAM)' }
+                  { key: 'axi_stall', label: 'AXI (Stall/DRAM)' },
+                  { key: 'plant_bitflip', label: 'Plant I/O (Bit-Flip)' }
                 ].map(t => (
                   <label key={t.key} style={{
                     display: 'flex',

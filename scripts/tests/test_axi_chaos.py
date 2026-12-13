@@ -378,6 +378,99 @@ class TestAxiChaosEngine(unittest.TestCase):
             trace_chaos2 = [int(x) for x in res3.stdout.strip().split()]
             self.assertEqual(trace_chaos1, trace_chaos2, "Deterministic seed must reproduce 100% bit-exact timing trace")
 
+    def test_plant_bitflip_generation_and_determinism(self):
+        """Verify SimulatorGenerator emits FbbChaosPrng + Plant I/O bit-flip logic and executes deterministically."""
+        model = DTSParser.parse(self.dts_path)
+        gen = SimulatorGenerator()
+        code = gen.generate(model)
+
+        self.assertIn("struct FbbChaosPrng", code)
+        self.assertIn("maybe_inject_plant_bitflip", code)
+        self.assertIn("CHAOS_PLANT_BITFLIP", code)
+        self.assertIn('"plant_bitflip"', code)
+
+        # Extract generated FbbChaosPrng, AxiStallEngine, FbbPlantStep*, and FbbPlantBridge directly
+        start = code.index("struct AxiReadTx {")
+        end = code.index("VerilatedVcdC* volatile_trace = nullptr;")
+        extracted = code[start:end]
+
+        cpp_code = f"""
+        #include <iostream>
+        #include <cstdint>
+        #include <cstring>
+        #include <cstdlib>
+        #include <cstdio>
+        #include <ctime>
+        #include <cerrno>
+        #include <string>
+        #include <deque>
+        #include <unistd.h>
+        #include <sys/socket.h>
+        #include <sys/un.h>
+        #include "sim_traits.h"
+
+        #define SHM_BASE_ADDR 0x40000000U
+        struct VerilatedVcdC {{
+            void dump(uint64_t) {{}}
+        }};
+
+        {extracted}
+
+        int main() {{
+            FbbPlantBridge bridge;
+            FbbPlantStepResp resp;
+            std::memset(&resp, 0, sizeof(resp));
+            resp.magic = FBB_PLANT_MAGIC;
+            resp.version = FBB_PLANT_VERSION;
+            resp.in_words[4] = 0x11223344u;
+            resp.in_words[7] = 0x55667788u;
+            bridge.maybe_inject_plant_bitflip(resp);
+            std::cout << std::hex << resp.in_words[4] << " " << resp.in_words[7] << std::endl;
+            return 0;
+        }}
+        """
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src = os.path.join(tmpdir, "test_plant_bitflip.cpp")
+            bin_path = os.path.join(tmpdir, "test_plant_bitflip")
+            with open(src, "w") as f:
+                f.write(cpp_code)
+
+            inc_dir = os.path.join(PROJECT_ROOT, "src/include")
+            build_res = subprocess.run(
+                ["g++", "-std=c++17", f"-I{inc_dir}", src, "-o", bin_path],
+                capture_output=True, text=True
+            )
+            self.assertEqual(build_res.returncode, 0, f"Compilation failed: {build_res.stderr}")
+
+            # 1. Target excluded (i2c only) -> zero bit-flips
+            env_other = os.environ.copy()
+            env_other["FBB_CHAOS_MODE"] = "1"
+            env_other["FBB_CHAOS_SEED"] = "777"
+            env_other["FBB_CHAOS_RATE"] = "1.0"
+            env_other["FBB_CHAOS_TARGETS"] = "i2c"
+            r_other = subprocess.run([bin_path], capture_output=True, text=True, env=env_other)
+            self.assertEqual(r_other.returncode, 0)
+            self.assertEqual(r_other.stdout.strip(), "11223344 55667788")
+
+            # 2. Target plant_bitflip with rate=1.0 & seed=777 -> exactly 1 active word has 1 bit flipped
+            env_flip = env_other.copy()
+            env_flip["FBB_CHAOS_TARGETS"] = "plant_bitflip"
+            r_flip1 = subprocess.run([bin_path], capture_output=True, text=True, env=env_flip)
+            self.assertEqual(r_flip1.returncode, 0)
+            self.assertIn("[F-BB CHAOS] FbbPlantBridge Bit-Flip initialized", r_flip1.stdout)
+            flip_line1 = r_flip1.stdout.strip().splitlines()[-1]
+            w4, w7 = [int(x, 16) for x in flip_line1.split()]
+            diff4 = w4 ^ 0x11223344
+            diff7 = w7 ^ 0x55667788
+            total_flipped_bits = bin(diff4).count("1") + bin(diff7).count("1")
+            self.assertEqual(total_flipped_bits, 1, f"Expected exactly 1 bit flipped, got w4={hex(w4)} w7={hex(w7)}")
+
+            # 3. Exact same seed reproduces identical flip
+            r_flip2 = subprocess.run([bin_path], capture_output=True, text=True, env=env_flip)
+            self.assertEqual(r_flip2.returncode, 0)
+            self.assertEqual(flip_line1, r_flip2.stdout.strip().splitlines()[-1])
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -2202,7 +2202,7 @@ def main():
     parser_test.add_argument("--chaos", action="store_true", help="Enable automated chaos & fault injection engine")
     parser_test.add_argument("--seed", type=str, default=None, help="Deterministic 64-bit seed for chaos injection")
     parser_test.add_argument("--chaos-rate", type=str, default=None, help="Fault injection probability (0.0 - 1.0 or percentage)")
-    parser_test.add_argument("--chaos-targets", type=str, default=None, help="Target interfaces (i2c, spi, uio, can, cdma, axi_stall, all)")
+    parser_test.add_argument("--chaos-targets", type=str, default=None, help="Target interfaces (i2c, spi, uio, can, cdma, axi_stall, plant_bitflip, all)")
     parser_test.add_argument("--stall-min", type=int, default=None, help="Minimum AXI contention stall cycles (default: 8)")
     parser_test.add_argument("--stall-max", type=int, default=None, help="Maximum AXI contention stall cycles (default: 32)")
 

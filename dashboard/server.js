@@ -116,7 +116,7 @@ let currentChaosConfig = {
     rate: 0.20,
     stall_min: 8,
     stall_max: 32,
-    targets: { i2c: true, spi: true, uio: true, can: true, cdma: true, axi_stall: true }
+    targets: { i2c: true, spi: true, uio: true, can: true, cdma: true, axi_stall: true, plant_bitflip: true }
 };
 
 let lastChaosLogSize = 0;

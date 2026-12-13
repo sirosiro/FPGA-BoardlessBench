@@ -145,7 +145,7 @@
   2. **無効時の実質ゼロオーバーヘッド保証**:
      カオスモードが無効（`FBB_CHAOS_MODE=0` または未設定）の場合、チェック処理は単一の高速インライン条件分岐（`if (__builtin_expect(!g_chaos_enabled, 1)) return;`）のみとなり、通常のファームウェア実行に計測可能なオーバーヘッド・遅延を発生させない。
   3. **マルチプロトコル障害モデルの網羅**:
-     I2C（確率的 NACK / タイムアウト ETIMEDOUT）、SPI（データバッファのランダムビット反転）、UIO（割り込み待機タイムアウト）、CDMA（非アライメント DecErr 偽装）、SocketCAN（パケット無言ドロップ）をサポート。注入結果は `/tmp/fbb_chaos_injection.log` へ構造化ログとして即時記録。
+     I2C（確率的 NACK / タイムアウト ETIMEDOUT）、SPI（データバッファのランダムビット反転）、UIO（割り込み待機タイムアウト）、CDMA（非アライメント DecErr 偽装）、SocketCAN（パケット無言ドロップ）、AXI4 Master（バス競合・ランダムストール）、および Plant-in-the-Loop `FbbPlantBridge`（外部物理プラント入力バス `plant_in_bus` への決定論的 1bit 反転 `plant_bitflip`）をサポート。注入結果は `/tmp/fbb_chaos_injection.log` へ構造化ログとして即時記録。
   4. **Web ダッシュボード `ChaosPanel` と個別マルチコア・ライフサイクル制御**:
      ダッシュボードに `ChaosPanel` を追加し、Off / Random / Fixed モード切替、シード再生成（Reroll）、障害率（0.1%〜100%）スライダー、対象ペリフェラル選択、および CLI 再現コマンド（`fbb test <scenario> --chaos --seed ...`）のワンクリックコピー機能を提供。さらに、停止した特定コアのみを個別に起動・再試行できる選択的マルチコア・ライフサイクル管理 API（`/api/scenario/restart`）と、再起動・再接続時にもコンソール出力を失わない 64KB 永続 UART リングバッファ（`/tmp/fbb_uart.history`）を統合。
 * **設計根拠**:
