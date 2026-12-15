@@ -15,18 +15,19 @@
                                 "activeView": "registerMonitor",
                                 "id": "7"
                             },
-                            "size": 255
+                            "size": 309
                         },
                         {
                             "type": "leaf",
                             "data": {
                                 "views": [
-                                    "gpioPanel"
+                                    "gpioPanel",
+                                    "dtsVisualizer"
                                 ],
                                 "activeView": "gpioPanel",
                                 "id": "8"
                             },
-                            "size": 225
+                            "size": 461
                         },
                         {
                             "type": "leaf",
@@ -37,10 +38,10 @@
                                 "activeView": "registerTracer",
                                 "id": "9"
                             },
-                            "size": 441
+                            "size": 559
                         }
                     ],
-                    "size": 398
+                    "size": 400
                 },
                 {
                     "type": "branch",
@@ -49,12 +50,12 @@
                             "type": "leaf",
                             "data": {
                                 "views": [
-                                    "uartTerminal_serial"
+                                    "uartTerminal_lpuart1"
                                 ],
-                                "activeView": "uartTerminal_serial",
+                                "activeView": "uartTerminal_lpuart1",
                                 "id": "6"
                             },
-                            "size": 414
+                            "size": 664
                         },
                         {
                             "type": "leaf",
@@ -65,79 +66,102 @@
                                 "activeView": "hdmiOutput",
                                 "id": "10"
                             },
-                            "size": 507
+                            "size": 665
                         }
                     ],
-                    "size": 930
-                },
-                {
-                    "type": "leaf",
-                    "data": {
-                        "views": [
-                            "dtsVisualizer"
-                        ],
-                        "activeView": "dtsVisualizer",
-                        "id": "11"
-                    },
-                    "size": 374
+                    "size": 2000
                 }
             ],
-            "size": 921
+            "size": 1329
         },
-        "width": 1702,
-        "height": 921,
+        "width": 2400,
+        "height": 1329,
         "orientation": "HORIZONTAL"
     },
     "panels": {
-        "uartTerminal_serial": {
-            "id": "uartTerminal_serial",
+        "uartTerminal_lpuart1": {
+            "id": "uartTerminal_lpuart1",
             "contentComponent": "uartTerminal",
             "params": {
-                "deviceName": "serial",
+                "deviceName": "lpuart1",
                 "_componentName": "uartTerminal"
             },
-            "title": "UART: serial"
+            "title": "UART: lpuart1"
         },
         "registerMonitor": {
             "id": "registerMonitor",
             "contentComponent": "registerMonitor",
-            "title": "Registers",
             "params": {
                 "_componentName": "registerMonitor"
-            }
+            },
+            "title": "Registers"
         },
         "gpioPanel": {
             "id": "gpioPanel",
             "contentComponent": "gpioPanel",
-            "title": "GPIO / Pin Array",
             "params": {
                 "_componentName": "gpioPanel"
-            }
-        },
-        "registerTracer": {
-            "id": "registerTracer",
-            "contentComponent": "registerTracer",
-            "title": "Tracer",
-            "params": {
-                "_componentName": "registerTracer"
-            }
-        },
-        "hdmiOutput": {
-            "id": "hdmiOutput",
-            "contentComponent": "hdmiOutput",
-            "title": "HDMI Output Preview",
-            "params": {
-                "_componentName": "hdmiOutput"
-            }
+            },
+            "title": "GPIO / Pin Array"
         },
         "dtsVisualizer": {
             "id": "dtsVisualizer",
             "contentComponent": "dtsVisualizer",
-            "title": "DTS Visualizer & AI",
             "params": {
                 "_componentName": "dtsVisualizer"
-            }
+            },
+            "title": "DTS Visualizer & AI"
+        },
+        "registerTracer": {
+            "id": "registerTracer",
+            "contentComponent": "registerTracer",
+            "params": {
+                "_componentName": "registerTracer"
+            },
+            "title": "Tracer"
+        },
+        "hdmiOutput": {
+            "id": "hdmiOutput",
+            "contentComponent": "hdmiOutput",
+            "params": {
+                "_componentName": "hdmiOutput"
+            },
+            "title": "HDMI Output Preview"
         }
     },
-    "activeGroup": "8"
+    "activeGroup": "9",
+    "_fbb_pane_state": {
+        "tracer": {
+            "selectedGroup": "ALL",
+            "mode": "signed",
+            "timebaseSpan": "all"
+        },
+        "monitor": {
+            "expandedDevices": {},
+            "expandedGroups": {}
+        },
+        "hiddenTraceKeys": {},
+        "panes": {},
+        "chaos": {
+            "enabled": true,
+            "mode": "random",
+            "seed": "",
+            "rate": 0.2,
+            "stall_min": 8,
+            "stall_max": 32,
+            "plant_sync_mode": "realtime",
+            "targets": {
+                "i2c": true,
+                "spi": true,
+                "uio": true,
+                "can": true,
+                "cdma": true,
+                "axi_stall": true,
+                "plant_bitflip": true
+            }
+        },
+        "hdmi": {
+            "fps": 14
+        }
+    }
 }

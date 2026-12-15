@@ -138,6 +138,13 @@ export const DashboardProvider = ({ children }) => {
   const [uartLogs, setUartLogs] = useState({});
   const [uartSettings, setUartSettings] = useState({});
   const [hdmiFrame, setHdmiFrame] = useState(null);
+  const [hdmiFps, setHdmiFps] = useState(20);
+  const hdmiBlobUrlsRef = useRef([]);
+  const normalizeHdmiFps = (raw) => {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 20;
+    return Math.max(0, Math.min(30, Math.round(n)));
+  };
   const [displayFrame, setDisplayFrame] = useState(null);
   const [display7SegFrame, setDisplay7SegFrame] = useState(null);
   const [peripheralFrames, setPeripheralFrames] = useState({});
@@ -186,7 +193,33 @@ export const DashboardProvider = ({ children }) => {
       setMemoryError(data);
     });
 
-    socket.on('hdmi-frame', (data) => setHdmiFrame(data));
+    const handleHdmiFrame = (data) => {
+      if (!data) return;
+      if (typeof data === 'string') {
+        setHdmiFrame(data.startsWith('data:') || data.startsWith('blob:') ? data : `data:image/bmp;base64,${data}`);
+        return;
+      }
+      try {
+        const blob = new Blob([data], { type: 'image/bmp' });
+        const url = URL.createObjectURL(blob);
+        hdmiBlobUrlsRef.current.push(url);
+        while (hdmiBlobUrlsRef.current.length > 2) {
+          const oldUrl = hdmiBlobUrlsRef.current.shift();
+          URL.revokeObjectURL(oldUrl);
+        }
+        setHdmiFrame(url);
+      } catch (e) {
+        console.warn('[DashboardContext] Failed to decode binary HDMI frame:', e);
+      }
+    };
+    const handleHdmiConfig = (cfg) => {
+      if (cfg && cfg.fps !== undefined) {
+        const next = normalizeHdmiFps(cfg.fps);
+        setHdmiFps(next);
+      }
+    };
+    socket.on('hdmi-frame', handleHdmiFrame);
+    socket.on('hdmi:config', handleHdmiConfig);
     socket.on('display-frame', (data) => setDisplayFrame(data));
     socket.on('display-7seg-frame', (data) => setDisplay7SegFrame(data));
     socket.on('peripheral:frame', ({ name, data }) => {
@@ -223,7 +256,12 @@ export const DashboardProvider = ({ children }) => {
       socket.off('uart-init');
       socket.off('uart-settings');
       socket.off('memory-error');
-      socket.off('hdmi-frame');
+      socket.off('hdmi-frame', handleHdmiFrame);
+      socket.off('hdmi:config', handleHdmiConfig);
+      const urls = hdmiBlobUrlsRef.current;
+      while (urls.length > 0) {
+        URL.revokeObjectURL(urls.pop());
+      }
       socket.off('display-frame');
       socket.off('display-7seg-frame');
       socket.off('peripheral:frame');
@@ -268,6 +306,9 @@ export const DashboardProvider = ({ children }) => {
             const next = normalizeChaosConfig(DEFAULT_CHAOS_CONFIG, payload);
             chaosConfigRef.current = next;
             setChaosConfig(next);
+          } else if (type === 'SYNC_HDMI_FPS' && payload !== undefined) {
+            const next = normalizeHdmiFps(payload);
+            setHdmiFps(next);
           }
         };
       }
@@ -468,6 +509,25 @@ export const DashboardProvider = ({ children }) => {
     socket.emit('chaos:update_config', next);
   }, []);
 
+  const updateHdmiFps = useCallback((fps) => {
+    const next = normalizeHdmiFps(fps);
+    setHdmiFps(next);
+    try {
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        const ch = new BroadcastChannel('fbb_dashboard_sync');
+        ch.postMessage({ type: 'SYNC_HDMI_FPS', payload: next });
+        ch.close();
+      }
+    } catch { /* ignore BroadcastChannel errors */ }
+    socket.emit('hdmi:set_fps', { fps: next });
+    return next;
+  }, []);
+
+  const restoreHdmiFps = useCallback((fps) => {
+    if (fps === undefined || fps === null) return;
+    updateHdmiFps(fps);
+  }, [updateHdmiFps]);
+
   const isGpioDev = (d) => {
     if (!d) return false;
     if (d.type === 'gpio') return true;
@@ -506,6 +566,9 @@ export const DashboardProvider = ({ children }) => {
     handleSpiAdcInject,
     handleClearTrace,
     hdmiFrame,
+    hdmiFps,
+    updateHdmiFps,
+    restoreHdmiFps,
     displayFrame,
     display7SegFrame,
     peripheralFrames,
@@ -538,6 +601,9 @@ export const DashboardProvider = ({ children }) => {
     isTimeTravelActive,
     gpioDevices,
     hdmiFrame,
+    hdmiFps,
+    updateHdmiFps,
+    restoreHdmiFps,
     displayFrame,
     display7SegFrame,
     peripheralFrames,

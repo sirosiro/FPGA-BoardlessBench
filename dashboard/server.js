@@ -33,32 +33,73 @@ const MANIFEST_PATH = path.join(__dirname, 'data/board_manifest.json');
 let manifest = {};
 let shmBuffer = null;
 let hdmiWatcher = null;
-let detectedGhostOffsets = {};
+const DEFAULT_HDMI_FPS = 20;
+const MIN_HDMI_FPS = 0;
+const MAX_HDMI_FPS = 30;
+let hdmiTargetFps = DEFAULT_HDMI_FPS;
+let lastHdmiEmitAt = 0;
+let lastHdmiStatKey = '';
+let hdmiReadInFlight = false;
+
+function normalizeHdmiFps(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return DEFAULT_HDMI_FPS;
+    return Math.max(MIN_HDMI_FPS, Math.min(MAX_HDMI_FPS, Math.round(n)));
+}
 
 function setupHdmiWatcher() {
     if (hdmiWatcher) {
-        hdmiWatcher.close();
+        clearInterval(hdmiWatcher);
+        hdmiWatcher = null;
     }
+    lastHdmiStatKey = '';
+    if (hdmiTargetFps <= 0) {
+        return;
+    }
+
     const hdmiPath = manifest.hdmi_output_path || '/tmp/hdmi_output.bmp';
+    const minIntervalMs = Math.floor(1000 / hdmiTargetFps);
+    const pollIntervalMs = hdmiTargetFps >= 15
+        ? 16
+        : Math.max(20, Math.min(200, Math.floor(minIntervalMs / 3)));
 
-    hdmiWatcher = chokidar.watch(hdmiPath, {
-        persistent: true,
-        usePolling: true,
-        interval: 30
-    });
+    const pollHdmiFrame = () => {
+        if (hdmiTargetFps <= 0 || hdmiReadInFlight) return;
+        const now = Date.now();
+        const curMinIntervalMs = Math.floor(1000 / hdmiTargetFps);
+        const effectiveThreshold = Math.max(10, Math.floor(curMinIntervalMs * 0.85));
+        if (lastHdmiEmitAt > 0 && (now - lastHdmiEmitAt) < effectiveThreshold) {
+            return;
+        }
 
-    const sendHdmiFrame = () => {
-        fs.readFile(hdmiPath, (err, data) => {
-            if (!err) {
-                io.emit('hdmi-frame', data.toString('base64'));
+        hdmiReadInFlight = true;
+        fs.stat(hdmiPath, { bigint: true }, (statErr, st) => {
+            if (statErr || !st) {
+                hdmiReadInFlight = false;
+                return;
             }
+            const statKey = `${st.ino}:${st.mtimeNs}:${st.size}`;
+            if (statKey === lastHdmiStatKey) {
+                hdmiReadInFlight = false;
+                return;
+            }
+            fs.readFile(hdmiPath, (readErr, data) => {
+                hdmiReadInFlight = false;
+                if (!readErr && data && data.length > 0) {
+                    lastHdmiStatKey = statKey;
+                    lastHdmiEmitAt = Date.now();
+                    io.emit('hdmi-frame', data);
+                }
+            });
         });
     };
 
-    hdmiWatcher.on('add', sendHdmiFrame);
-    hdmiWatcher.on('change', sendHdmiFrame);
+    pollHdmiFrame();
+    hdmiWatcher = setInterval(pollHdmiFrame, pollIntervalMs);
 }
 
+
+let detectedGhostOffsets = {};
 
 // Register State Tracer 状態
 let traceHistory = [];
@@ -709,8 +750,10 @@ function loadManifest() {
             const newManifest = JSON.parse(data);
             const pathChanged = newManifest.hdmi_output_path !== manifest.hdmi_output_path;
             manifest = newManifest;
+            let hdmiFpsChanged = false;
             if (newManifest.scenario_dir && newManifest.scenario_dir !== lastLoadedChaosScenarioDir) {
                 lastLoadedChaosScenarioDir = newManifest.scenario_dir;
+                let nextHdmiFps = DEFAULT_HDMI_FPS;
                 try {
                     const { layoutPath } = resolveLayoutPath(null);
                     if (fs.existsSync(layoutPath)) {
@@ -718,10 +761,18 @@ function loadManifest() {
                         if (savedLayout && savedLayout._fbb_pane_state && savedLayout._fbb_pane_state.chaos) {
                             currentChaosConfig = mergeChaosConfig(currentChaosConfig, savedLayout._fbb_pane_state.chaos);
                         }
+                        if (savedLayout?._fbb_pane_state?.hdmi?.fps !== undefined) {
+                            nextHdmiFps = normalizeHdmiFps(savedLayout._fbb_pane_state.hdmi.fps);
+                        }
                     }
                 } catch (e) { }
+                if (nextHdmiFps !== hdmiTargetFps) {
+                    hdmiTargetFps = nextHdmiFps;
+                    hdmiFpsChanged = true;
+                    io.emit('hdmi:config', { fps: hdmiTargetFps });
+                }
             }
-            if (pathChanged) {
+            if (pathChanged || hdmiFpsChanged) {
                 setupHdmiWatcher();
             }
             return true;
@@ -1279,12 +1330,13 @@ io.on('connection', (socket) => {
         chaos: currentChaosConfig
     });
 
-    // Send initial HDMI frame if exists
+    // Send initial HDMI config & frame if exists
+    socket.emit('hdmi:config', { fps: hdmiTargetFps });
     const hdmiPath = manifest.hdmi_output_path || '/tmp/hdmi_output.bmp';
     if (fs.existsSync(hdmiPath)) {
         fs.readFile(hdmiPath, (err, data) => {
-            if (!err) {
-                socket.emit('hdmi-frame', data.toString('base64'));
+            if (!err && data && data.length > 0) {
+                socket.emit('hdmi-frame', data);
             }
         });
     }
@@ -1609,6 +1661,16 @@ io.on('connection', (socket) => {
         if (!quiet) {
             broadcastScenarioStatus();
         }
+    });
+
+    socket.on('hdmi:set_fps', (payload) => {
+        const nextFps = normalizeHdmiFps(payload?.fps);
+        if (nextFps !== hdmiTargetFps) {
+            hdmiTargetFps = nextFps;
+            lastHdmiEmitAt = 0;
+            setupHdmiWatcher();
+        }
+        io.emit('hdmi:config', { fps: hdmiTargetFps });
     });
 
     socket.on('amr:command', (cmd) => {
@@ -1983,6 +2045,15 @@ app.post('/api/layout', (req, res) => {
         fs.writeFileSync(layoutPath, JSON.stringify(req.body, null, 4), 'utf8');
         if ((!screen || screen === 'default' || screen === 'main') && req.body?._fbb_pane_state?.chaos) {
             currentChaosConfig = mergeChaosConfig(currentChaosConfig, req.body._fbb_pane_state.chaos);
+        }
+        if ((!screen || screen === 'default' || screen === 'main') && req.body?._fbb_pane_state?.hdmi?.fps !== undefined) {
+            const nextFps = normalizeHdmiFps(req.body._fbb_pane_state.hdmi.fps);
+            if (nextFps !== hdmiTargetFps) {
+                hdmiTargetFps = nextFps;
+                lastHdmiEmitAt = 0;
+                setupHdmiWatcher();
+            }
+            io.emit('hdmi:config', { fps: hdmiTargetFps });
         }
         console.log(`[Backend] Layout saved successfully to ${layoutPath}`);
         return res.json({ success: true, path: layoutPath, screen: screen || 'default' });

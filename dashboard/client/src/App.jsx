@@ -22,11 +22,13 @@ function DashboardInner() {
     hiddenTraceKeys, 
     pluginPaneStates,
     chaosConfig,
+    hdmiFps,
     setTracerState, 
     setMonitorState, 
     setHiddenTraceKeys,
     restorePluginPaneStates,
-    restoreChaosConfig
+    restoreChaosConfig,
+    restoreHdmiFps
   } = useDashboard();
   const apiRef = useRef(null);
   const [saveStatus, setSaveStatus] = useState('Save Layout');
@@ -49,12 +51,13 @@ function DashboardInner() {
         if (layoutData && Object.keys(layoutData).length > 0) {
           // Restore pane selection / display states if present
           if (layoutData._fbb_pane_state) {
-            const { tracer, monitor, hiddenTraceKeys: savedHidden, panes: savedPanes, chaos: savedChaos } = layoutData._fbb_pane_state;
+            const { tracer, monitor, hiddenTraceKeys: savedHidden, panes: savedPanes, chaos: savedChaos, hdmi: savedHdmi } = layoutData._fbb_pane_state;
             if (tracer) setTracerState(prev => ({ ...prev, ...tracer }));
             if (monitor) setMonitorState(prev => ({ ...prev, ...monitor }));
             if (savedHidden) setHiddenTraceKeys(savedHidden);
             restorePluginPaneStates(savedPanes || {});
             if (savedChaos) restoreChaosConfig(savedChaos);
+            if (savedHdmi && savedHdmi.fps !== undefined) restoreHdmiFps(savedHdmi.fps);
           } else {
             restorePluginPaneStates({});
           }
@@ -114,9 +117,12 @@ function DashboardInner() {
         if (layoutData?._fbb_pane_state?.chaos) {
           restoreChaosConfig(layoutData._fbb_pane_state.chaos);
         }
+        if (layoutData?._fbb_pane_state?.hdmi?.fps !== undefined) {
+          restoreHdmiFps(layoutData._fbb_pane_state.hdmi.fps);
+        }
       })
       .catch(() => {});
-  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates, restoreChaosConfig]);
+  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates, restoreChaosConfig, restoreHdmiFps]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -378,13 +384,14 @@ function DashboardInner() {
     if (!apiRef.current) return;
     const layoutData = apiRef.current.toJSON();
 
-    // Preserve Registers, Tracer, Chaos, and DPPA plugin display states
+    // Preserve Registers, Tracer, Chaos, HDMI, and DPPA plugin display states
     layoutData._fbb_pane_state = {
       tracer: tracerState,
       monitor: monitorState,
       hiddenTraceKeys: hiddenTraceKeys,
       panes: pluginPaneStates,
-      chaos: chaosConfig
+      chaos: chaosConfig,
+      hdmi: { fps: hdmiFps }
     };
 
     const layoutUrl = screenParam && screenParam !== 'main' && screenParam !== 'default'
