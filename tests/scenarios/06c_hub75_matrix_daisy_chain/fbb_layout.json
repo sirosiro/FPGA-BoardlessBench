@@ -32,31 +32,14 @@
                     "size": 506
                 },
                 {
-                    "type": "branch",
-                    "data": [
-                        {
-                            "type": "leaf",
-                            "data": {
-                                "views": [
-                                    "generic_peripheral_matrix_0"
-                                ],
-                                "activeView": "generic_peripheral_matrix_0",
-                                "id": "3"
-                            },
-                            "size": 780
-                        },
-                        {
-                            "type": "leaf",
-                            "data": {
-                                "views": [
-                                    "gpioPanel"
-                                ],
-                                "activeView": "gpioPanel",
-                                "id": "4"
-                            },
-                            "size": 186
-                        }
-                    ],
+                    "type": "leaf",
+                    "data": {
+                        "views": [
+                            "generic_peripheral_matrix_0"
+                        ],
+                        "activeView": "generic_peripheral_matrix_0",
+                        "id": "3"
+                    },
                     "size": 1075
                 }
             ],
@@ -123,14 +106,6 @@
                 "_componentName": "genericPeripheralPane"
             },
             "title": "HUB75 128x64 Dual-Panel Daisy-Chain Matrix"
-        },
-        "gpioPanel": {
-            "id": "gpioPanel",
-            "contentComponent": "gpioPanel",
-            "title": "GPIO / Pin Array",
-            "params": {
-                "_componentName": "gpioPanel"
-            }
         }
     },
     "activeGroup": "1"

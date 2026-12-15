@@ -2196,7 +2196,7 @@ def main():
     # 3. lab / start
     lab_epilog = """Examples:
   fbb lab 01                              Launch interactive lab for scenario matching '01'
-  fbb lab 10_st7789_spi                   Launch interactive lab for ST7789 display scenario
+  fbb lab 02d_oled_i2c                    Launch interactive lab for I2C OLED display scenario
   fbb lab ./plugins/<plugin>/scenario examples/demo.hex Launch with scenario-specific payload files/arguments
   fbb start 01                            Alias for 'fbb lab 01'
 """

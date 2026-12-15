@@ -38,9 +38,9 @@
                             "type": "leaf",
                             "data": {
                                 "views": [
-                                    "uartTerminal_default"
+                                    "uartTerminal_vfpga_uart"
                                 ],
-                                "activeView": "uartTerminal_default",
+                                "activeView": "uartTerminal_vfpga_uart",
                                 "id": "6"
                             },
                             "size": 477
@@ -83,14 +83,14 @@
                 "_componentName": "dtsVisualizer"
             }
         },
-        "uartTerminal_default": {
-            "id": "uartTerminal_default",
+        "uartTerminal_vfpga_uart": {
+            "id": "uartTerminal_vfpga_uart",
             "contentComponent": "uartTerminal",
             "params": {
-                "deviceName": "default",
+                "deviceName": "vfpga_uart",
                 "_componentName": "uartTerminal"
             },
-            "title": "UART Console"
+            "title": "UART: vfpga_uart"
         },
         "chaosEngine": {
             "id": "chaosEngine",
