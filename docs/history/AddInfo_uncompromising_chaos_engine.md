@@ -1,3 +1,12 @@
+> [!NOTE]
+> **【歴史的構想アーカイブ】**
+> 本ドキュメントは 2026年10月時点のカオス・障害注入機能に関する初期設計提案書（アーカイブ）です。記載されている **Track 1/2 の MMIO/RTL 直接ビット反転（`FBB_CHAOS_TARGET_SEU_MMIO`, `/tmp/fbb_chaos_ipc.sock`, `SEU_RTL`）、Stuck-At 固着、CRC 破損、WDT リセット拒否、`POST /api/chaos/inject`、ビット番号指定 UI 等は未実装構想** を含みます。
+> 現行で実装されているカオス障害注入仕様（`i2c`, `spi`, `uio`, `can`, `cdma`, `axi_stall`, `plant_bitflip`、`POST /api/chaos/config`、決定論的シード再現・Commit 同期）については、以下を参照してください：
+> - [ARCHITECTURE_MANIFEST.md](../../ARCHITECTURE_MANIFEST.md) (ADR #011 / #017 / #019)
+> - [dashboard/README.md](../../dashboard/README.md)
+> - [01d_chaos_fault_injection/README.md](../../tests/scenarios/01d_chaos_fault_injection/README.md)
+> - [01e_axi_contention_audio/README.md](../../tests/scenarios/01e_axi_contention_audio/README.md)
+
 # AddInfo: Uncompromising Chaos & Fault Injection Engine
 ## (妥協なきカオス＆フォールトインジェクション・エンジン 設計仕様書)
 

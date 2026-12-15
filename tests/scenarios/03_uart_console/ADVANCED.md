@@ -19,7 +19,7 @@ graph TD
 
     subgraph "Backend / Host OS"
         PTY["POSIX Pseudo Terminal (PTY /dev/pts/X)"]
-        TCP["TCP Server (Port 2000)"]
+        TCP["Python PTY Bridge (Port 2000) -> Dashboard Proxy (Port 3000)"]
     end
     
     App -->|"write() / read()"| TTY
@@ -45,6 +45,6 @@ uart2: serial@e0001000 {
 
 ---
 
-## 3. TCP ソケット（ポート2000）での外部接続
+## 3. TCP ソケット（ポート3000 / 2000）での外部接続
 
-F-BB では、UART ポートへの入出力を TCP ポート 2000 番へ中継しているため、ホスト PC から `nc localhost 2000` や `telnet localhost 2000` を実行することで、実機のシリアルケーブル（FTDI USB-UART 変換）を接続したのと全く同じ感覚で外部からシリアルターミナルを開くことができます。
+F-BB では、内部 Python PTY ブリッジ（ポート `2000`）を介して UART 入出力を転送し、さらに Web ダッシュボード（`dashboard/server.js`）が外部接続用 TCP プロキシ（ポート `3000`、履歴再生・ブラウザ画面エコー同期対応）を提供しています。ホスト PC から `nc localhost 3000` や `telnet localhost 3000`（または Python ブリッジ直結時は `2000`）を実行することで、実機のシリアルケーブル（FTDI USB-UART 変換）を接続したのと全く同じ感覚で外部からシリアルターミナルを開くことができます。

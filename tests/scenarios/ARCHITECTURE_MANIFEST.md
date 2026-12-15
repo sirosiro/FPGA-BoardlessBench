@@ -152,8 +152,11 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
   - **意図**: Aコア（Linux環境）アプリケーションにおける仮想SDカード（ブロックデバイス）マウントおよびファイルアクセス検証。
   - **役割**: システムコールフック（`mount`/`umount`）を用いた仮想SDの透過的リダイレクト、およびダッシュボード上でのマウント状態・ファイルツリー探索・Text/HEXプレビュー切り替え機能の検証。
 * **`20_dma_cdma`**
-  - **意図**: Zynq AXI CDMA (`xlnx,axi-cdma-1.00.a`) のエミュレーションとメモリ間高速転送・境界エラーの検証。
-  - **役割**: ホスト PC のメモリ帯域を活用した同期 `memcpy` 転送、アライメントエラー（`DMADecErr`）、バッファアンダーラン（Stale Data 残留）、オーバーラン（データ切捨て）の100%実機透過エミュレーション、および Web ダッシュボード（`GpioPanel` / `Register Monitor` / `UartConsole`）での対話テストと一括バッチ回帰テストの両立検証。
+  - **意図**: Zynq AXI CDMA (`xlnx,axi-cdma-1.00.a`) のエミュレーションとメモリ間高速転送・境界エラー・Simple-mode ハードウェア自動 DMA 転送＋完了 IRQ の検証。
+  - **役割**: ホスト PC メモリ帯域を活用した FW 同期転送、アライメントエラー（`DMADecErr`）、バッファアンダーラン（Stale Data 残留）、オーバーラン（データ切捨て）の検証（Test 1〜4）に加え、Verilator シミュレータ（`sim_main.cpp`）による Simple-mode ハードウェア `BTT` トリガー自動転送＋`IOC_IrqEn` `eventfd` 完了 IRQ 検証（Test 5）、および Web ダッシュボード（`GpioPanel` / `Register Monitor` / `UartConsole`）での対話テストと一括バッチ回帰テストの両立検証。
+* **`20b_mcore_cdma`**
+  - **意図**: AMP 構成において Mコア（RTOS/ベアメタル）から Zynq AXI CDMA IP をオフロード駆動する検証。
+  - **役割**: Aコアからの `remoteproc` ライフサイクル管理のもと、Mコアファームウェア（`mcore_cdma.c`）が `0x40002000` の CDMA レジスタを直接 MMIO 制御し、共有 DRAM メモリ間の DMA 転送・境界エラー検証（GPIO 対話およびバッチ回帰）を実行する。
 * **`21_can_socketcan_ecu`**
   - **意図**: 車載 ECU ゲートウェイおよび Linux 標準 SocketCAN (`AF_CAN`) API の完全透過エミュレーションと OBD-II / UDS 診断応答の検証。
   - **役割**: C-Shim における `socket(AF_CAN, SOCK_RAW, CAN_RAW)`, `bind()`, `setsockopt(CAN_RAW_FILTER)`, `ioctl(SIOCGIFINDEX)` のインターセプト、仲介デーモン不要のマルチキャスト通信、ロックフリー共有メモリリングバッファ、Web ダッシュボード CAN Bus Analyzer ペイン連携、および対話型 UART コンソールメニューと自動回帰テストの両立検証。
@@ -243,20 +246,20 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 
 #### 5.2 ペイン定義とパラメータの必須規約 (Mandatory `_componentName` & ID Invariants)
 - **`params._componentName` の必須付与**:
-  - Dockview のシリアライズデータ内の全パネルにおいて、`params` オブジェクトには必ず対応するペイン識別子 `_componentName`（例: `"tracerPanel"`, `"registerMonitor"`, `"dtsPanel"`, `"uartPanel"`, `"chaosPanel"` 等）を含めなければならない。
+  - Dockview のシリアライズデータ内の全パネルにおいて、`params` オブジェクトには必ず対応するペイン識別子 `_componentName`（例: `"registerTracer"`, `"registerMonitor"`, `"dtsVisualizer"`, `"uartTerminal"`, `"chaosEngine"` 等）を含めなければならない。
   - これは、Dockview の別ウィンドウ切り離し（`PopoutWindow.jsx`）、タブヘッダーアクション（`DockHeaderActions.jsx`）、および動的レイアウト復元時において、コンポーネントの実体を一意に特定・解決するために必須の契約である。
 - **標準ペイン ID 規則**:
-  - コアペイン: `registerMonitor`, `tracerPanel` (エイリアス: `tracer`), `dtsPanel`, `gpioPanel`, `chaosPanel`
-  - UART ペイン: `uart_<dts_node_name>` (例: `uart_vfpga_uart`)
+  - コアペイン（正規 ID）: `registerMonitor`, `registerTracer` (互換エイリアス: `tracerPanel`, `tracer`), `dtsVisualizer` (互換エイリアス: `dtsPanel`), `gpioPanel`, `chaosEngine` (互換エイリアス: `chaosPanel`), `canAnalyzer` (互換エイリアス: `canPanel`), `transactionLogger`, `genericPeripheralPane`, `sdCard`, `hdmiOutput`
+  - UART ペイン: `uartTerminal_<dts_node_name>` (例: `uartTerminal_vfpga_uart`, `multiInstance: true`, `params._componentName = "uartTerminal"`)
   - アドオン/外部ペイン: `plugin_<id>` または `panes/` で登録された正式な識別子
 
 #### 5.3 標準マルチペイン構成の推奨構成 (Standard Layout Configuration)
 組み込み検証シナリオにおける標準レイアウトは、以下の 4 分割構成を基本とする：
 1. **左ペイン (Left)**: `registerMonitor`（レジスタ R/W および Trace チェックボックス操作）
-2. **中央上ペイン (Center Top)**: `tracerPanel`（レジスタ値の時系列波形グラフ、微小変化トラッキング）
-3. **中央下ペイン (Center Bottom)**: `dtsPanel`（32-bit メモリマップ図 & AI Smart DTS Check）
-4. **右ペイン (Right)**: `uart_<node_name>`（シリアル対話コンソール）
-※ シナリオの特性に応じて `chaosPanel`、`canPanel`、または DPPA アドオンペインを適宜追加・配置する。
+2. **中央上ペイン (Center Top)**: `registerTracer`（レジスタ値の時系列波形グラフ、微小変化トラッキング）
+3. **中央下ペイン (Center Bottom)**: `dtsVisualizer`（32-bit メモリマップ図 & AI Smart DTS Check）
+4. **右ペイン (Right)**: `uartTerminal_<node_name>`（シリアル対話コンソール）
+※ シナリオの特性に応じて `chaosEngine`、`canAnalyzer`、または DPPA アドオンペインを適宜追加・配置する。
 
 #### 5.4 対症療法的マッピングの禁止とフェイルファースト (Strict Ban on Ad-Hoc Mapping)
 - ダッシュボード本体（`App.jsx` や `server.js`）に、特定シナリオのレイアウトのズレを吸収するための局所的な名前変換（例: `dev === 'vfpga_uart_1' ? 'vfpga_uart' : dev` 等）を書き込んではならない。

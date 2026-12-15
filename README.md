@@ -301,50 +301,60 @@ fbb test 01d_chaos_fault_injection --chaos --seed 12345 --chaos-rate 0.05
 fbb test 02_multi_i2c --chaos --chaos-targets i2c,spi
 fbb test 01e_axi_contention_audio --chaos --chaos-targets axi_stall --stall-min 8 --stall-max 32 --seed 12345
 
-# 4. フルスタック対話型Webラボ＆シミュレータ環境のワンショット起動 (別名: fbb start)
-fbb lab 01
-fbb lab 10_st7789_spi
+# 4. Plant-in-the-Loop 厳密ステップ同期モード (--plant-sync, --plant-sync-reg, --plant-start-gate)
+fbb test ./plugins/SpaceGuidance-FBB/scenario/01_asteroid_pipeline --plant-sync commit --plant-sync-reg STEP_COMMIT --plant-start-gate write
 
-# 5. ビルド成果物・共有メモリ・一時ファイルの一括削除
+# 5. フルスタック対話型Webラボ＆シミュレータ環境のワンショット起動 (別名: fbb start, 停止: fbb stop / fbb lab --stop)
+fbb lab 01
+fbb lab 02d_oled_i2c
+fbb stop
+
+# 6. ビルド成果物・共有メモリ・一時ファイルの一括削除
 fbb clean                               # プロジェクト全体のクリーンアップ
 fbb clean 01                            # 特定シナリオのクリーンアップ
 fbb clean --cleanall                    # 外部RTOSソースを含む完全クリーンアップ
 
-# 6. シナリオの 32-bit MMIO ベースアドレス・IRQ・レジスタ・I2C/SPIスレーブのツリー視覚化
+# 7. シナリオの 32-bit MMIO ベースアドレス・IRQ・レジスタ・I2C/SPIスレーブのツリー視覚化
 fbb inspect 01_standard_uio
 fbb inspect 02b_multi_spi
 
-# 7. 新しいテストシナリオの雛形（DTS / C / Verilog / CMake）を自動生成
+# 8. 新しいテストシナリオの雛形（DTS / GTR / C / Verilog / CMake）を自動生成
 fbb new my_custom_scenario --target zynq7000
+fbb new my_imx_scenario --target imx8mp
 
-# 8. 発見された PPA/DPPA プラグイン・UIペイン一覧の確認
+# 9. 発見された PPA/DPPA プラグイン・UIペイン一覧の確認
 fbb plugin list                         # コンパクト一覧表示（左側固定幅整列）
 fbb plugin list -v                      # 詳細表示（実配置パス、シンボリックリンク元、マニフェスト位置）
 
-# 9. プラグインの即時実行マニュアル（Quick-Run Card）と用例表示
+# 10. プラグインの即時実行マニュアル（Quick-Run Card）と用例表示
 fbb plugin man <プラグイン名>             # スクロール不要な1画面実行カードの表示（実パス自動補正）
 fbb plugin man <プラグイン名> --all       # README.md 全文をリッチ閲覧（glow 優先、less -R フォールバック）
 
-# 10. プラグイン仕様 (v1.0) の静的検証
+# 11. プラグイン仕様 (v1.0) の静的検証
 fbb plugin validate src/peripherals/official_plugins/solomon_ssd1306
 
-# 11. サードパーティ製 PPA プラグインの1コマンドインストール
+# 12. サードパーティ製 PPA プラグインの1コマンドインストール
 fbb plugin install https://github.com/vendor/fbb-plugin-st7789
 
-# 12. 独自開発・Git管理下のプラグインをローカルリンク（npm link ライクな開発者モード）
+# 13. 独自開発・Git管理下のプラグインをローカルリンク（npm link ライクな開発者モード）
 fbb plugin link /workspaces/my-custom-plugin    # ./plugins/ 配下にシンボリックリンク登録＆自動ビルド
 fbb plugin remove my-custom-plugin              # リンクのみ安全に解除（元作業ディレクトリは保護）
 
-# 13. 対話型 GDB デバッグ起動 (DTS駆動 GDB 拡張 fbb_gdb.py 自動ロード)
+# 14. 対話型 GDB デバッグ起動 (DTS/GTR駆動 GDB 拡張 fbb_gdb.py 自動ロード)
 fbb debug 01_standard_uio               # Debugビルド＆シミュレータ＆対話型GDB起動
+fbb debug 01b --no-build                # 既存ビルドを流用してデバッグ起動
+fbb debug 01b -c                        # クリーン後に再ビルド＆デバッグ起動
+fbb debug 01b --target-bin ./custom_app # 任意の実行バイナリを指定してデバッグ
 fbb debug 01b --server-only             # IDEデバッグ用シミュレーションサーバーのみ起動
 fbb debug --stop-server                 # バックグラウンドデバッグサーバーの停止
 fbb debug --status                      # 起動中のデバッグサーバー状態・PID表示
 
-# 14. 外部ハードウェア仕様（Verilog等）から config.dts / config.gtr を自動抽出・生成
+# 15. 外部ハードウェア仕様（Verilog等）から config.dts / config.gtr を自動抽出・生成
 fbb import my_rtl.v                                 # レジスタ空間を解析しテーブル表示
+fbb import my_rtl.v --table                         # レジスタ一覧テーブルを明示表示
 fbb import my_rtl.v -o tests/scenarios/my_scenario  # シナリオフォルダに config.dts と config.gtr を一括生成
 fbb import my_rtl.v --base-addr 0x43C00000          # ベースアドレスを指定して抽出・生成
+fbb import my_rtl.v --device-name my_ip             # デバイス名 / ノードラベルを指定して生成
 fbb import my_rtl.v --stdout                        # 生成された DTS/GTR を標準出力へダンプ
 ```
 
@@ -583,7 +593,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 
 基本的な考え方や各ファイルの役割については、[tests/README.md](tests/README.md) を参照してください。
 
-新しい機能をテストしたい場合は、`tests/scenarios/` 内に新しいディレクトリを作成し、`config.dts` と `main.c`（必要に応じて `vfpga_top.v`）を配置してください。`./tests/run_tests.sh` を実行すると、新しいシナリオが自動的に検出・実行されます。
+新しい機能をテストしたい場合は、`fbb new <scenario_name>`（または `tests/scenarios/` 内にディレクトリを作成）を実行し、`config.dts`、`config.gtr`、`CMakeLists.txt`、`run.sh`、`main.c`（必要に応じて `vfpga_top.v` / `rtl.f`）を配置してください。`fbb test` を実行すると全38シナリオ（`01`〜`23`, `P01`, `P02`, `S01`）が自動的に検出・実行されます（※`./tests/run_tests.sh` は `[0-9]*` シナリオを対象とします）。
 
 ## F-BBにおけるデバイスツリー（config.dts）とGTR（config.gtr）の立ち位置と仕様
 
@@ -626,7 +636,7 @@ my_sensor_plugin/
 ├── fbb-plugin.json      # プラグインマニフェスト（必須）
 ├── my_sensor.cpp        # C++ エミュレータソース（または my_sensor.py）
 ├── board.svg            # [任意] 基板ベクター外形図（ダッシュボード実寸表示用）
-└── pane/                # [任意] 専用の DPPA 動的ペイン
+└── panes/               # [任意] 専用の DPPA 動的ペイン（legacy 単一ペイン pane/ も互換サポート）
     └── MySensorPane.js
 ```
 
@@ -883,7 +893,7 @@ F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プ
 
 
 > **コード生成エンジンによる動的コード**
-> 上記の静的コードに加えて、GTR/DTSを読み込んだ際に Python スクリプトが、外部テンプレート `libfpgashim.c.template` を基にして **C言語 Shim (`libfpgashim.c` / 約2,830行)** を動的生成するほか、**C++ シミュレーションラッパー (`sim_main.cpp` / 約740〜860行)**、**Verilog スケルトン (`vfpga_top.v` / 約40行)**、**Rust PAC (`fbb_pac.rs` / 約80行)**、**GDB 拡張スクリプト (`fbb_gdb.py` / 約250行)** および **`.gdbinit`** などをビルド・デバッグ時に自動生成します。
+> 上記の静的コードに加えて、GTR/DTSを読み込んだ際に Python スクリプトが、外部テンプレート `libfpgashim.c.template` を基にして **C言語 Shim (`libfpgashim.c` / 約2,830行)** を動的生成するほか、**C++ シミュレーションラッパー (`sim_main.cpp` / 約1,050行)**、**Verilog スケルトン (`vfpga_top.v` / 約40行)**、**Rust PAC (`fbb_pac.rs` / 約80行)**、**GDB 拡張スクリプト (`fbb_gdb.py` / 約250行)** および **`.gdbinit`** などをビルド・デバッグ時に自動生成します。
 
 ### アーキテクチャにおける各言語の役割
 - **Verilog (RTL)**: テスト対象となるFPGA内の回路ロジック。
@@ -933,7 +943,7 @@ F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プ
 
 プロジェクトの設計思想や技術仕様の詳細については、以下のドキュメントを参照してください。
 
-- **[技術仕様書 (spec.md)](spec.md)**: 各コンポーネントの機能詳細とインターフェース定義。
+- **[機能一覧・ロードマップ (AddInfo_Roadmap.md)](./docs/architecture/AddInfo_Roadmap.md)**: ペリフェラル・バス・RTOS・デバッグ機能別の実装対応表と未対応機能の位置づけ（なお、開発初期 Phase 1 の仕様書は [spec_v1_initial.md](./docs/history/spec_v1_initial.md) にアーカイブしています）。
 - **[アーキテクチャ・マニフェスト](ARCHITECTURE_MANIFEST.md)**: プロジェクトの設計原則、主要な決定事項（ADR）、および構造的トレードオフ・非対象スコープ（Wall-clock time拘束、ARMメモリバリア規約、カーネル空間の除外等）の公式記録。
 - **[なぜ Zynq をリファレンスアーキテクチャに選んだのか](./docs/architecture/AddInfo_WhyZynq.md)**: 認知的アンカーとしての Zynq 選定理由と、NXP 等の他社 SoC・オリジナル仮想 SoC への汎用性解説。
 - **[なぜ F-BB は GTR を採用したのか](./docs/architecture/AddInfo_WhyGTR.md)**: 独自DTSの廃止理由、SystemRDL等の既存業界標準規格とのドメイン比較、およびDTS文法準拠による教育的純度・プロトタイピング速度のトレードオフ解説。

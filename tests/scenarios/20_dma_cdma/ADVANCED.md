@@ -6,7 +6,7 @@
 
 ## 1. AXI CDMA 転送パイプラインアーキテクチャ
 
-現在の [main.c](main.c#L49-L88)（`execute_cdma_transfer()`）では、`libfpgashim.so`（C-Shim）が `/dev/mem` への `open()` / `mmap()` を POSIX 共有メモリ（SHM）へリダイレクトし、アライメント検証・`memcpy`・`CDMASR` 更新を C コード側で直接実行した上で、最後に `CDMA_BTT_OFFSET`（`0x28`）を書き込む構成となっています（C-Shim による `BTT` 書込みフックや `CDMASR` ポーリングループはありません）。
+Test 1〜4 の [main.c](main.c#L50-L89)（`execute_cdma_transfer()`）では、`libfpgashim.so`（C-Shim）が `/dev/mem` への `open()` / `mmap()` を POSIX 共有メモリ（SHM）へリダイレクトし、アライメント検証・`memcpy`・`CDMASR` 更新・`CDMA_BTT_OFFSET`（`0x28`）書込みを同期検証しています。さらに Test 5 の [test_hw_cdma_auto_transfer_and_irq()](main.c#L238-L293) では、FW 側の `memcpy` を行わずに `/dev/uio0` 上の `CDMACR`（`IOC_IrqEn`）・`SA`・`DA`・`BTT` を設定することで、Verilator シミュレータ（`sim_main.cpp`）側の Simple-mode ハードウェア DMA 自動転送と完了 IRQ 通知・`CDMASR` bit 12 W1C クリアを結合検証しています。
 
 ```mermaid
 flowchart TD
@@ -46,16 +46,16 @@ flowchart TD
 | `0x20` | `DA` | R/W | 転送先デスティネーション物理アドレス (Destination Address: 32-bit) |
 | `0x28` | `BTT` | R/W | 転送バイト数 (Bytes to Transfer) |
 
-> ※ 実機 AXI CDMA 仕様では `CDMASR` のステータスビットは読み取り専用（または W1C）ですが、F-BB の [config.gtr](config.gtr#L9) では読み取り専用属性を省略しているため（[fbb_gdb.py](fbb_gdb.py#L50-L53) でも `RW` として定義）、[main.c](main.c#L51) から直接ステータス値を書き込んでエミュレーション状態を更新しています。
+> ※ 実機 AXI CDMA 仕様では `CDMASR` のステータスビットは読み取り専用（または W1C）ですが、F-BB の [config.gtr](config.gtr#L9) では Test 1〜4 の FW 側エミュレーションのために読み取り専用属性を省略しているため（生成される GDB 拡張 `fbb_gdb.py` でも `RW` として定義）、[main.c](main.c#L52) から直接ステータス値を書き込んで更新しています（Test 5 ではシミュレータ側が `CDMASR` bit 12 をセットし、FW 側から W1C でクリアします）。
 
 ---
 
 ## 3. エラー検出ロジック
 
 1. **DMADecErr (非アライメントエラー: Bit 6)**:
-   [main.c](main.c#L56-L59) にて `SA` または `DA` が 4 バイト境界（`sa % 4 != 0 || da % 4 != 0`）にない場合、転送を中止して `CDMASR` に `CDMASR_DMADEC_ERR`（Bit 6: `0x40`）をセットし、`CDMA_BTT_OFFSET` を書き込まずにリターンします（`test_alignment_error()` で検証）。
+   [main.c](main.c#L57-L60) にて `SA` または `DA` が 4 バイト境界（`sa % 4 != 0 || da % 4 != 0`）にない場合、転送を中止して `CDMASR` に `CDMASR_DMADEC_ERR`（Bit 6: `0x40`）をセットし、`CDMA_BTT_OFFSET` を書き込まずにリターンします（`test_alignment_error()` で検証）。
 2. **バッファオーバーラン (OVERRUN_ERR: Bit 5)**:
-   [main.c](main.c#L69-L72) にて `btt > alloc_size` の転送が要求された場合、`alloc_size` バイトのみコピーして超過分を切り捨て、`CDMASR` に `CDMASR_IDLE | CDMASR_OVERRUN_ERR`（`0x22`）をセットします。`test_overrun_truncation()`（[main.c](main.c#L207-L234)）では `alloc_size = 1024`（1KB）に対して `btt = 2048` を指定してこの動作を検証しています。
+   [main.c](main.c#L70-L73) にて `btt > alloc_size` の転送が要求された場合、`alloc_size` バイトのみコピーして超過分を切り捨て、`CDMASR` に `CDMASR_IDLE | CDMASR_OVERRUN_ERR`（`0x22`）をセットします。`test_overrun_truncation()`（[main.c](main.c#L207-L234)）では `alloc_size = 1024`（1KB）に対して `btt = 2048` を指定してこの動作を検証しています。
 
 ---
 

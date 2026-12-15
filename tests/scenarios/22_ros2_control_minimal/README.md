@@ -95,9 +95,11 @@ cd tests/scenarios/22_ros2_control_minimal
 実行後、ターミナル上に全 6 項目の `[ PASS ]` と `>>> ALL 6 CRITERIA PASSED! Scenario 22 Verification SUCCESS. <<<` が出力されます。
 
 ### ② 全体回帰テストでの一括実行
-F-BB の全 36 シナリオの一括回帰テストに含まれており、以下のコマンドでまとめて検証可能です：
+F-BB の全 38 シナリオの一括回帰テストに含まれており、以下のコマンドでまとめて検証可能です：
 
 ```bash
+fbb test
+# または
 ./tests/regression_test.py
 ```
 
@@ -105,7 +107,7 @@ F-BB の全 36 シナリオの一括回帰テストに含まれており、以�
 
 ## 6. UIO レジスタマップ仕様書 (`vfpga_robot_uio@40000000`)
 
-実機標準の Device Tree（`config.dts`）から自動生成される UIO レジスタマップです：
+実機標準の Device Tree（`config.dts`）および仮想レジスタ定義（`config.gtr`）から自動生成される UIO レジスタマップです：
 
 | オフセット | レジスタ名 | 属性 | ビット幅 | 詳細仕様 |
 | :---: | :--- | :---: | :---: | :--- |

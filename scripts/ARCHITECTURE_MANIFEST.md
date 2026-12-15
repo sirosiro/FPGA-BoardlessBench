@@ -41,7 +41,7 @@ DTS の論理構造を抽象化したデータモデル。
 `GeneratorOrchestrator` が `BoardModel` を各 `BaseGenerator` 実装へと配布し、一貫性のあるファイルセットを出力する。
 - **SystemConfigGenerator**: F-BBシステム構成ヘッダー (`vfpga_system_config.h`) を生成
 - **DeviceConfigGenerator**: シナリオ固有のデバイス定義ヘッダー (`vfpga_device_config.h`) を生成。`FBB_DEV_PATH_<NAME>` に加え、互換マクロ `FBB_DEV_PATH_<NAME>_0` を自動出力して既存ファームウェアとの後方互換性を保証する。
-- **ShimGenerator**: Shimライブラリ (`libfpgashim.c`) を生成。通常の UIO/GPIO/UART/I2C/SPI のラップ（C/C++・Rust・Python から言語非依存で `/dev/uio*` を透過マップする `mmap` / `mmap64` / `munmap` フック、`eventfd` 直接返却による `poll`/`select`/`epoll`・`O_NONBLOCK` 対応、`/sys/class/uio/*` sysfs リダイレクト、`/dev/gpiochip*` v1/v2 同期 `ioctl`、および `I2C_SLAVE`・半二重 SPI の `read`/`write` 透過中継を含む）、非対称マルチコア（AMP）開発用の **VirtIO/RPMsg 仮想デバイススタック**、および `xorshift128+` / SplitMix64 による**決定論的カオス障害注入エンジン**（I2C, SPI, UIO, CAN, CDMA への確率的障害注入と無効時ゼロオーバーヘッド動作）を自動生成する。
+- **ShimGenerator**: Shimライブラリ (`libfpgashim.c`) を生成。通常の UIO/GPIO/UART/I2C/SPI のラップ（C/C++・Rust・Python から言語非依存で `/dev/uio*` を透過マップする `mmap` / `mmap64` / `munmap` フック、`eventfd` 直接返却による `poll`/`select`/`epoll`・`O_NONBLOCK` 対応、`/sys/class/uio/*` sysfs リダイレクト、`/dev/gpiochip*` v1/v2 同期 `ioctl`、および `I2C_SLAVE`・半二重 SPI の `read`/`write` 透過中継を含む）、非対称マルチコア（AMP）開発用の **VirtIO/RPMsg 仮想デバイススタック**、および `xorshift128+` / SplitMix64 による**決定論的カオス障害注入エンジン**（I2C, SPI, UIO, CAN, CDMA, AXI Stall (`axi_stall`) への確率的障害・遅延注入と無効時ゼロオーバーヘッド動作）を自動生成する。
 - **RTLGenerator**: Verilog トップモジュール (`vfpga_top.v`) を生成
 - **SimulatorGenerator**: Verilator 用 C++ ラッパー (`sim_main.cpp`) を生成。共有メモリとRTLレジスタ間の同期（`: WO` 属性レジスタへの書込み検知・RTL 反映直後の自動ストローブクリアを含む）および DMA デバイスノード向け Simple モード自動 `memmove` 転送（`BTT` 書込みトリガー＋境界検証＋UIO 完了 IRQ 通知）を行うとともに、仮想IPI（`TRIG`）レジスタへの書き込み検知時にAコアへシグナル（`SIGUSR2`）を自動中継。また `has_mcore_irq_out<T>` SFINAE トレイトを介して RTL 側の `mcore_irq_out` 立ち上がりエッジを検知し、起動中の M コアプロセス（`remoteproc0/pid`）へ実機透過のハードウェア割り込みシグナル（`SIGUSR1`）をリレーする。さらに 118 ピン標準インターフェース（`l_pins_i` [117:0]）向けに C++17 SFINAE トレイト `has_l_pins_i<T>` を介した型安全な 4 ワード一括代入を生成し、AXI Master ポート（`m_axi_*`）を検知した場合、`AxiStallEngine` と C++17 SFINAE トレイト（`sim_traits.h`）を連携させ、サイクル精度でのバス競合・ランダムストール注入（Chaos Engine）をゼロオーバーヘッド・バイパス付きで自動生成する。加えて、Plant-in-the-Loop 標準ポート（`plant_pwm_o`, `plant_out_bus`, `plant_in_bus`）を SFINAE トレイトで検知した場合、汎用 UNIX ドメインソケット（`/tmp/fbb_plant_io.sock`）経由の同期を行う `FbbPlantBridge`（ADR #018）および、ステップ直後の即時 RTL→SHM フラッシュ・`FBB_PLANT_START_GATE`（`auto|write|off`）・汎用 `: WO` コミットストローブ同期（`fbb,plant-sync-reg` / `FBB_PLANT_SYNC_MODE=commit`、ADR #019）を自動生成する。
 - **ManifestGenerator**: Webダッシュボード用メタデータ (`board_manifest.json`) を生成
@@ -85,7 +85,10 @@ classDiagram
         <<interface>>
         +generate(model) String
     }
-    class ConfigGenerator {
+    class SystemConfigGenerator {
+        +generate(model) String
+    }
+    class DeviceConfigGenerator {
         +generate(model) String
     }
     class ShimGenerator {
@@ -109,7 +112,8 @@ classDiagram
     Device "1" *-- "*" Register
     GeneratorOrchestrator "1" o-- "1" BoardModel
     GeneratorOrchestrator "1" o-- "*" BaseGenerator
-    BaseGenerator <|-- ConfigGenerator
+    BaseGenerator <|-- SystemConfigGenerator
+    BaseGenerator <|-- DeviceConfigGenerator
     BaseGenerator <|-- ShimGenerator
     BaseGenerator <|-- RTLGenerator
     BaseGenerator <|-- SimulatorGenerator
@@ -120,13 +124,13 @@ classDiagram
 ## 5. 開発・修正プロトコル (Protocols)
 
 ### 5.1 変更の連鎖 (Chain of Change)
-1. **仕様変更**: 最初に `spec.md` または本マニフェストを更新し、設計を明確にする。
+1. **仕様変更**: 最初にルート `ARCHITECTURE_MANIFEST.md` または本マニフェストを更新し、設計を明確にする。
 2. **モデル更新**: 変更がデータ構造に関わる場合、`BoardModel` 階層を修正する。
 3. **ユニットテストの更新・実行**:
     - 変更内容をカバーするテストケースを `scripts/tests/` 配下のユニットテスト（`test_axi_chaos.py`, `test_v2gtr.py`, `test_dts_parser.py` 等）に追加する。
     - **義務**: `python3 -m unittest discover -s scripts/tests -v` を実行し、全てのテストがパスすることを確認しなければならない。
 4. **ロジック更新**: 対象の `Generator` クラスを修正する。
-5. **統合検証**: `run_tests.sh` を実行し、全シナリオ（01-07）の通過を確認する。
+5. **統合検証**: `fbb test`（または `tests/run_tests.sh`）を実行し、全テストシナリオの通過を確認する。
 
 ### 5.2 品質保証の義務 (Quality Assurance)
 - **テスト駆動の維持**: `gen_vfpga.py` への機能追加やバグ修正を行う際は、必ずそれに対応するユニットテストをセットで提供しなければならない。

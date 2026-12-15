@@ -49,21 +49,31 @@ classDiagram
         #onWrite(data) void
         #onRead(length) vector~uint8_t~
     }
+    class I2cSsd1306 {
+        #onWrite(data) void
+    }
+    class I2cHt16k33 {
+        #onWrite(data) void
+    }
     class SpiAdc {
         #onTransfer(tx_data) vector~uint8_t~
     }
-    class Hub75Matrix {
-        -grid_width_ : int
-        -grid_height_ : int
+    class SpiFlash {
         #onTransfer(tx_data) vector~uint8_t~
+    }
+    class Hub75Matrix {
+        <<Standalone SHM Daemon>>
+        +main(argc, argv) int
     }
     class UartLoopback {
         #onReceive(data) void
     }
 
     I2cSlave <|-- I2cEeprom : Inheritance
+    I2cSlave <|-- I2cSsd1306 : Inheritance
+    I2cSlave <|-- I2cHt16k33 : Inheritance
     SpiSlave <|-- SpiAdc : Inheritance
-    SpiSlave <|-- Hub75Matrix : Inheritance
+    SpiSlave <|-- SpiFlash : Inheritance
     UartDevice <|-- UartLoopback : Inheritance
 ```
 
@@ -106,8 +116,7 @@ classDiagram
 
 | 引数オプション | 必須 / 任意 | 既定値 | 説明 |
 | :--- | :--- | :--- | :--- |
-| `--socket <path>` | **必須** | - | 中継ソケットパス |
-| `--shm <name>` | 任意 | `fbb_oled_0` | フレームバッファ共有メモリ名 |
+| `--socket <path>` | **必須** | - | 中継ソケットパス（共有メモリ `/fbb_display_0` / 解像度 128x64 固定） |
 
 ### 2.3. 仮想HT16K33 7セグメントLEDエミュレータ (`fbb_i2c_ht16k33`)
 
@@ -115,8 +124,7 @@ classDiagram
 
 | 引数オプション | 必須 / 任意 | 既定値 | 説明 |
 | :--- | :--- | :--- | :--- |
-| `--socket <path>` | **必須** | - | 中継ソケットパス |
-| `--shm <name>` | 任意 | `fbb_display_7seg_0` | 7セグメントレジスタ共有メモリ名 |
+| `--socket <path>` | **必須** | - | 中継ソケットパス（共有メモリ `/fbb_display_7seg_0` 固定） |
 
 ### 2.4. 仮想MCP3208 12-bit SPI ADCエミュレータ (`fbb_spi_adc`)
 
@@ -125,7 +133,7 @@ classDiagram
 | 引数オプション | 必須 / 任意 | 既定値 | 説明 |
 | :--- | :--- | :--- | :--- |
 | `--socket <path>` | **必須** | - | 中継ソケットパス |
-| `--cs <num>` | 任意 | `0` | チップセレクト番号 |
+| `-i`, `--init-val <val>` | 任意 | - | ADC チャンネル初期値 |
 
 ### 2.5. 仮想W25Q128 SPI NOR Flashエミュレータ (`fbb_spi_flash`)
 
@@ -142,9 +150,9 @@ classDiagram
 
 | 引数オプション | 必須 / 任意 | 既定値 | 説明 |
 | :--- | :--- | :--- | :--- |
-| `--socket <path>` | **必須** | - | 中継ソケットパス |
-| `--shm <name>` | 任意 | `fbb_hub75_0` | RGB24 フレームバッファ共有メモリ名 |
-| `--grid <width> <height>` | 任意 | `64 64` | LED マトリクス格子解像度（例: `128 64`） |
+| `--shm <name>` | 任意 | `/dev/shm/fbb_hub75_0` | RGB24 フレームバッファ共有メモリパス |
+| `-w`, `--width <pixels>` | 任意 | `64` | LED マトリクス横幅（例: デイジーチェーン時は `128`） |
+| `-H`, `--height <pixels>` | 任意 | `64` | LED マトリクス縦幅 |
 
 ### 2.7. 仮想UARTループバックエミュレータ (`fbb_uart_loopback`)
 
@@ -245,7 +253,7 @@ C-Shim（`libfpgashim.so`）とペリフェラルデーモン（C++）間のソ�
    * **Write 操作 (`!(flags & 0x0001)`)**: ヘッダーに続き `len` バイトの書き込みペイロードを送信。
    * **Read 操作 (`flags & 0x0001`)**: スレーブデーモンから `len` バイトの応答データを受信。
 2. **SPI プロトコル (`/tmp/fbb_spi_b{bus}_c{cs}`)**:
-   * **リクエストヘッダー**: 4 バイト固定長 `[uint32_t len]`
+   * **リクエストヘッダー**: 2 バイト固定長 `[uint16_t len]`
    * **全二重転送**: クライアントから `len` バイトの MOSI データを送信し、直後にスレーブデーモンから `len` バイトの MISO データを同期受信。
 3. **UART プロトコル**:
-   * PTY（疑似端末）マスター/スレーブペアを生成し、スレーブパスを `/tmp/fbb_uart_pts_...` に公開して双方向ストリーム通信。
+   * PTY（疑似端末）マスター/スレーブペアを生成し、スレーブパスを `dashboard/data/vfpga_uart_<id>` に公開して双方向ストリーム通信。

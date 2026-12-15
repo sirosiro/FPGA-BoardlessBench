@@ -40,13 +40,13 @@
   - **内容:** ハードウェアの物理構成（ベースアドレス、バス構成、割込み、クロック等）は Linux カーネル完全準拠の純粋な `config.dts` のみを唯一の情報源とする。一方、仮想ハードウェアプロトタイピングのためのレジスタマップ定義は、DTS に独自属性を直書きせず `config.gtr` (General Tree Registers) としてノード参照結合（`&node { registers = ...; };`）により分離記述する。Shim（Cコード）、RTLスケルトン、GDB スクリプト等は `config.gtr`（またはフォールバックとして `config.dts`）から自動生成する。
   - **理由:** Linux デバイスツリーの標準規約に反する独自拡張（DTSへのレジスタ直書き等）を排除し、初学者が本物のLinuxカーネル開発に通用する正しい知識を身につけられるようにするとともに、実機 Linux 環境へ `config.dts` を無修正で 100% 透過移行可能にするため。
 - **原則 4: ビルド責務の分離 (Separation of Build Responsibilities)**
-  - **内容:** プロジェクトルートの `Makefile` は、FPGA-BoardlessBench (F-BB)自体の「コアコンポーネント（Shimや仮想ロジックエンジン本体）のコンパイル」のみに専念する。DTSからのコード自動生成や、シナリオ固有のFWコンパイル、テストの実行制御は `Makefile` に混ぜ込まず、`tests/run_tests.sh` 側に完全に委譲する。
-  - **理由:** 共通基盤であるシミュレータのビルドと、各テストシナリオのビルド・実行サイクルを明確に分離することで、インフラ設定の肥大化・複雑化を防ぐため。
+  - **内容:** プロジェクトルートの `CMakeLists.txt` は、FPGA-BoardlessBench (F-BB)自体の「コアコンポーネント（Shimや仮想ロジックエンジン本体）のコンパイル」および対象シナリオの統合ビルドに専念する。DTS/GTRからのコード自動生成は `scripts/gen_vfpga.py` へ、全テストシナリオの順次実行制御は `fbb test` / `tests/regression_test.py` / `tests/run_tests.sh` 側に委譲する。
+  - **理由:** 共通基盤であるシミュレータのビルドと、各テストシナリオの実行・検証サイクルを明確に分離することで、インフラ設定の肥大化・複雑化を防ぐため。
 - **原則 5: フェイルファーストとクリーンログの義務 (Fail-Fast and Clean Logs)**
   - **内容:** テストランナーやビルドスクリプトは、CコンパイラやVerilatorでエラーが発生した時点で即座に実行を停止（`exit 1`）しなければならない。「ビルドに失敗しているのに、古いバイナリを使ってテストが無理やり成功してしまう（False Positive）」状態を許容しない。また、学習者の混乱を防ぐため、コンパイラのWarning（警告）も極力ゼロに保つ。
   - **理由:** エラーの隠蔽による誤った学習やデバッグの長期化を防ぎ、学習者が自身のコードの問題点に即座に気づける健全なフィードバックループを維持するため。
 - **原則 6: シナリオの自律性と可搬性 (Scenario Autonomy & Portability)**
-  - **内容:** 各テストシナリオは、単体で「ビルド (`Makefile`)」「実行 (`run.sh`)」「解説 (`README.md`)」を完結させなければならない。また、ビルド環境は特定のOSやツールに依存させず、標準的な環境変数を尊重する。
+  - **内容:** 各テストシナリオは、単体で「ビルド (`CMakeLists.txt`)」「実行 (`run.sh`)」「解説 (`README.md`)」を完結させなければならない。また、ビルド環境は特定のOSやツールに依存させず、標準的な環境変数を尊重する。
   - **理由:** 学習者が特定の課題に集中して取り組めるようにするとともに、FPGA-BoardlessBench (F-BB) で作成したソースコード一式を、そのまま PetaLinux 等の実機プロジェクトへ移行可能にするため。
 - **原則 7: 学習者視点の徹底と内部ロジックの隠蔽 (Learner-Centric Purity)**
   - **内容:** `tests/`（およびその配下の `scenarios/`）ディレクトリには、学習の対象となるファイル（`config.dts`, `vfpga_top.v`, `main.c` 等）のみを配置し、FPGA-BoardlessBench (F-BB)特有の内部事情に関するファイル（例：シミュレータのC++ドライバなど）は絶対に配置しない。内部ロジックは `src/` や `scripts/` で隠蔽、または自動生成によって解決する。
@@ -58,7 +58,7 @@
 
 > [!NOTE]
 > **【設計決定（ADR）の参照と位置づけ】**
-> 本節では、上記の「核となる原則」を具現化する過程で下された、特に重要な設計合意（ADR #004〜#018）を抜粋して記録しています。
+> 本節では、上記の「核となる原則」を具現化する過程で下された、特に重要な設計合意（ADR #004〜#019）を抜粋して記録しています。
 > 各決定は、F-BBの進化に伴う技術的課題の解決策と将来への影響を明確に定義したものです。過去のすべての詳細な意思決定履歴や議論の推移については、**[AddInfo_history.md](./docs/architecture/AddInfo_history.md)** を参照してください。
 
 #### **ADR #004: マジックナンバーによる暫定ルーティングから、型安全な構造体コンテキスト管理（`FbbDeviceContext`）への移行**
@@ -147,7 +147,7 @@
   3. **マルチプロトコル障害モデルの網羅**:
      I2C（確率的 NACK / タイムアウト ETIMEDOUT）、SPI（データバッファのランダムビット反転）、UIO（割り込み待機タイムアウト）、CDMA（非アライメント DecErr 偽装）、SocketCAN（パケット無言ドロップ）、AXI4 Master（バス競合・ランダムストール）、および Plant-in-the-Loop `FbbPlantBridge`（外部物理プラント入力バス `plant_in_bus` への決定論的 1bit 反転 `plant_bitflip`）をサポート。注入結果は `/tmp/fbb_chaos_injection.log` へ構造化ログとして即時記録。
   4. **Web ダッシュボード `ChaosPanel` と個別マルチコア・ライフサイクル制御**:
-     ダッシュボードに `ChaosPanel` を追加し、Off / Random / Fixed モード切替、シード再生成（Reroll）、障害率（0.1%〜100%）スライダー、対象ペリフェラル選択、および CLI 再現コマンド（`fbb test <scenario> --chaos --seed ...`）のワンクリックコピー機能を提供。さらに、停止した特定コアのみを個別に起動・再試行できる選択的マルチコア・ライフサイクル管理 API（`/api/scenario/restart`）と、再起動・再接続時にもコンソール出力を失わない 64KB 永続 UART リングバッファ（`/tmp/fbb_uart.history`）を統合。
+     ダッシュボードに `ChaosPanel` を追加し、Off / Random / Fixed モード切替、シード再生成（Reroll）、障害率（0.1%〜100%）スライダー、対象ペリフェラル選択、および CLI 再現コマンド（`fbb test <scenario> --chaos --seed ...`）のワンクリックコピー機能を提供。さらに、停止した特定コアのみを個別に起動・再試行できる選択的マルチコア・ライフサイクル管理 API（`/api/scenario/restart`）と、再起動・再接続時にもコンソール出力を失わない 64KB メモリ内 UART リングバッファ（`vlogic_controller.py` 内 `history_buffer` および `server.js` 内 `uartLogs` 5000文字キャッシュ）を統合。
 * **設計根拠**:
   ハードウェア異常系テストを「手作業の物理ショート」や「再現困難な偶発障害」から解放し、CI/CD やローカル開発において 1行のコマンドとシード値だけで誰でも即座に異常系・自己復旧シーケンスを100%再現・検証できるテスト基盤を実現するため。
 
@@ -184,7 +184,7 @@
   2. **パーサーの後方互換性とフォールバック**:
      `scripts/vfpga/parser.py` において `/include/` および `#include` 構文の再帰的展開と `&label` ノード参照マージ（ノード名フォールバックを含む）をサポート。テストランナーおよび CLI（`bin/fbb`）は `config.gtr` を最優先で探索し、存在しない場合は既存の `config.dts` へ透過的にフォールバック。
   3. **エコシステム全体への一括展開**:
-     F-BB コア（36 シナリオ）、`RetroCoreTracer-FBB`、`SpaceGuidance-FBB` の全プロジェクトにおいて、一貫して `config.dts` と `config.gtr` の分離を完了。
+     F-BB コア（現行 38 シナリオ：うちレジスタ定義を持つ 31 シナリオを `config.gtr` 分離、残り 7 シナリオは純粋な `config.dts` のみ）、`RetroCoreTracer-FBB`、`SpaceGuidance-FBB` の全プロジェクトにおいて、一貫して `config.dts` と `config.gtr` の分離を推進・適用。
 * **設計根拠**:
   初学者がプロフェッショナルな組み込み Linux 開発への第一歩を踏み出す際、誤ったアンチパターンを植え付けることなく、Linux 標準の正しいデバイスツリーを体得させると同時に、F-BB の強みであるアジャイルな仮想ハードウェアプロトタイピングの利便性を完璧に両立させるための最重要の倫理的・技術的決定です。
 
@@ -273,14 +273,14 @@ graph TD
         Path_MEM["Physical Address Map<br/>MAP_FIXED /dev/mem"]
         Path_Sock["UNIX Domain Sockets<br/>/tmp/fbb_spi_*, /tmp/fbb_i2c_*"]
         Path_PTY["PTY Pseudo Terminal<br/>UART Echo Bridge"]
-        Path_Remoteproc["remoteproc Virtual Sysfs<br/>/sys/class/remoteproc/"]
+        Path_Remoteproc["remoteproc Virtual Sysfs<br/>/tmp/fbb/sys/class/remoteproc/remoteproc0/"]
         Path_Symlink["Symbolic Links<br/>Virtual SD Mount Redirect"]
     end
  
     %% 4. Control & IPC Layer
     subgraph Control_Layer["Layer 4 Orchestration and IPC - Python Backend"]
-        SHM_UIO["UIO/GPIO Reg Shared Memory<br/>/tmp/uio, /tmp/gpio"]
-        Controller["vlogic_controller.py<br/>remoteproc Monitor, Process Lifecycle Manager"]
+        SHM_UIO["UIO/GPIO Reg Shared Memory<br/>/tmp/<board_name> (既定 /tmp/vfpga_reg)"]
+        Controller["vlogic_controller.py<br/>remoteproc Monitor, Process Lifecycle Manager, UART Bridge"]
         SD_Dir["Host SD Directory<br/>tests/scenarios/*/sd_card"]
     end
  
@@ -291,6 +291,8 @@ graph TD
         V_SPI_ADC["fbb_spi_adc"]
         V_UART["fbb_uart_loopback"]
         V_OLED["fbb_i2c_oled"]
+        V_7SEG["fbb_i2c_ht16k33"]
+        V_HUB75["fbb_hub75_matrix"]
     end
  
     %% 6. RTL Sim Layer
@@ -301,8 +303,8 @@ graph TD
  
     %% 7. Web Dashboard Layer
     subgraph Web_Layer["Layer 7 Visual Diagnostic UI - Web Dashboard"]
-        WebServer["dashboard/server.js Node.js Express Socket.io"]
-        ReactUI["Vite + React 19 Frontend<br/>Register Monitor, Tracer, SPI ADC Panel, HDMI Viewer, SD Explorer"]
+        WebServer["dashboard/server.js Node.js Express Socket.io & UART Proxy (Ports 3000+)"]
+        ReactUI["Vite + React 19 Frontend<br/>Register Monitor, Tracer, GenericPeripheralPane, HDMI Viewer, SD Explorer"]
     end
  
     %% Data/Control Flows
@@ -320,12 +322,16 @@ graph TD
     Path_Sock --> V_SPI_Flash
     Path_Sock --> V_SPI_ADC
     Path_Sock --> V_OLED
+    Path_Sock --> V_7SEG
+    Path_Sock --> V_HUB75
     Path_PTY --> V_UART
+    Path_PTY -->|UART PTY <-> TCP 2000+| Controller
     Path_Remoteproc --> Controller
     Path_Symlink -->|Symlink Redirect| SD_Dir
  
-    V_SPI_ADC ---|SHM /spi_adc| WebServer
-    V_OLED -->|SHM /fbb_display_0| WebServer
+    V_OLED -->|SHM /dev/shm/fbb_display_0| WebServer
+    V_7SEG -->|SHM /dev/shm/fbb_display_7seg_0| WebServer
+    V_HUB75 -->|SHM /dev/shm/fbb_hub75_0| WebServer
     SD_Dir -->|Read/Dump Files| WebServer
  
     SHM_UIO ---|Sync Regs/Clocks| Sim_Main
@@ -336,10 +342,12 @@ graph TD
     Controller -.->|Launch & Monitor| V_SPI_ADC
     Controller -.->|Launch & Monitor| V_UART
     Controller -.->|Launch & Monitor| V_OLED
+    Controller -.->|Launch & Monitor| V_7SEG
+    Controller -.->|Launch & Monitor| V_HUB75
  
     SHM_UIO -.->|Read Sync| WebServer
-    WebServer ---|WebSocket| ReactUI
-    V_UART ---|TCP Proxy Port 3000/3001| ReactUI
+    Controller -->|TCP 2000+ / Replay| WebServer
+    WebServer ---|WebSocket / TCP Proxy 3000+| ReactUI
 ```
 
 #### **Layer 1: FW & Application Layer**
@@ -408,8 +416,7 @@ sequenceDiagram
     Shim-->>FW: Return success
 ```
 
-### 5. 既知の未解決課題と保留事項 (Known Open Issues)
-<!-- Issue: 割り込み(IRQ)の擬似通知, Status: 保留, Rationale: シグナルを用いるか、仮想fdへの書き込みを用いるか、性能評価後に決定する。 -->
+### 5. 既知の課題と技術的限界 (Known Constraints)
 <!-- Issue: 分散コンポーネントにおける自律的ライフサイクル管理, Status: 進行中 (暫定対処済), Rationale: 各コンポーネントが自身の所有しないリソース（例：Shim生成のUARTマップ）をクリーンアップしていたことによる競合。将来的には、start_lab.shによる中央集権的クリーンアップを廃止し、環境変数(VFPGA_CLEAN_BOOT等)を介した、各コンポーネントによる「自己所有リソースの自律的初期化」パターンへ移行すべきである。 -->
 
 ### 6. 予測される限界値

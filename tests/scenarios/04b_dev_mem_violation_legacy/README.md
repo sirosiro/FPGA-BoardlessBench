@@ -4,7 +4,7 @@
 
 特にレガシーなC言語コードで直接レジスタ操作を行う組み込み開発エンジニア向けに、実機やシミュレータ側を変更することなく確実にメモリ安全性を検証するデバッグアプローチを明示します。
 
-![Fpga-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) Guard Page & ASan Dashboard](assets/dashboard.gif)
 
 ---
 
@@ -16,13 +16,13 @@
 * **概要**: メモリマップされた仮想FPGAレジスタ領域（サイズ：4096バイト）の直後に、OSの機能を用いてアクセス権限のない領域（`PROT_NONE`）を隣接させて配置します。
 * **仕組み**: ファームウェアが領域サイズを超えた番地（`virt_base + 4096`）へ直接書き込みを試みると、CPUのMMU（Memory Management Unit）がアクセス保護違反（ページ保護違反）を検知し、OSを介して `SIGSEGV`（セグメンテーションフォールト）を発生させます。これを C-Shim レイヤが安全にインターセプトします。
 * **特徴**: **ファームウェアソースコードのコンパイルオプション変更が不要**で、レガシーな物理アドレスポインタ直接参照コードを無修正のままトラップできます。
-* **詳細な解説**: [Guard Pageのハードウェア・エミュレーション](file:///workspaces/FPGA-BoardlessBench/docs/architecture/AddInfo_GuardPage.md)
+* **詳細な解説**: [Guard Pageのハードウェア・エミュレーション](../../../docs/architecture/AddInfo_GuardPage.md)
 
 ### 2. AddressSanitizer（ASan）による検出
 * **概要**: GCC/Clangコンパイラがビルド時にコードへ埋め込むメモリエラー検出器です。
 * **仕組み**: ヒープ領域にメモリを確保する際、その周辺にアクセス禁止の「レッドゾーン（Redzone）」を自動構成し、境界外アクセスが行われた瞬間を瞬時に検知します。
 * **特徴**: コンパイルオプション `-fsanitize=address` を有効にする必要がありますが、ヒープオーバーフロー（`malloc` した領域の境界外書き込み）や解放後参照（Use-after-free）など、動的メモリのバグを極めて正確に検知できます。
-* **詳細な解説**: [AddressSanitizer（ASan）によるメモリ安全性強化](file:///workspaces/FPGA-BoardlessBench/docs/architecture/AddInfo_ASan.md)
+* **詳細な解説**: [AddressSanitizer（ASan）によるメモリ安全性強化](../../../docs/architecture/AddInfo_ASan.md)
 
 ---
 

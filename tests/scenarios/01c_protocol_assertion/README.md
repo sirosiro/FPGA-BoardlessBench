@@ -4,7 +4,7 @@
 
 このシナリオでは、ルール違反（プロトコル違反）のアクセスを自動的に検知して警告を出してくれる**「プロトコル・アサーション」**の仕組みを体験します。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) Protocol Assertion Dashboard](assets/dashboard.gif)
 
 ---
 

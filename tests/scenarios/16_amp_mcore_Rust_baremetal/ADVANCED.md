@@ -36,4 +36,4 @@ let dp = fbb_pac::Peripherals::take().unwrap();
 dp.vfpga.cmd.write(0x1);
 let status = dp.vfpga.status.read();
 ```
-DTS から自動生成された `fbb_pac.rs` により、アドレスの直打ちやポインタ演算ミスをコンパイル時に完全に排除します。
+GTR/DTS（`config.gtr` / `config.dts`）から自動生成された `fbb_pac.rs` により、アドレスの直打ちやポインタ演算ミスをコンパイル時に完全に排除します。

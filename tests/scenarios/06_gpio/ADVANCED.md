@@ -45,7 +45,7 @@ graph TD
 
 ---
 
-## 2. レジスタ仕様 (`config.dts`)
+## 2. レジスタ仕様 (`config.gtr` / `config.dts`)
 
 ```text
 ベースアドレス : 0x41200000 (サイズ: 4KB)

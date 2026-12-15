@@ -1,3 +1,11 @@
+> [!NOTE]
+> **【歴史的構想アーカイブ】**
+> 本ドキュメントは Remoteproc 連動型自動 `mmap` インジェクションの方式検討（アプローチ A `fbb_crt0.o` / B `LD_PRELOAD` / C `#ifdef` の比較提案書）を記録したアーカイブです。
+> 実際の現行実装では **アプローチ B（`LD_PRELOAD=libfpgashim.so` ＋ `FBB_MCORE=1` ＋ `MAP_FIXED_NOREPLACE` / `MAP_FIXED` フォールバック）** が採用され、仮想 Sysfs は `/tmp/fbb/sys/class/remoteproc/remoteproc0/` 配下の通常ファイル、Mコアへのマッピング対象は `uio`/`gpio`/`dma` ルートとして実装されています。
+> 現行仕様の解説は以下を参照してください：
+> - [RTOS/ベアメタルFWエミュレーション (AddInfo_RTOS.md)](../architecture/AddInfo_RTOS.md)
+> - [MAP_FIXED_NOREPLACE の仕組み (AddInfo_MAP_FIXED_NOREPLACE.md)](../architecture/AddInfo_MAP_FIXED_NOREPLACE.md)
+
 # ARCHITECTURE SPECIFICATION: Remoteproc-Driven Automated Memory Mapping
 **Status:** IMPLEMENTED  
 **Release Version:** v3.0  

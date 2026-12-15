@@ -9,11 +9,11 @@
 | ディレクトリ | 役割 | 主なファイル | 生成種別 |
 | :--- | :--- | :--- | :---: |
 | **controller** | バックエンド管理 | `vlogic_controller.py` | 手書き |
-| **peripherals** | ペリフェラル SDK & 公式プラグイン | `sdk/`, `official_plugins/` | 手書き |
+| **peripherals** | ペリフェラル共通基盤 & 公式プラグイン | `common/`, `official_plugins/` | 手書き |
 | **shim** | システムコール横取り | `libfpgashim.c` | **自動生成** |
 | **sim** | Verilator実行環境 | `sim_main.cpp` | **自動生成** |
 | **rtl** | 回路ロジック (Verilog) | `vfpga_top.v` | **自動生成** / 手書き |
-| **include** | 共有システムヘッダー | `vfpga_system_config.h` | **自動生成** |
+| **include** | 共有システムヘッダー & 特性定義 | `vfpga_system_config.h`, `sim_traits.h` | **自動生成** / 手書き |
 
 ---
 
@@ -22,13 +22,13 @@
 ### 1. controller (Python)
 - **vlogic_controller.py**: プロジェクトの中核。共有メモリの初期化、RTLシミュレータの起動監視、UARTブリッジの管理、仮想 remoteproc インターフェースの自動監視に加え、**PPA (Peripheral Plugin Architecture) に基づくサードパーティ・プラグイン動的検出・自動起動エンジン（5 段階の探索パス）**および DTS 仮想ブレッドボード配線の動的アサインを行います。
 
-### 2. peripherals (SDK & Official Plugins)
-- **sdk/**: メーカーや外部開発者が自社デバイスに対応した F-BB 仮想モデルを独立リポジトリとして作成・パッケージ化するための単体配布可能な C++/Python 用 SDK です。
-- **official_plugins/**: Microchip AT24C02C, Winbond W25Q128, MCP3208, Solomon SSD1306, UART Loopback 等、F-BB 公式で保守する標準プラグイン群です。各プラグイン内に標準マニフェスト (`fbb-plugin.json`) とノード定義 (`.dtsi`) を所有しています。
+### 2. peripherals (Common Base & Official Plugins)
+- **common/**: メーカーや外部開発者が自社デバイスに対応した F-BB 仮想モデルを独立リポジトリとして作成・パッケージ化するための共通基底クラス（`I2cSlave`, `SpiSlave`, `UartDevice`）および統一 CLI パーサー（`cli_helper.hpp`）です。
+- **official_plugins/**: Microchip AT24C02C, Winbond W25Q128, MCP3208, Solomon SSD1306, HT16K33 7seg, HUB75 LED Matrix, UART Loopback 等、F-BB 公式で保守する標準プラグイン群です。各プラグイン内に標準マニフェスト (`fbb-plugin.json`) とノード定義 (`.dtsi`) を所有しています。
 
 ### 3. shim (C)
-- **libfpgashim.c**: アプリケーションの `open`, `mmap`, `ioctl` をフックして共有メモリにリダイレクトします。また、仮想 remoteproc API (`/sys/class/remoteproc/...`) やファームウェアロードパス (`/lib/firmware/...`) へのアクセスを `/tmp/fbb/` 以下に透過的にリダイレクトします。
-- **注意**: このファイルはビルド時に `gen_vfpga.py` によって上書きされるため、直接編集しないでください。
+- **libfpgashim.c**: アプリケーションの `open`, `mmap` / `mmap64`, `ioctl`, `read`/`write`, `poll`/`select`/`epoll`, SocketCAN (`AF_CAN`), `/dev/gpiochip*` v1/v2, `mount`/`umount` 等をフックして共有メモリや仮想デバイスへ透過ルーティングし、決定論的カオス・遅延注入（`axi_stall` 等）を実行します。また、仮想 remoteproc API (`/sys/class/remoteproc/...`) やファームウェアロードパス (`/lib/firmware/...`) へのアクセスを `/tmp/fbb/` 以下にリダイレクトします。
+- **注意**: このファイルはビルド時に `scripts/vfpga/` パッケージ（`scripts/gen_vfpga.py`）によって `libfpgashim.c.template` から自動生成・上書きされるため、直接編集しないでください。
 
 ### 4. sim (C++)
 - **sim_main.cpp**: Verilator でコンパイルされた回路を駆動するブリッジエンジンです。
@@ -39,8 +39,9 @@
 - **標準インターフェース**: 118 ピンの標準 IO (`l_pins_i/o/t`) を備えたスケルトンとして自動生成されます。
 - **柔軟な配置**: 各シナリオディレクトリに同名のファイルがある場合はそれが優先的に使用され、存在しない場合は DTS に基づく汎用スケルトンが自動配置されます。
 
-### 6. include (C)
+### 6. include (C / C++)
 - **vfpga_system_config.h**: F-BBシステムシミュレーション層（C-Shimおよびシミュレータ）で使用する共有メモリやレジスタサイズ、ソケットなどの共通定義が含まれます（シナリオ固有のデバイスパス定義は、各シナリオディレクトリ配下の `vfpga_device_config.h` に分離生成されます）。
+- **sim_traits.h**: 118 ピン標準 IO（`l_pins_i`）、AXI4 マスター、Plant-in-the-Loop 標準ポート、および Mコア割り込み（`mcore_irq_out`）等をコンパイル時に自動検出する C++17 SFINAE 特性定義ヘッダー（手書き）です。
 
 ---
 [README.md](../README.md) へ戻る

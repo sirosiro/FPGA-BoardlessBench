@@ -43,15 +43,19 @@ flowchart LR
 
 ## 3つの基本ステップ（コードの読み方）
 
-[main.c](main.c) の `execute_cdma_transfer()`（[49-88行目](main.c#L49-L88)）では、実機 AXI CDMA のレジスタ設定モデルに沿って、以下の処理を C コード内でエミュレーション実行しています（現在の実装では C-Shim による `BTT` 書込みフックや `CDMASR` のポーリング待機ループは使わず、アライメント検証・`memcpy`・`CDMASR` 更新を `CDMA_BTT_OFFSET` 書込み前に同期実行しています）。
+[main.c](main.c) の Test 1〜4 では `execute_cdma_transfer()`（[50-89行目](main.c#L50-L89)）で実機 AXI CDMA のレジスタ設定モデルに沿ってアライメント検証・`memcpy`・`CDMASR` 更新・`CDMA_BTT_OFFSET` 書込みを同期検証しており、さらに **Test 5 (`test_hw_cdma_auto_transfer_and_irq()`, [238-293行目](main.c#L238-L293)) では FW 側の `memcpy` を一切使わず、`BTT = 512` 書込みトリガーで Verilator シミュレータ（`sim_main.cpp`）側の Simple-mode ハードウェア自動 DMA 転送と `/dev/uio0` 完了 IRQ（`poll()` / `read()`）・`CDMASR` bit 12 W1C クリアを検証**しています。
+
+Test 1〜4（`execute_cdma_transfer()`）の基本ステップ：
 
 1. **転送パラメータ設定とアライメント検査 (`CDMASR`, `SA`, `DA`)**
-   - `cdma[CDMA_SR_OFFSET / 4] = CDMASR_IDLE;`、`cdma[CDMA_SA_OFFSET / 4] = sa;`（`0x40000000`）、`cdma[CDMA_DA_OFFSET / 4] = da;`（`0x40003000`）を設定します（[51-53行目](main.c#L51-L53)）。
-   - `sa` または `da` が 4 バイト境界にない場合は `cdma[CDMA_SR_OFFSET / 4] = CDMASR_DMADEC_ERR;` をセットし、`CDMA_BTT_OFFSET` を書き込まずにリターンします（[56-59行目](main.c#L56-L59)）。
+   - `cdma[CDMA_SR_OFFSET / 4] = CDMASR_IDLE;`、`cdma[CDMA_SA_OFFSET / 4] = sa;`（`0x40000000`）、`cdma[CDMA_DA_OFFSET / 4] = da;`（`0x40003000`）を設定します（[52-54行目](main.c#L52-L54)）。
+   - `sa` または `da` が 4 バイト境界にない場合は `cdma[CDMA_SR_OFFSET / 4] = CDMASR_DMADEC_ERR;` をセットし、`CDMA_BTT_OFFSET` を書き込まずにリターンします（[57-60行目](main.c#L57-L60)）。
 2. **キャッシュ保守・データコピーと `CDMASR` 更新**
-   - `flush_dcache_range()` 実行後、`btt > alloc_size` の場合は `alloc_size` バイトで切り捨てコピーして `CDMASR_IDLE | CDMASR_OVERRUN_ERR` をセットし、それ以外は `btt` バイトを `memcpy(dst_buf, src_buf, ...)` でコピーして `CDMASR_IDLE` をセットします（[66-77行目](main.c#L66-L77)）。続いて `invalidate_dcache_range()` を実行します（[84行目](main.c#L84)）。
+   - `flush_dcache_range()` 実行後、`btt > alloc_size` の場合は `alloc_size` バイトで切り捨てコピーして `CDMASR_IDLE | CDMASR_OVERRUN_ERR` をセットし、それ以外は `btt` バイトを `memcpy(dst_buf, src_buf, ...)` でコピーして `CDMASR_IDLE` をセットします（[67-78行目](main.c#L67-L78)）。続いて `invalidate_dcache_range()` を実行します（[85行目](main.c#L85)）。
 3. **転送バイト数 (`BTT`) の記録と結果検証**
-   - 最後に `cdma[CDMA_BTT_OFFSET / 4] = btt;`（[87行目](main.c#L87)）を書き込んでレジスタ状態を更新し、各テスト関数で `CDMASR` と転送先バッファの内容を検証します。
+   - 最後に `cdma[CDMA_BTT_OFFSET / 4] = btt;`（[88行目](main.c#L88)）を書き込んでレジスタ状態を更新し、各テスト関数で `CDMASR` と転送先バッファの内容を検証します。
+
+Test 5（`test_hw_cdma_auto_transfer_and_irq()`）では `/dev/uio0` を開いて IRQ をアンマスク後、`CDMACR` bit 12 (`IOC_IrqEn`)・`SA`・`DA`・`BTT = 512` を書き込み、`poll()` と `read()` で完了割り込みを受信してから転送結果と `CDMASR` bit 12 の W1C クリアを検証します（[238-293行目](main.c#L238-L293)）。
 
 ---
 
@@ -87,12 +91,18 @@ flowchart LR
 [REPORT] Test 2: Alignment Error Test (Unaligned SA 0x40000003) -> [PASS] (CDMASR: 0x00000040)
 [REPORT] Test 3: Buffer Underrun Test (256 B requested in 1024 B buffer) -> [PASS] (CDMASR: 0x00000002)
 [REPORT] Test 4: Buffer Overrun Test (2048 B requested for 1024 B buffer) -> [PASS] (CDMASR: 0x00000022)
+----------------------------------------------------------------------
+[REPORT] Test 5: Hardware Auto-DMA (BTT Trigger + Completion IRQ)
+----------------------------------------------------------------------
+  Result:        [PASS]
+  IRQ Count:     1, SR(before W1C)=0x00001002, SR(after W1C)=0x00000002
+----------------------------------------------------------------------
 
 >>> ALL SCENARIO 20 DMA TESTS PASSED SUCCESSFULLY! <<<
 ```
 
 > **Webダッシュボードで対話モード（GPIOトリガー）を使ってみよう！**  
-> `./start_lab.sh tests/scenarios/20_dma_cdma/` を実行すると [run.sh](run.sh#L5-L6) により `VFPGA_INTERACTIVE=1` で起動し、ブラウザ（http://localhost:8080）の **UART: serial** パネルへメニューが表示され、**GPIO / Pin Array**（`gpio0`）の Pin 0〜3 を HIGH に切り替えることで各テストを個別にトリガーできます（[main.c](main.c#L90-L102), [L300-L322](main.c#L300-L322)）：
+> `./start_lab.sh tests/scenarios/20_dma_cdma/` を実行すると [run.sh](run.sh#L5-L6) により `VFPGA_INTERACTIVE=1` で起動し、ブラウザ（http://localhost:8080）の **UART: serial** パネルへメニューが表示され、**GPIO / Pin Array**（`gpio0`）の Pin 0〜3 を HIGH に切り替えることで Test 1〜4 を個別にトリガーできます（[main.c](main.c#L91-L103), [L360-L383](main.c#L360-L383)）：
 > - **Pin 0 (HIGH)**: Test 1 - 正常メモリ間転送 (`test_normal_transfer`)
 > - **Pin 1 (HIGH)**: Test 2 - アライメントエラー (`test_alignment_error`: `DMADecErr`)
 > - **Pin 2 (HIGH)**: Test 3 - バッファアンダーラン (`test_underrun_stale_data`: 古いデータの残存確認)
@@ -102,10 +112,10 @@ flowchart LR
 
 ## 2. ちょこっと改造チャレンジ！
 
-理解を深めるために、`test_normal_transfer()`（[main.c](main.c#L105-L138)）の転送バイト数 `btt` を変えて挙動の違いを確認してみましょう。現在の `test_normal_transfer()` では `alloc_size` と `memcmp` の比較長が `1024` バイトに固定されています（[111行目](main.c#L111), [119行目](main.c#L119)）。
+理解を深めるために、`test_normal_transfer()`（[main.c](main.c#L106-L138)）の転送バイト数 `btt` を変えて挙動の違いを確認してみましょう。現在の `test_normal_transfer()` では `alloc_size` と `memcmp` の比較長が `1024` バイトに固定されています（[112行目](main.c#L112), [120行目](main.c#L120)）。
 
-- **実験1（オーバーラン検知の確認）:** [main.c](main.c#L111) の第4引数 `btt` のみを `1024` から `2048` に変更して `./run.sh` を実行すると、`btt > alloc_size` となり `CDMASR_OVERRUN_ERR`（Bit 5）がセットされて 1024 バイトで切り捨てコピーされます（[69-72行目](main.c#L69-L72)）。
-- **実験2（部分コピー時の不一致確認）:** 同じく `btt` のみを `512` に変更して実行すると、後半の `dst_mem[128..255]` が `0x0` のまま残るため、[119行目](main.c#L119) の 1024 バイト `memcmp` が不一致となり `[FAIL]` になることを確認できます（512 バイト転送として PASS させるには `memcmp` の比較長も `512` に合わせます）。
+- **実験1（オーバーラン検知の確認）:** [main.c](main.c#L112) の第4引数 `btt` のみを `1024` から `2048` に変更して `./run.sh` を実行すると、`btt > alloc_size` となり `CDMASR_OVERRUN_ERR`（Bit 5）がセットされて 1024 バイトで切り捨てコピーされます（[70-73行目](main.c#L70-L73)）。
+- **実験2（部分コピー時の不一致確認）:** 同じく `btt` のみを `512` に変更して実行すると、後半の `dst_mem[128..255]` が `0x0` のまま残るため、[120行目](main.c#L120) の 1024 バイト `memcmp` が不一致となり `[FAIL]` になることを確認できます（512 バイト転送として PASS させるには `memcmp` の比較長も `512` に合わせます）。
 
 ---
 

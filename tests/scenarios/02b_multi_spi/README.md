@@ -95,15 +95,15 @@ flowchart LR
 理解を深めるために、コードを1箇所だけ変えてみましょう。
 
 - **実験1（非インタラクティブ時のチャンネル指定 & 電圧換算表示）:**  
-  [main.cpp](main.cpp#L135-L145) の 135行目付近を見てみてください。
+  [main.cpp](main.cpp#L151-L153) の 151行目付近を見てみてください。
   ```cpp
   uint8_t tx_adc[3] = {0x01, 0x80, 0x00};
   uint8_t rx_adc[3] = {0};
   ok = spi_transfer(adc_fd, tx_adc, rx_adc, 3);
   ```
-  `tx_adc[1]` の `0x80` が「Single-Ended・CH0」を指定するコマンド（`0x80 | (ch << 4)`）です。また、`main.cpp` の通常実行では 12bit 生値（`adc_val`）のみ表示していますが、インタラクティブモードの [main.cpp](main.cpp#L193-L197) と同様に `double voltage = (adc_val / 4095.0) * 3.3;` を計算して表示するコードを追加して `./run.sh` を実行してみてください。
+  `tx_adc[1]` の `0x80` が「Single-Ended・CH0」を指定するコマンド（`0x80 | (ch << 4)`）です。また、`main.cpp` の通常実行では 12bit 生値（`adc_val`）のみ表示していますが、インタラクティブモードの [main.cpp](main.cpp#L209-L214) と同様に `double voltage = (adc_val / 4095.0) * 3.3;` を計算して表示するコードを追加して `./run.sh` を実行してみてください。
 - **実験2（全8チャンネルのスキャン処理を読む）:**  
-  [main.cpp](main.cpp#L178-L186) の `VFPGA_INTERACTIVE` ループ内では、`tx_loop[0] = 0x01; tx_loop[1] = 0x80 | (ch << 4);` によって CH0〜CH7 を順番にポーリングしています。例えばループ範囲を `ch < 4` に絞るなどして、UART やレジスタモニタの表示がどう変わるか試してみましょう！
+  [main.cpp](main.cpp#L194-L201) の `VFPGA_INTERACTIVE` ループ内では、`tx_loop[0] = 0x01; tx_loop[1] = 0x80 | (ch << 4);` によって CH0〜CH7 を順番にポーリングしています。例えばループ範囲を `ch < 4` に絞るなどして、UART やレジスタモニタの表示がどう変わるか試してみましょう！
 
 ---
 

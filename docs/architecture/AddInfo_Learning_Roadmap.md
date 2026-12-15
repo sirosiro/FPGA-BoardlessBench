@@ -2,7 +2,7 @@
 
 本ドキュメントは、FPGA-BoardlessBench（F-BB）に収録されているテストシナリオを活用し、初学者が無理なく段階的にステップアップして学習を進められるように体系化したロードマップです。
 
-「まずは動かして楽しむ（基礎）」→「周辺機器を繋ぐ（シリアル通信）」→「高速転送と実践制御（DMA/CAN）」→「マルチコアとRTOS（AMP）」という自然な流れで進められるように設計しています。
+「まずは動かして楽しむ（基礎）」→「周辺機器を繋ぐ（シリアル通信・表示）」→「高速転送と実践制御（プロトコル検証・DMA・CAN・カオス耐性）」→「マルチコアとRTOS（AMP）」→「モダン組み込み（Rust / C++ / ロボティクス）」→「製品レベル協調（HAL / 自律移動ロボット）」という6段階（Stage 1〜6）で無理なく進められるように設計しています。
 
 ```mermaid
 flowchart TD
@@ -37,9 +37,9 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **2-1** | [02_multi_i2c](../../tests/scenarios/02_multi_i2c/README.md) | I2C通信の基本 | 2本の線だけで複数のデバイスと通信する組み込みの超定番プロトコルを学ぶ。 |
 | **2-2** | [02e_ht16k33_7seg_i2c](../../tests/scenarios/02e_ht16k33_7seg_i2c/README.md)<br>[02d_oled_i2c](../../tests/scenarios/02d_oled_i2c/README.md) | ディスプレイ制御 | I2Cを使って実際に7セグメントLEDやOLED画面に文字・数値を出す（Webダッシュボードで視覚的に確認できて達成感が大きい）。 |
-| **2-3** | [02b_multi_spi](../../tests/scenarios/02b_multi_spi/README.md) | SPI通信の基本 | I2Cより高速なSPI通信の仕組みを学ぶ。 |
-| **2-4** | [03_uart_console](../../tests/scenarios/03_uart_console/README.md) | シリアルコンソール (UART) | デバッグログの出力やコマンド受信で最もよく使われるUARTを理解する。 |
-| *(選択)* | [06b_hub75_matrix_64x64](../../tests/scenarios/06b_hub75_matrix_64x64/README.md) | LEDマトリクス表示 | ハードウェアの高速リフレッシュで画像を描画する応用体験。 |
+| **2-3** | [02b_multi_spi](../../tests/scenarios/02b_multi_spi/README.md)<br>[02c_pl_spi](../../tests/scenarios/02c_pl_spi/README.md) | SPI通信の基本・PLカスタムSPI | I2Cより高速なSPI通信、およびFPGA内部（PL側）ロジック主導のSPIブリッジ構成を学ぶ。 |
+| **2-4** | [03_uart_console](../../tests/scenarios/03_uart_console/README.md)<br>[08_multi_uart](../../tests/scenarios/08_multi_uart/README.md) | シリアルコンソール (UART) | デバッグログの出力やコマンド受信、さらに複数ポート（3000/3001）の同時ルーティングを理解する。 |
+| *(選択)* | [06b_hub75_matrix_64x64](../../tests/scenarios/06b_hub75_matrix_64x64/README.md)<br>[06c_hub75_matrix_daisy_chain](../../tests/scenarios/06c_hub75_matrix_daisy_chain/README.md) | LEDマトリクス表示 | ハードウェアの高速リフレッシュおよびデイジーチェーン（128x64）描画の応用体験。 |
 
 ---
 
@@ -51,7 +51,8 @@ flowchart TD
 | **3-1** | [01c_protocol_assertion](../../tests/scenarios/01c_protocol_assertion/README.md) | ハードウェアの自動検証 | 回路がプロトコル違反（おかしな動き）をしていないかを自動で検知するテスト手法。 |
 | **3-2** | [20_dma_cdma](../../tests/scenarios/20_dma_cdma/README.md) | DMA転送 (AXI CDMA) | CPUが1個ずつコピーするのではなく、専用ハードウェア（DMA）にメモリ間転送を丸投げする超高速化技術を学ぶ。 |
 | **3-3** | [21_can_socketcan_ecu](../../tests/scenarios/21_can_socketcan_ecu/README.md) | 車載CAN通信 & OBD-II | 自動車や産業機械の標準ネットワーク（CAN）と、LinuxのSocketCANスタックを体験する。 |
-| **3-4** | [01d_chaos_fault_injection](../../tests/scenarios/01d_chaos_fault_injection/README.md) | 決定論的カオス・障害注入 | 通信エラーやビット化けなどの偶発的異常に対するファームウェアの耐障害性と自動復旧ロジックを検証する。 |
+| **3-4** | [01d_chaos_fault_injection](../../tests/scenarios/01d_chaos_fault_injection/README.md)<br>[01e_axi_contention_audio](../../tests/scenarios/01e_axi_contention_audio/README.md) | 決定論的カオス・AXIバス競合 | 通信エラーやビット反転、およびAXIバス遅延・メモリストールに対する耐障害性とデッドライン設計を検証する。 |
+| **3-5** | [19_acore_sd](../../tests/scenarios/19_acore_sd/README.md) | 仮想SDカード (ブロックデバイス) | Linux Aコアにおける `mount`/`umount` フックと仮想SDカードファイルの透過的アクセス・プレビューを体験する。 |
 
 ---
 
@@ -61,9 +62,11 @@ flowchart TD
 | 順番 | シナリオ名 | 学ぶこと | なぜこの順番か |
 | :--- | :--- | :--- | :--- |
 | **4-1** | [09_remoteproc_amp](../../tests/scenarios/09_remoteproc_amp/README.md) | リモートコア起動 | LinuxからMコアのファームウェアをロードして起動する仕組み（remoteproc）。 |
-| **4-2** | [10_amp_mcore_freertos](../../tests/scenarios/10_amp_mcore_freertos/README.md)<br>または [11_amp_mcore_threadx](../../tests/scenarios/11_amp_mcore_threadx/README.md) | RTOSの基礎 | Mコア側でリアルタイムOS（タスク切り替えやタイマー）を動かす。 |
-| **4-3** | [14_amp_mcore_OpenAMP_baremetal](../../tests/scenarios/14_amp_mcore_OpenAMP_baremetal/README.md)<br>[15_amp_mcore_OpenAMP_freertos](../../tests/scenarios/15_amp_mcore_OpenAMP_freertos/README.md) | コア間通信 (OpenAMP / RPMsg) | Linuxとマイコンコアの間で共有メモリを使って安全にメッセージをやり取りする標準フレームワーク。 |
-| **4-4** | [20b_mcore_cdma](../../tests/scenarios/20b_mcore_cdma/README.md) | MコアからのDMA制御 | マイコンコア主導でFPGAのDMAを駆動する応用。 |
+| **4-2** | [10_amp_mcore_freertos](../../tests/scenarios/10_amp_mcore_freertos/README.md)<br>[11_amp_mcore_threadx](../../tests/scenarios/11_amp_mcore_threadx/README.md) | RTOSの基礎 (POSIXポート) | Mコア側でリアルタイムOS（FreeRTOS / Eclipse ThreadX）のタスク切り替えやタイマーを動かす。 |
+| **4-3** | [12_amp_mcore_cmsis-rtos2-freertos](../../tests/scenarios/12_amp_mcore_cmsis-rtos2-freertos/README.md)<br>[13_amp_mcore_cmsis-rtos2-threadx](../../tests/scenarios/13_amp_mcore_cmsis-rtos2-threadx/README.md) | CMSIS-RTOS2 抽象化 | 標準 CMSIS-RTOS2 API 経由で共通 Mコア FW を FreeRTOS / ThreadX 両カーネル上で透過実行する。 |
+| **4-4** | [14_amp_mcore_OpenAMP_baremetal](../../tests/scenarios/14_amp_mcore_OpenAMP_baremetal/README.md)<br>[15_amp_mcore_OpenAMP_freertos](../../tests/scenarios/15_amp_mcore_OpenAMP_freertos/README.md) | コア間通信 (OpenAMP / RPMsg) | Linuxとマイコンコアの間で共有メモリを使って安全にメッセージをやり取りする標準フレームワーク。 |
+| **4-5** | [20b_mcore_cdma](../../tests/scenarios/20b_mcore_cdma/README.md) | MコアからのDMA制御 | マイコンコア主導でFPGAのDMAを駆動する応用。 |
+| **4-6** | [23_amp_mcore_sfs](../../tests/scenarios/23_amp_mcore_sfs/README.md) | 協調型スケジューラ & 割り込み | 依存ゼロ C89 協調型スケジューラ（SFS）とハードウェアタイマー割り込みリレー（`mcore_irq_out`）を体験する。 |
 
 ---
 

@@ -25,10 +25,10 @@
     - **Register State Tracer**: UIO/GPIO/DMA レジスタ値の変化を検知し、最大500件のスナップショットを履歴として保持・配信。さらに AI 解析向けの汎用トレースエクスポート API (`POST /api/trace-export` → F-BB ルート直下の `fbb_trace.{md,json,csv}`) を提供。
     - フロントエンドからの **GPIO インジェクション**（トグル操作）のリクエストを、対象オフセットへの 4 バイト局所アトミック書き込み（`pwrite`）により SHM へ非侵襲的に反映（他レジスタへの競合・破壊を防止）。
     - **UART ブリッジ統合**: PTY <-> TCP (Port 2000~) の中継、外部ポート (Port 3000~) プロキシ、64KB リングバッファによる初期ブート/メニュー出力消失防止、および子プロセスへの `VFPGA_INTERACTIVE=1` 環境変数透過伝播。
-    - **マルチコア＆RTLシミュレータ・ライフサイクル管理 API**: 実行中のプロセス（Aコア `test_bin` / Mコア `remoteproc*` / RTL シミュレータ `vfpga_sim`）を `/tmp/fbb_app.pid`・`remoteproc*/pid`・`/tmp/fbb_sim.pid` および非同期 `pgrep` によって自動検知 (`GET /api/scenario/cores`, `GET /api/scenario/status`)。選択対象ごとの停止 (`POST /api/scenario/stop`)、起動 (`POST /api/scenario/start`)、および再起動 (`POST /api/scenario/restart`) を提供する。RTL 停止時は `vfpga.vcd` を安全にクローズするため `SIGTERM` を優先送信し（未終了時のみ `SIGKILL`）、全コア停止状態からの RTL 起動/再起動時は SHM の同一 inode を維持したままゼロ上書き初期化してから最新 `FBB_CHAOS_*` 環境変数付きで `vfpga_sim` を再起動し、RTL カウンタと `AxiStallEngine` 設定を完全に初期化する（FW のみ再起動時は SHM を保持）。
+    - **マルチコア＆RTLシミュレータ・ライフサイクル管理 API**: 実行中のプロセス（Aコア `test_bin` / Mコア `remoteproc*` / RTL シミュレータ `vfpga_sim`）を `/tmp/fbb_app.pid`・`remoteproc*/pid`・`/tmp/fbb_sim.pid` および非同期 `pgrep` によって自動検知 (`GET /api/scenario/status`)。選択対象ごとの停止 (`POST /api/scenario/stop`)、起動 (`POST /api/scenario/start`)、および再起動 (`POST /api/scenario/restart`) を提供する。RTL 停止時は `vfpga.vcd` を安全にクローズするため `SIGTERM` を優先送信し（未終了時のみ `SIGKILL`）、全コア停止状態からの RTL 起動/再起動時は SHM の同一 inode を維持したままゼロ上書き初期化してから最新 `FBB_CHAOS_*` 環境変数付きで `vfpga_sim` を再起動し、RTL カウンタと `AxiStallEngine` 設定を完全に初期化する（FW のみ再起動時は SHM を保持）。
     - **カオス・エンジン・ログ監視**: `/tmp/fbb_chaos_injection.log` をポーリング監視し、発生した障害イベントを WebSocket (`scenario:chaos_event`) 経由でフロントエンドへ即時配信。
     - **レイアウト永続化 API**: シナリオフォルダの `fbb_layout.json`（またはスクリーン指定時は `fbb_layout_${screen}.json`）を通じてレイアウト情報をロード (`GET /api/layout?screen=...`) および保存 (`POST /api/layout?screen=...`) するエンドポイントを提供。
-    - **シナリオファイル安全アクセス API (Generic Script Bridge)**: 実行中シナリオフォルダ内のスクリプトファイル（`.py`, `.c`, `.gtr`, `.dts` 等）を Web エディタから直接参照・編集・復元するためのセキュアなエンドポイント (`GET /api/scenario/file?name=...`, `POST /api/scenario/file`) を提供。パストラバーサル防止 (`..` / 絶対パス遮断)、サンドボックス境界防衛、キャッシュ無効化ヘッダー (`no-store`)、および拡張子ホワイトリスト検証を内蔵。
+    - **シナリオファイル安全アクセス API (Generic Script Bridge)**: 実行中シナリオフォルダ内のスクリプト・ソースファイル（`.py`, `.c`, `.h`, `.cpp`, `.hpp`, `.dts`, `.dtsi`, `.json`, `.txt`, `.md`, `.sh`, `.v`, `.sv` — `ALLOWED_SCENARIO_FILE_EXTENSIONS` 許可リスト）を Web エディタから直接参照・編集・復元するためのセキュアなエンドポイント (`GET /api/scenario/file?name=...`, `POST /api/scenario/file`) を提供。パストラバーサル防止 (`..` / 絶対パス遮断)、サンドボックス境界防衛、キャッシュ無効化ヘッダー (`no-store`)、および拡張子ホワイトリスト検証を内蔵。
 - **データ構造**:
     - `shmBuffer`: SHM ファイルのメモリマッピング。
     - `traceHistory`: レジスタ状態の時系列スナップショット配列。
@@ -112,7 +112,7 @@ GPIO の方向判定およびデータレジスタ特定ロジック（`GpioPane
 
 ### 1. 背景と課題 (Why)
 - **密結合の技術的負債**:
-  - レガシーな `App.jsx` は、全ペインのコンポーネント（RegisterMonitor, GpioPanel, TracerPanel, UartPanel, DtsVisualizerPanel, ChaosPanel, GenericPeripheralPanel）、アイコン（Lucide）、メニュー構造、Dockviewコンポーネント辞書を直接内部で抱え込んでいた。
+  - レガシーな `App.jsx` は、全ペインのコンポーネント（RegisterMonitor, GpioPanel, TracerPanel, UartPanel, DtsVisualizerPanel, ChaosPanel, GenericPeripheralPane）、アイコン（Lucide）、メニュー構造、Dockviewコンポーネント辞書を直接内部で抱え込んでいた。
   - ペインが1つ追加・変更されるたびに、`App.jsx` のインポート文、メニューカテゴリ配列、Dockview初期化ブロックを修正する必要があり、開放閉鎖原則（OCP: Open-Closed Principle）に著しく違反していた。
 - **単一画面（シングルモニタ）の手狭さ**:
   - 物理FPGAボードの代替として高機能化するにつれ、シリアルコンソール（UART1/2）、波形ロジックアナライザ（Tracer）、レジスタ監視、メモリマップ（DTS）、カオス注入パネル、ペリフェラルビューとペイン数が倍増。
@@ -137,7 +137,7 @@ GPIO の方向判定およびデータレジスタ特定ロジック（`GpioPane
 
 ### 4. 各ソースコードの役割と責務 (Source File Roles & Responsibilities)
 - **`dashboard/client/src/panes/paneRegistry.jsx`**:
-  - 宣言的ペインレジストリ。`BUILTIN_PANES` 配列で全ペインのメタデータ（id, title, category, icon, component, defaultLocation）を一元定義。
+  - 宣言的ペインレジストリ。`BUILTIN_PANES` オブジェクトで全ペインのメタデータ（`id`, `title`, `category`, `icon`, `component`, `defaultParams`, および必要時 `multiInstance`）を一元定義。
   - `getGroupedPanesForMenu(manifest)`: メニュー用ツリーの動的抽出。
   - `getDockviewComponentsMap()`: Dockview 用コンポーネントマップの自動生成。
   - `registerCustomPane(definition)`: アドオンペイン（将来の ROS 2 AMR Nav2 Map 等）用動的拡張フック。
@@ -219,7 +219,7 @@ DPPA（Dashboard Pane Plugin Architecture）における動的外部 ESM ペイ�
 ## 3.10 ペインレジストリ・エイリアス対称性と対症療法禁止規約 (Pane Registry Alias Symmetry & Anti-Patch Protocol)
 
 ### 1. エイリアス対称性の不変条件 (Alias Symmetry Invariant)
-- `dashboard/client/src/panes/paneRegistry.jsx` において、`getPaneDefinition(id)` で認識されるペイン識別子・エイリアス（例: `tracer` $\leftrightarrow$ `tracerPanel`, `chaos` $\leftrightarrow$ `chaosPanel`, `can` $\leftrightarrow$ `canPanel`, `dts` $\leftrightarrow$ `dtsPanel`）は、**必ず `getDockviewComponentsMap()` においても同一のコンポーネント実体へマッピングされなければならない**。
+- `dashboard/client/src/panes/paneRegistry.jsx` において、`resolvePaneDefinition(id)` で認識される後方互換エイリアス（例: `tracer` / `tracerPanel` → `registerTracer`, `chaosPanel` → `chaosEngine`, `canPanel` → `canAnalyzer`, `dtsPanel` → `dtsVisualizer`, および `oledDisplay` / `seg7Display` / `spiAdcPanel` → `genericPeripheralPane`）は、**必ず `getDockviewComponentsMap()` においても同一のコンポーネント実体へマッピングされなければならない**。
 - 一方のみでエイリアスを解決し、他方で解決しない場合、Dockview がシリアライズされたレイアウト（`fbb_layout.json`）を復元する際にコンポーネント未登録と判定され、「`Loading {title}...`」のまま無言でハングする（サイレントフェイラー）。これを構造的に防ぐため、エイリアスの定義は常に両メソッド間で対称（Symmetric）でなければならない。
 
 ### 2. 対症療法的名前リマップの絶対禁止 (Strict Ban on Ad-Hoc Name-Remapping)

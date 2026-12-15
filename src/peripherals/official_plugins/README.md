@@ -65,10 +65,10 @@ OLED ディスプレイ、RGB LED マトリクス、液晶パネル、カメラ�
     "title": "SSD1306 OLED Display (128x64)",
     "board_svg": "board.svg",
     "overlay_offset": {
-      "left": "8.214%",
-      "top": "16.786%",
-      "width": "83.571%",
-      "height": "43.571%"
+      "left": "13.25%",
+      "top": "20.0%",
+      "width": "73.5%",
+      "height": "36.75%"
     },
     "controls": [
       {
@@ -77,8 +77,7 @@ OLED ディスプレイ、RGB LED マトリクス、液晶パネル、カメラ�
         "width": 128,
         "height": 64,
         "format": "mono_page_8",
-        "palette": { "bg": "#040604", "fg": "#00ff50" },
-        "render_mode": "pixelated"
+        "palette": { "bg": "#040604", "fg": "#00ff50" }
       }
     ]
   }
@@ -156,8 +155,8 @@ OLED ディスプレイ、RGB LED マトリクス、液晶パネル、カメラ�
 | `-f`, `--file` | `<path>` | 不揮発ストレージ保存用バッキングファイルパス | EEPROM, SPI Flash |
 | `-p`, `--pts-file` | `<path>` | 割り当てられた PTY スレーブパス格納ファイル | UART ループバック |
 | `-i`, `--init-val` | `<val>` | レジスタまたは ADC チャンネルの初期値（16進数/10進数） | ADC, EEPROM |
-| `-w`, `--width` | `<pixels>` | ディスプレイ・マトリクスの横幅ピクセル数（既定値: 64） | HUB75, OLED |
-| `-H`, `--height` | `<pixels>` | ディスプレイ・マトリクスの縦幅ピクセル数（既定値: 64） | HUB75, OLED |
+| `-w`, `--width` | `<pixels>` | ディスプレイ・マトリクスの横幅ピクセル数（既定値: 64） | HUB75（※SSD1306 は 128x64 固定） |
+| `-H`, `--height` | `<pixels>` | ディスプレイ・マトリクスの縦幅ピクセル数（既定値: 64） | HUB75（※SSD1306 は 128x64 固定） |
 | `-h`, `--help` | - | プラグイン情報、パラメータ一覧、使用例を表示して終了 | 全ペリフェラル |
 
 ### C++ エミュレータ最小実装テンプレート

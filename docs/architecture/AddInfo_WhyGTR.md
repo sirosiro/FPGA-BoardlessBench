@@ -159,7 +159,7 @@ GTR は、重厚な EDA 業界標準規格と競合・対立するものでは�
 
 ## 関連ドキュメント
 * [アーキテクチャ・マニフェスト (ARCHITECTURE_MANIFEST.md)](../../ARCHITECTURE_MANIFEST.md)
-* [F-BB 開発史と決定事項 (ADR #015)](./AddInfo_history.md#2026-11-06-adr-015)
+* [F-BB 開発史と決定事項 (2026-11-06 ADR #015 参照)](./AddInfo_history.md)
 * [なぜ Zynq をリファレンスアーキテクチャに選んだのか (AddInfo_WhyZynq.md)](./AddInfo_WhyZynq.md)
 * [F-BBにおけるGDBデバッグ活用ガイド (AddInfo_GDB.md)](./AddInfo_GDB.md)
 

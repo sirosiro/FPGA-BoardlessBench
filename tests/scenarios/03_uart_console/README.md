@@ -69,7 +69,7 @@ flowchart LR
 *(※`./run.sh` 単体の自動実行モードでは、`F-BB UART Console Shell` のバナーを `/dev/ttyPS1` に送信したあと、ループバック受信や文字照合を行わずに終了します)*
 
 > **対話モードや外部ターミナルから接続してみよう！**  
-> `./start_lab.sh tests/scenarios/03_uart_console/` で起動すると `VFPGA_INTERACTIVE` モードが有効になり、Webダッシュボード（`http://localhost:8080`）の UART ターミナルや、別ターミナルからの `nc localhost 2000` を通じて、`F-BB UART Console Shell` への `hello` / `exit` 入力やエコーバックをリアルタイムに体験できます！
+> `./start_lab.sh tests/scenarios/03_uart_console/` で起動すると `VFPGA_INTERACTIVE` モードが有効になり、Webダッシュボード（`http://localhost:8080`）の UART ターミナルや、別ターミナルからの `nc localhost 3000`（ダッシュボード TCP プロキシ経由、ログ再生・画面同期対応。内部 PTY ブリッジ直接はポート `2000`）を通じて、`F-BB UART Console Shell` への `hello` / `exit` 入力やエコーバックをリアルタイムに体験できます！
 
 ---
 

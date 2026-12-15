@@ -81,7 +81,7 @@ flowchart LR
 
 理解を深めるために、コードを1箇所だけ変えてみましょう。
 
-- **実験:** [main.c](main.c#L66) の 66行目を見てみてください。
+- **実験:** [main.c](main.c#L67) の 67行目を見てみてください。
   ```c
   int val1 = read_from_bus(FBB_DEV_PATH_I2C_0, 0x50);
   ```

@@ -29,19 +29,28 @@ FPGA-BoardlessBench (F-BB) の中心的なエンジンです。**DTSファイル
 ```text
 scripts/
   ├── gen_vfpga.py                    # メイン CLI エントリポイント & Facade
+  ├── v2gtr.py                        # HDL から config.dts / config.gtr を抽出する CLI エントリ
+  ├── fbb_completion.bash             # fbb CLI 用 Bash 補完スクリプト
+  ├── verify_plugin_isolation.sh      # F-BB コアへのプラグイン固有識別子混入検査スクリプト
+  ├── test_gen_vfpga.py               # ジェネレータ層ユニットテスト
+  ├── tests/                          # Python パーサー / インポーター / カオス / PlantBridge テスト群
   └── vfpga/                          # コア・ロジック・パッケージ
         ├── __init__.py               # パッケージ初期化ファイル
         ├── models.py                 # データモデルの定義 (Device, Register, BoardModel 等)
-        ├── parser.py                 # DTS Parser (DTSファイルから BoardModel を構築)
+        ├── parser.py                 # DTS/GTR Parser (DTS/GTRファイルから BoardModel を構築)
+        ├── importer_verilog.py       # Verilog HDL 静的解析によるレジスタ抽出器
+        ├── emitter_gtr.py            # config.dts / config.gtr ペア出力器
+        ├── orchestrator.py           # 生成ファイル一式の統括オーケストレータ
         ├── generator_base.py         # ジェネレータの基底クラス (BaseGenerator, SystemConfigGenerator, DeviceConfigGenerator)
-        ├── generator_rtl.py          # RTL関連コードのジェネレータ群 (Rtl, Sim, Manifest, PAC)
+        ├── generator_rtl.py          # RTL関連コードのジェネレータ群 (RTL, Sim, Manifest, RustPAC)
         ├── generator_shim.py         # C Shimコードのジェネレータ (ShimGenerator)
+        ├── generator_gdb.py          # GDB 拡張スクリプト (fbb_gdb.py / .gdbinit) 生成器
         └── templates/                # コード生成用の各種テンプレート
               └── libfpgashim.c.template # C Shim 用の C 言語テンプレート本体
 ```
 
 #### 各モジュールの詳細説明
-* **`gen_vfpga.py`**: F-BB のテストランナー（`scenario_runner.sh` 等）から呼び出される CLI の共通インターフェースです。内部ロジックは `vfpga/` パッケージに処理を委譲していますが、Facade（窓口）パターンを採用し、元のクラスやジェネレータを再公開することで、単体テストスクリプト（`test_gen_vfpga.py`）等の外部モジュールに対する**完全な後方互換性**を保証しています。
+* **`gen_vfpga.py`**: F-BB のテストランナー（`scenario_runner.sh` 等）から呼び出される CLI の共通インターフェースです。内部ロジックは `vfpga/` パッケージに処理を委譲していますが、Facade（窓口）パターンを採用し、`vfpga/` の主要クラス群（`models`, `parser`, `generator_base`, `generator_shim`, `RTLGenerator`/`SimulatorGenerator`/`ManifestGenerator`/`RustPACGenerator`, `GeneratorOrchestrator`）を再公開することで、単体テストスクリプト（`test_gen_vfpga.py`）等の外部モジュールに対する後方互換性を保証しています（※`GdbExtensionGenerator` や外部ペリフェラル `SPISlave` 等は対象外）。
 * **`vfpga/models.py`**: パースされたハードウェア構成をメモリ上で管理するためのデータ構造（抽象構文ツリー）です。
   * **`Device`**: 各デバイスノード（uio, i2c, uart 等）の属性情報（ベースアドレス、サイズ、レジスタ群など）を保持。
   * **`Register`**: メモリマップドレジスタの名前、オフセット、方向、論理名などを定義。
@@ -51,10 +60,10 @@ scripts/
 * **`vfpga/generator_base.py`**: すべてのコード生成クラスの基底となる `BaseGenerator` と、共有メモリの最適サイズ計算および構成ヘッダー（`vfpga_system_config.h`）の生成を担当する `SystemConfigGenerator`、およびデバイスパス定義ヘッダー（`vfpga_device_config.h`）の生成を担当する `DeviceConfigGenerator` が定義されています。
 * **`vfpga/generator_rtl.py`**: ハードウェア設計・検証に密接に関連するコード生成器群です。
   * **`RTLGenerator`**: DTSからレジスタ読み書きロジック（`case`文など）を備えた Verilog の最上位スケルトン（`vfpga_top.v`）を生成します。
-  * **`SimulatorGenerator`**: Verilator モデルを実行し、共有メモリとRTLレジスタ間で双方向同期を行うC++シミュレータメインコード（`sim_main.cpp`）を生成します。118 ピン標準インターフェースに対しては C++17 SFINAE トレイト `has_l_pins_i<T>` を介して型安全な 4 ワード一括代入コードを出力します。
+  * **`SimulatorGenerator`**: Verilator モデルを実行し、共有メモリとRTLレジスタ間で双方向同期を行うC++シミュレータメインコード（`sim_main.cpp`）を生成します。118 ピン標準インターフェースに対しては C++17 SFINAE トレイト `has_l_pins_i<T>` を介して型安全な 4 ワード一括代入コードを出力し、さらに `: WO` ストローブ自動クリア、Simple-mode CDMA 転送、`has_mcore_irq_out<T>` による Mコア割り込み通知、`AxiStallEngine` バス遅延注入、および `FbbPlantBridge`（`/tmp/fbb_plant_io.sock`、Start-Gate・`commit` ロックステップ同期含む）を SFINAE ポート検出により自動結合します。
   * **`ManifestGenerator`**: ダッシュボード UI が動的にデバイス構成やレジスタ情報をリロードして描画するために必要な JSON マニフェスト（`board_manifest.json`）を生成します（GPIO の `ngpios` / `xlnx,gpio-width` による `pin_count` / `channel_pins` 出力を含む、最大 118 本対応）。
   * **`RustPACGenerator`**: Embedded Rust で検証を行うシナリオ向けに、DTS定義と同期した安全なアクセスライブラリ（`fbb_pac.rs`）を自動生成します。
-* **`vfpga/generator_shim.py` & `templates/libfpgashim.c.template`**: Aコアアプリケーション（ファームウェア）のシステムコール（`open`, `mmap`, `ioctl` 等）をインターセプトし、仮想的なデバイスファイルへのアクセスを共有メモリや UNIX ソケットへ安全にルーティングする C Shim（`libfpgashim.c`）の生成を行います。C言語としての複雑なロジック記述は、`templates/libfpgashim.c.template` として外出しされているため、**C言語のシンタックスハイライト、コード補完、フォーマッタが有効な状態で安全に Shim の開発や拡張が行える**設計になっています。さらに、本テンプレートには **決定論的カオス・障害注入エンジン**（`FBB_CHAOS_MODE`, `FBB_CHAOS_SEED`, `FBB_CHAOS_RATE`, `FBB_CHAOS_TARGETS`）が組み込まれており、無効時は条件分岐1回のみの極小オーバーヘッドに抑えつつ、有効時は `xorshift128+`（SplitMix64 初期化）PRNG による決定論的シード再現性をもって I2C, SPI, UIO, CDMA, SocketCAN へリアルタイムに障害（NACK、ビット反転、タイムアウト、パケット欠落、DecErr）を注入します。
+* **`vfpga/generator_shim.py` & `templates/libfpgashim.c.template`**: Aコアアプリケーション（ファームウェア）のシステムコール（`open`, `mmap`, `mmap64`, `ioctl` 等、`/dev/gpiochip*` v1/v2 `ioctl` や `I2C_SLAVE`・半二重 SPI `read`/`write` 含む）をインターセプトし、仮想的なデバイスファイルへのアクセスを共有メモリや UNIX ソケットへ安全にルーティングする C Shim（`libfpgashim.c`）の生成を行います。C言語としての複雑なロジック記述は、`templates/libfpgashim.c.template` として外出しされているため、**C言語のシンタックスハイライト、コード補完、フォーマッタが有効な状態で安全に Shim の開発や拡張が行える**設計になっています。さらに、本テンプレートには **決定論的カオス・障害注入エンジン**（`FBB_CHAOS_MODE`, `FBB_CHAOS_SEED`, `FBB_CHAOS_RATE`, `FBB_CHAOS_TARGETS`）が組み込まれており、無効時は条件分岐1回のみの極小オーバーヘッドに抑えつつ、有効時は `xorshift128+`（SplitMix64 初期化）PRNG による決定論的シード再現性をもって I2C, SPI, UIO, CDMA, SocketCAN, AXI Stall（`axi_stall` レイテンシ遅延）へリアルタイムに障害（NACK、ビット反転、タイムアウト、パケット欠落、DecErr、遅延ジッター）を注入します。
 
 ### データフロー図
 ```mermaid
@@ -114,6 +123,10 @@ python3 -m unittest scripts/tests/test_dts_parser.py
 
 # Verilog インポーター・GTR エミッター層のユニットテスト
 python3 -m unittest scripts/tests/test_v2gtr.py
+
+# AXI バス競合・Plant-in-the-Loop ブリッジのユニットテスト
+python3 -m unittest scripts/tests/test_axi_chaos.py
+python3 -m unittest scripts/tests/test_plant_bridge.py
 ```
 
 ## 4. uart_bridge.py (The Bridge)
@@ -121,5 +134,5 @@ python3 -m unittest scripts/tests/test_v2gtr.py
 UART（シリアル通信）のエミュレーションを担当するスタンドアロン・スクリプトです。
 
 - **役割**: Shim が作成した PTY (Pseudo Terminal) デバイスを監視し、その入出力を TCP ポート（標準: 2000）へブリッジします。
-- **備考**: **現在、この機能は `vlogic_controller.py` の中に統合されており**、システム起動時に自動的に検出・ブリッジ処理が並行実行されます。また、直近最大 64KB のコンソールログを永続リングバッファ（`/tmp/fbb_uart.history`）として保持するため、Web ダッシュボードの再読み込みやシナリオの再起動、後からのクライアント接続時にも過去の UART 出力が一切失われず即座にリプレイ・復元されます。そのため、本スクリプトを手動で起動する必要はありません（個別のデバッグ用途などのために残されています）。
+- **備考**: **現在、この機能は `vlogic_controller.py` の中に統合されており**、システム起動時に自動的に検出・ブリッジ処理が並行実行されます。また、直近最大 64KB のコンソールログをプロセス内メモリのリングバッファ（`history_buffer`）として保持するため、Web ダッシュボードの再読み込みやシナリオの再起動、後からのクライアント接続時にも過去の UART 出力が失われず即座にリプレイ・復元されます。そのため、本スクリプトを手動で起動する必要はありません（個別のデバッグ用途などのために残されています）。
 - **意義**: これにより、ホストPCから Tera Term や telnet、ダッシュボードのシリアル端末を使って、仮想FPGA上のコンソールへリアルタイムにアクセス可能になります。

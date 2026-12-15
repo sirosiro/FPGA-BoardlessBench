@@ -7,8 +7,8 @@
 - **リアルタイム監視**: 共有メモリ (SHM) を監視し、RTL シミュレータ上のレジスタ値をダッシュボードへブロードキャストします。また `mmio:write` による外部プラグイン・シミュレータからの汎用MMIOレジスタ書き込み（双方向同期）をサポート。
 - **レジスタ履歴 (Tracer)**: レジスタの変化を時系列で記録し、正規化された波形として表示します。
 - **GPIO インジェクション**: ダッシュボード上のトグルスイッチを操作することで、シミュレーション中の GPIO 入力状態をリアルタイムに変更できます（他レジスタを巻き込まない 4 バイト局所アトミック書き込みによる非侵襲設計）。
-- **UART ブリッジ統合**: 複数の UART デバイス（PTY/TCP ブリッジ）を集約し、ブラウザ上のターミナルから操作可能にします。64KB 履歴バッファにより起動時の初期メニューやログの取りこぼしを防止します。
-- **カオス・障害注入 ＆ マルチコア・ライフサイクル制御**: 実行中コア（Aコア/Mコア）の個別選択再起動、シード指定（Off/Random/Fixed）による決定論的障害注入（I2C/SPI/UIO/CAN/CDMA/AXIバス競合）、可変レイテンシ・ストールサイクル範囲指定、および障害発生ログのリアルタイム通知を行います。
+- **UART ブリッジ統合**: 複数の UART デバイス（PTY/TCP ブリッジ）を集約し、ブラウザ上のターミナルから操作可能にします。`vlogic_controller.py` の 64KB メモリ内履歴バッファおよび `server.js` の 5,000 文字キャッシュにより初期メニューやログの取りこぼしを防止します。
+- **カオス・障害注入 ＆ マルチコア・ライフサイクル制御**: 実行中コア（Aコア/Mコア/RTL）の個別選択再起動、シード指定（Off/Random/Fixed）による決定論的障害注入（I2C/SPI/UIO/CAN/CDMA/AXIバス競合/Plant I/O ビット反転）、可変レイテンシ・ストールサイクル範囲指定、Strict Lockstep（Commit 同期）設定、および障害発生ログのリアルタイム通知を行います。
 - **自動化 (Macros)**: `login:` 等の特定の文字列を検知して自動的にレスポンスを返すマクロ機能を備えています。
 - **ハイブリッド・マルチスクリーン & ペイン切り離し (Pop-out)**: 各ペインのタブから別ウィンドウへのワンクリック切り離し（Pop-out）、およびサブモニタ用のスクリーン別レイアウト管理（`?screen=monitor2`）に対応。
 - **DPPA (Dashboard Pane Plugin Architecture)**: 宣言的ペインレジストリ（`paneRegistry.jsx`）により、ペインの実装・定義とウィンドウマネージャーを完全疎結合化。
@@ -26,7 +26,7 @@ F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の�
 | **Tracer**<br>(`registerTracer`) | レジスタ値の変化履歴（最大500件）を追跡する正規化波形アナライザ。 | ・**波形クリック / なぞりドラッグ**: 該当スナップショットへタイムトラベル移動。全計器・3D画面が過去へ同期。<br>・**`SPAN` ボタン**: `50pt` / `100pt` / `250pt` / `All` でカーソル中心にオシロスコープ拡大。<br>・**モード切替**: `Zero-Center`（中央50%基準）/ `Signed`（符号付き自動レンジ）/ `Unsigned`。<br>・**`◄` / `►` キー**: 1フレーム単位で過去/未来へコマ送り・コマ戻し（`Shift` 同時押しで 10フレームジャンプ）。<br>・**`Esc` キー / `Return to LIVE` ボタン**: リアルタイム最新波形へ一発復帰。 |
 | **CAN Bus Analyzer**<br>(`canAnalyzer`) | 仮想 SocketCAN（CANopen / J1939等）の全パケット送受信ログをリアルタイム表示。 | ・**送信フォーム**: ID・DLC・Data を入力して `Send` で CAN フレームを即時インジェクション。<br>・**フィルタ**: ID による特定メッセージの絞り込み。 |
 | **Transaction Logger**<br>(`transactionLogger`) | C-Shim アクセストラッカーによるミリ秒単位のアクセス履歴およびプロトコル違反を監視。 | ・**自動検知**: Read-Only レジスタへの不正書き込み（`[PROTOCOL_VIOLATION]`）時に赤色アラートを表示。<br>・**Clear ボタン**: ログバッファをクリア。 |
-| **Chaos & Fault Injection**<br>(`chaosEngine`) | 決定論的カオス障害（I2C/SPI通信化け、DMAタイムアウト、AXIバス競合・可変メモリストール等）のリアルタイム注入とマルチコア管理。 | ・**マルチコア制御**: Aコア / Mコアの稼働ステータス確認および個別再起動。<br>・**Seed 指定**: `Off` / `Random` / `Fixed`（シード値入力）による障害発生の 100% 再現。<br>・**スライダー & 数値入力**: 障害発生率（0〜100%）、ペリフェラル・インターフェース別有効化（I2C/SPI/UIO/CAN/CDMA/AXI）、および AXI 可変ストールサイクル範囲（Min〜Max サイクル）指定。<br>・**CLI 再現コマンドコピー**: UI 上で設定したシード・ターゲット・ストール範囲を反映した CLI 実行コマンドをワンクリックコピー。 |
+| **Chaos & Fault Injection**<br>(`chaosEngine`) | 決定論的カオス障害（I2C/SPI通信化け、DMAタイムアウト、AXIバス競合、Plant I/Oビット反転等）のリアルタイム注入とマルチコア管理。 | ・**マルチコア制御**: Aコア / Mコア / RTL シミュレータの稼働ステータス確認および個別 Start/Stop/Restart。<br>・**Seed 指定**: `Off` / `Random` / `Fixed`（シード値入力、未選択 RTL 再起動時の警告ガード付き）および `Strict Lockstep (Commit Sync)` 切替。<br>・**スライダー & 数値入力**: 障害発生率（0〜100%）、7種インターフェース有効化（I2C/SPI/UIO/CAN/CDMA/AXI/Plant Bitflip）、AXI 可変ストール範囲（Min〜Max サイクル）。<br>・**CLI 再現コマンドコピー**: `--chaos-rate` 等を含む現在の UI 設定を反映した CLI 実行コマンドをワンクリックコピー。 |
 | **DTS Visualizer & AI**<br>(`dtsVisualizer`) | 32-bit物理アドレス空間全体を一括俯瞰する一体型メモリマップ。DTS 構文エラーの AI 診断。 | ・**ブロッククリック**: デバイスのアラインメント、レジスタ構成、未割り当て空き空間（Unmapped Gap）を直下展開。<br>・**AI Smart DTS Check**: Ollama LLM と連動し、DTS コンパイルエラーの自然言語解説と Fix Diff を提示。 |
 
 ### 2. シリアル端末系 (Serial Terminals)
@@ -40,7 +40,7 @@ F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の�
 | ペイン名 / 表示名 (ID) | 主な役割と可視化内容 | 主な操作方法・ショートカット |
 | :--- | :--- | :--- |
 | **Virtual Peripheral View**<br>(`genericPeripheralPane`) | PPA に基づく汎用ペリフェラル基板ビュー。ベクターグラフィック（`board.svg`）を高品質レンダリング。 | ・**マウス操作**: 50%〜400% ズーム、クリック＆ドラッグによる自由な視点移動（パンニング）。<br>・**制御スライダー**: 接続中のセンサー（ADC等）の入力電圧・物理値をリアルタイム操作。<br>・**スタンバイ画面**: プラグイン非接続時はシックなスタンバイ画面を表示。 |
-| **Virtual SD Card**<br>(`sdCard`) | 仮想 SD カードイメージのマウント状態とファイルシステム監視。 | ・**ファイル一覧**: SD カード内の保存ファイル一覧をツリー表示。<br>・**ファイルダンプ**: イメージ内のファイルをホスト PC へ直接ダウンロード。 |
+| **Virtual SD Card**<br>(`sdCard`) | 仮想 SD カードイメージのマウント状態とファイルシステム監視。 | ・**ファイル一覧**: SD カード内の保存ファイル一覧をツリー表示。<br>・**ファイルプレビュー**: `/api/sdcard/dump` を通じて選択ファイルの Text / HEX プレビューをリアルタイム表示。 |
 | **HDMI Output Preview**<br>(`hdmiOutput`) | 仮想 FPGA のフレームバッファから出力される映像信号（HDMI）のプレビュー。 | ・シミュレータが描画した画面フレームをリアルタイム表示。 |
 
 ### 4. 拡張・ロボティクス系 (Add-ons & Robotics)
@@ -49,7 +49,7 @@ F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の�
 | :--- | :--- | :--- |
 | **ros2_control Status & Jitter**<br>(`ros2ControlStatus`) | 1kHz 決定論的リアルタイム制御ループのジッター計測。 | ・リアルタイムループの平均ジッター（Avg Jitter）および最大ジッター（Max Jitter）を $\mu$s 単位で監視。 |
 | **ROS 2 Joint Tracking Waveform**<br>(`ros2JointWaveform`) | 左右車輪モーターの目標角速度（Cmd）と実測エンコーダ値（Actual）の追従性波形。 | ・左右ホイールの追従誤差（Velocity Error）や PID 応答波形をリアルタイム解析。 |
-| **ROS 2 Teleop & E-STOP Console**<br>(`ros2TeleopConsole`) | 自律走行ロボット（AMR）の手動操縦およびハードウェア非常停止制御。 | ・**操縦操作**: 画面上の仮想ジョイスティック、またはキーボードの `W`/`A`/`S`/`D` キーによる直感走行操縦。<br>・**Space キー / STOP**: 即座に速度ゼロ停止。<br>・**E-STOP ボタン**: ハードウェア非常停止回路のトリガー＆障害復旧（Recovery）。 |
+| **ROS 2 Teleop & E-STOP Console**<br>(`ros2TeleopConsole`) | 自律走行ロボット（AMR）の手動操縦およびハードウェア非常停止制御。 | ・**操縦操作**: 画面上の仮想ジョイスティック、またはキーボードの `W`/`A`/`S`/`D`・矢印キー（`ArrowUp`/`Down`/`Left`/`Right`）による直感走行操縦。<br>・**Space キー / STOP**: 即座に速度ゼロ停止。<br>・**E-STOP ボタン**: ハードウェア非常停止回路のトリガー＆障害復旧（Recovery）。 |
 | **AMR 2D Pose & Map**<br>(`ros2PoseMap2D`) | 左右車輪オドメトリから積算された 2D 自己位置（X, Y, $\theta$）と走行軌跡の描画。 | ・ロボットの走行ルート、旋回挙動（ピボットターン）、および現在位置ベクトルを平面マップ上にプロット。 |
 
 ## アーキテクチャ図
@@ -58,7 +58,7 @@ F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の�
 graph TD
     subgraph "FPGA-BoardlessBench (F-BB) Backend"
         VLogic["vlogic_controller.py"]
-        SHM["/tmp/vfpga_shm"]
+        SHM["/tmp/<board_name> (既定 /tmp/vfpga_reg)"]
     end
 
     subgraph "Dashboard Server (Node.js)"
@@ -151,7 +151,7 @@ flowchart TD
         CORE_CTRL["マルチコア制御<br/>(Aコア test_bin / Mコア remoteproc)"]
         SEED_CTRL["決定論的 PRNG シード設定<br/>(Off / Random / Fixed Seed)"]
         RATE_CTRL["障害注入率スライダー (1〜100%)"]
-        TARGET_GRID["6種類の障害注入対象を選択<br/>(I2C / SPI / UIO / CAN / CDMA / AXI)"]
+        TARGET_GRID["7種類の障害注入対象を選択<br/>(I2C / SPI / UIO / CAN / CDMA / AXI / Plant Bitflip)"]
         STALL_CTRL["AXI ストールサイクル範囲<br/>Min: 8 〜 Max: 32 cycles"]
         CLI_BTN["[Copy Reproduction CLI Command]<br/>ワンクリック CLI 再現コマンドコピー"]
     end
@@ -179,22 +179,23 @@ flowchart TD
    - **`Random Seed`**: 実行ごとにランダムな 64-bit シードを自動採番して未知の障害シナリオを探索。
    - **`Fixed Seed`**: 入力した特定のシード値に基づき `xorshift128+` / SplitMix64 により同一の乱数系列を決定論的に再現。サイコロアイコンをクリックで新しいランダムシードを即座に再ロール。
 
-3. **6種類の障害注入対象と障害内容**:
+3. **7種類の障害注入対象と障害内容**:
    - **I2C (NACK)**: センサー/EEPROM 通信時の NACK 応答および EIO/ENXIO エラー注入。
    - **SPI (Bit-Flip)**: 全二重 SPI 転送データの任意ビット反転（パリティ・チェックサム検証用）。
    - **UIO (Timeout)**: 割り込み待機（`read()` / `eventfd`）時の `ETIMEDOUT` タイムアウト注入。
    - **CAN (Drop)**: SocketCAN ネットワークにおけるフレーム欠落（パケットドロップ）。
    - **CDMA (DecErr)**: AXI CDMA 転送時のデコードエラー（`DMADecErr`）ステータス反転。
    - **AXI (Stall/DRAM)**: AXI4 Read Channel (`arvalid`/`arready`/`rvalid`/`rready`) への可変遅延キュー挿入。PS側 DRAM の帯域競合によるストール、およびバッファ満杯時のスレーブ・バックプレッシャー（`arready=0`）を完全再現。
+   - **Plant I/O (Bit-Flip)**: `FbbPlantBridge` 経由の `in_words`（プラント観測データ）に対する決定論的 1-bit 反転注入（`plant_bitflip`）。
 
 4. **AXI ストールサイクル範囲（Min / Max cycles）の直感的調整**:
    - `AXI (Stall/DRAM)` を有効化すると、直下にストールサイクル入力ボックス（`Min: 8` 〜 `Max: 32`）が自動展開。
    - CGB 2倍速モード（0.5$\mu$s デッドライン）のオーディオ FIFO や DMA バッファに対し、ストール期間をリアルタイムに変更してアンダーラン限界値をグラフィカルに検証可能。
 
 5. **ワンクリック CLI 再現コマンドコピー**:
-   - **`[Copy Reproduction CLI Command]`** ボタンを押すと、画面上の設定（アクティブシナリオ名、シード値、選択中ターゲット、ストールサイクル範囲）を反映した完全なコマンドがクリップボードへコピーされます：
+   - **`[Copy Reproduction CLI Command]`** ボタンを押すと、画面上の設定（アクティブシナリオ名、シード値、障害注入率、`--chaos-rate`、選択中ターゲット、ストールサイクル範囲、Lockstep 指定等）を反映した完全なコマンドがクリップボードへコピーされます：
      ```bash
-     bin/fbb test 01e_axi_contention_audio --chaos --seed=7080345091724213768 --chaos-targets=i2c,spi,uio,can,cdma,axi_stall --stall-min=8 --stall-max=32
+     bin/fbb test 01e_axi_contention_audio --chaos --seed=7080345091724213768 --chaos-rate=0.05 --chaos-targets=i2c,spi,uio,can,cdma,axi_stall --stall-min=8 --stall-max=32
      ```
    - CI/CD パイプラインやローカルターミナルへ即座にペーストして 100% 同一の障害を再現できます。
 
@@ -237,15 +238,22 @@ node server.js
 - `GET /api/manifest`: 現在ロードされているボード構成情報（`board_manifest.json`）を返します。
 - `GET /api/layout`: 現在アクティブなシナリオのフォルダから UI レイアウト情報（`fbb_layout.json`、または `?screen=<id>` 指定時は `fbb_layout_<screen>.json`）を読み込みます。
 - `POST /api/layout`: 現在アクティブなシナリオのフォルダへ UI レイアウト情報（`fbb_layout.json`、または `?screen=<id>` 指定時は `fbb_layout_<screen>.json`）を保存します。
-- `GET /api/scenario/cores`: 実行中のシナリオ内の各コアプロセス（Aコア/Mコア等）の PID および稼働状態を取得します。
+- `GET /api/scenario/status`: 実行中のシナリオ内の各コアプロセス（Aコア/Mコア/RTLシミュレータ等）の PID および稼働状態を取得します。
+- `POST /api/scenario/start`: 停止中のシナリオ（または指定された個別コア）を起動します。
 - `POST /api/scenario/stop`: 実行中のシナリオ（または指定された個別コア）を停止します。
 - `POST /api/scenario/restart`: シナリオ（または指定された個別コア）を停止し、指定されたカオス設定を適用して再起動します。
-- `POST /api/chaos/config`: カオス障害注入設定（有効/無効、シード値、障害率、ターゲット）を更新・配信します。
+- `POST /api/chaos/config`: カオス障害注入設定（有効/無効、シード値、障害率、ターゲット、同期モード）を更新・配信します。
 - `GET /api/dts/tree`: 32-bit物理アドレス空間のメモリマップ割り当て、デバイス間/High/Low未割り当て空間（Unmapped Gap）サイズ、および重なり検知ステータスとDTSソースを取得します。
-- `POST /api/dts/diagnose`: DTSエラーメッセージをローカルLLM (Ollama/qwen3.6) へ投入し、AIによる自然言語解説と推奨Fix Diffを取得します。
+- `POST /api/dts/diagnose`: DTSエラーメッセージをローカルLLM (Ollama `qwen3.6:35b`) へ投入し、AIによる自然言語解説と推奨Fix Diffを取得します。
+- `GET /api/ai/status` / `POST /api/ai/chat`: ローカル Ollama 連携ステータス確認と対話型チャットプロキシを提供します。
+- `GET /api/trace-history` / `POST /api/trace-export`: トレース履歴の取得、および AI 解析用フォーマット（Markdown / JSON / CSV）での `fbb_trace.*` 保存を提供します。
+- `GET /api/scenario/file` / `POST /api/scenario/file`: アクティブシナリオフォルダ内のホワイトリスト許可ファイルの安全な参照・保存を行います。
+- `GET /api/scenario/robot-manifest`: ロボット構成マニフェスト（`amr_manifest.json` 等）を取得します。
+- `GET /api/plugins/panes` / `GET /api/plugins/panes/:pluginId/:filename`: 動的発見された外部 DPPA ペイン一覧および ESM モジュールを配信します。
+- `GET /api/violations`: ガードページ境界違反ログを取得します。
 - `GET /api/sdcard/status`: 仮想 SD カードの現在のマウント・エミュレーションステータスを取得します。
 - `GET /api/sdcard/list`: 仮想 SD カードイメージ内のファイル一覧を取得します。
-- `GET /api/sdcard/dump`: 仮想 SD カードイメージから指定したファイルをダウンロードします。
+- `GET /api/sdcard/dump`: 仮想 SD カードイメージから指定ファイルの Text / HEX プレビュー用データを取得します。
 
 ## 設計上の配慮 (Design Philosophy)
 

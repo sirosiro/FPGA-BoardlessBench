@@ -78,8 +78,8 @@ graph TD
 | `right_wheel_joint/position` | State | ticks | 右車輪エンコーダ積算パルス位置 |
 | `right_wheel_joint/velocity` | State | ticks/s | 1ms 差分から算出された右車輪角速度 |
 
-### DTS MMIO レジスタマップ契約 (`/dev/uio0`)
-[config.dts](config.dts) で定義されている物理アドレス `0x40000000` のレジスタ配置：
+### DTS/GTR MMIO レジスタマップ契約 (`/dev/uio0`)
+[config.dts](config.dts) および [config.gtr](config.gtr) で定義されている物理アドレス `0x40000000` のレジスタ配置：
 
 | オフセット | レジスタ名 | 属性 | ビット幅 | ビットフィールド定義 & 仕様 |
 | :--- | :--- | :---: | :---: | :--- |

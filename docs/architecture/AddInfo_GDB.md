@@ -25,9 +25,9 @@ F-BB の統合 CLI ツールキット (`bin/fbb`) に実装された `debug` サ
 bin/fbb debug 01b
 
 # 出力例:
-# 🔨 [F-BB Debug] Building simulation engine & target for scenario: 01b_uio_irq_interrupt (Debug mode)...
-# 🚀 [F-BB Debug] Starting simulation backend (controller & vfpga_sim)...
-# 🐞 [F-BB Debug] Starting GDB on target: .../01b_uio_irq_interrupt/test_bin
+# [F-BB Debug] Building simulation engine & target for scenario: 01b_uio_irq_interrupt (Debug mode)...
+# [F-BB Debug] Starting simulation backend (controller & vfpga_sim)...
+# [F-BB Debug] Starting GDB on target: .../01b_uio_irq_interrupt/test_bin
 # [F-BB] GDB Extension loaded for model: generic-vfpga. Type 'fbb-info' or 'fbb-regs' to inspect.
 # (gdb) 
 ```
@@ -88,8 +88,12 @@ Aコア (Linux) と Mコア (FreeRTOS / ThreadX / Rust ベアメタル) が共�
 bin/fbb debug 10_amp_mcore_freertos
 
 # 【ターミナル 2: Mコア RTOS ファームウェアのデバッグ】
-cd tests/scenarios/10_amp_mcore_freertos
-gdb ./mcore_fw.elf
+# ※ remoteproc 経由で起動中の mcore_rtos.elf プロセスへ PID 指定でアタッチする（推奨）、
+#   もしくは FBB_MCORE=1 と LD_PRELOAD を付与して起動する
+pgrep -f mcore_rtos.elf
+gdb -p <MコアのPID>
+# または（バックエンド起動済みの状態で直接起動する場合）:
+# FBB_MCORE=1 LD_PRELOAD=/workspaces/FPGA-BoardlessBench/libfpgashim.so gdb ./tests/scenarios/10_amp_mcore_freertos/mcore_rtos.elf
 ```
 
 1. ターミナル 1 (Aコア) で共有メモリメッセージ送信直前に `break` を設定。
@@ -100,15 +104,15 @@ gdb ./mcore_fw.elf
 
 ## 3. Verilator C++ シミュレーションコアの GDB デバッグ
 
-F-BB では、Verilog RTL (`vfpga_top.v`) も Verilator によって C++ クラス (`Vvfpga_top.cpp`) に変換されてビルドされます。回路ロジック側の挙動や C++ ラッパー (`sim_main.cpp`) の同期処理をデバッグする場合も、同様に GDB を使用できます。
+F-BB では、Verilog RTL (`vfpga_top.v`) も Verilator によって C++ クラス (`Vvfpga_top`) に変換され、自動生成ラッパー (`src/sim/sim_main.cpp`) とともにプロジェクトルートの実行バイナリ `./vfpga_sim` へビルドされます。回路ロジック側の挙動や `sim_main.cpp` の同期処理をデバッグする場合も、同様に GDB を使用できます。
 
 ```bash
-cd tests/scenarios/07_verilator_custom_ip
-gdb ./sim_main
+# 例: 01b_uio_irq_interrupt を Debug ビルドした上でルート直下の vfpga_sim をデバッグ
+gdb ./vfpga_sim
 
-(gdb) break sim_main.cpp:45   # クロック駆動ループにブレークを設定
-(gdb) print top->clk          # RTLクロック信号の状態を表示
-(gdb) print top->custom_reg   # Verilogモジュール内部のレジスタ信号を表示
+(gdb) break main              # シミュレーションメインループ前後にブレークを設定
+(gdb) run tests/scenarios/01b_uio_irq_interrupt/config.gtr
+(gdb) print top->clk          # RTLクロック信号の状態を表示（※信号名は対象シナリオの vfpga_top.v に依存）
 ```
 
 ---
@@ -116,10 +120,11 @@ gdb ./sim_main
 ## 4. デバッグ実践のコツとトラブルシューティング
 
 ### ① デバッグシンボルの保持 (`-g` オプション)
-ソースコードの行番号や変数名を表示するには、CMake ビルド時に Debug モードを指定します。
+ソースコードの行番号や変数名を表示するには、CMake ビルド時に必ず対象シナリオの `SCENARIO_DIR` と Debug モードを指定します。
 
 ```bash
-cmake -DCMAKE_BUILD_TYPE=Debug ..
+mkdir -p build && cd build
+cmake -DCMAKE_BUILD_TYPE=Debug -DSCENARIO_DIR=tests/scenarios/01b_uio_irq_interrupt ..
 make -j$(nproc)
 ```
 
