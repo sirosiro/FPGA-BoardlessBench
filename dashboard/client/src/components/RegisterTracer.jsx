@@ -1188,17 +1188,22 @@ const RegisterTracer = ({ api }) => {
                 itemStyle={{ fontSize: '11px', padding: '2px 0' }}
                 labelStyle={{ color: '#8b949e', marginBottom: '4px' }}
                 formatter={(value, name, props) => {
-                  const key = name.split(' (')[0];
-                  const originalKey = registerKeys.find(k => k.replace(/_/g, ': ') === key) || key;
-                  const originalValue = props.payload[originalKey];
-                  if (originalValue == null) return ['', key];
+                  const rawKeyFromDataKey = typeof props?.dataKey === 'string' && props.dataKey.endsWith('_norm')
+                    ? props.dataKey.slice(0, -5)
+                    : null;
+                  const displayName = String(name || '').split(' (')[0];
+                  const originalKey = (rawKeyFromDataKey && props?.payload && props.payload[rawKeyFromDataKey] !== undefined)
+                    ? rawKeyFromDataKey
+                    : (registerKeys.find(k => k === displayName || k.replace(/_/g, ': ') === displayName || regMetaMap[k]?.name === displayName) || displayName);
+                  const originalValue = props?.payload?.[originalKey];
+                  if (originalValue == null) return ['', displayName];
                   const hexStr = `0x${(Number(originalValue) >>> 0).toString(16).padStart(8, '0')}`;
                   if (mode === 'unsigned') {
-                    return [hexStr, key];
+                    return [hexStr, displayName];
                   } else {
                     const signedVal = toInt32(originalValue);
                     const signStr = signedVal >= 0 ? `+${signedVal.toLocaleString()}` : signedVal.toLocaleString();
-                    return [`${hexStr} (${signStr})`, key];
+                    return [`${hexStr} (${signStr})`, displayName];
                   }
                 }}
               />

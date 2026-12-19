@@ -21,12 +21,27 @@ const chokidar = require('chokidar');
 const { spawn, exec, execSync, execFileSync } = require('child_process');
 
 
+const EXTRA_ALLOWED_CORS_ORIGINS = new Set(
+    (process.env.FBB_CORS_ORIGINS || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+);
+
+function isAllowedOrigin(origin, callback) {
+    if (!origin) return callback(null, true);
+    if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin) || EXTRA_ALLOWED_CORS_ORIGINS.has(origin)) {
+        return callback(null, true);
+    }
+    return callback(null, false);
+}
+
 const app = express();
-app.use(cors());
+app.use(cors({ origin: isAllowedOrigin }));
 app.use(express.json({ limit: '2mb' })); // @intent:rationale フロントエンドから送信されるレイアウトやトレースエクスポート用のJSONデータを受信・解析するためにBody Parserを有効化します。
 const server = http.createServer(app);
 const io = new Server(server, {
-    cors: { origin: "*" }
+    cors: { origin: isAllowedOrigin }
 });
 
 const MANIFEST_PATH = path.join(__dirname, 'data/board_manifest.json');
@@ -162,7 +177,7 @@ const DEFAULT_CHAOS_TARGETS = {
 };
 let currentChaosConfig = {
     enabled: false,
-    mode: 'random', // 'off', 'random', 'fixed'
+    mode: 'off', // 'off', 'random', 'fixed'
     seed: '',
     rate: 0.20,
     stall_min: 8,
@@ -1514,12 +1529,21 @@ io.on('connection', (socket) => {
         console.log(`[Backend] peripheral:action received: pluginId=${pluginId}, control=${control}, value=${value}, shm_file=${shm_file}`);
 
         // Data-driven SHM injection for virtual analog/sensor controls
-        const targetShmFile = shm_file || 'spi_adc';
-        const targetPath = path.isAbsolute(targetShmFile) ? targetShmFile : path.join('/dev/shm', targetShmFile);
+        const targetShmFile = shm_file !== undefined && shm_file !== null ? shm_file : 'spi_adc';
+        if (typeof targetShmFile !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(targetShmFile) || targetShmFile === '.' || targetShmFile === '..') {
+            console.warn(`[Backend Security] Rejected invalid shm_file in peripheral:action: ${String(targetShmFile)}`);
+            return;
+        }
+        const targetPath = path.resolve('/dev/shm', targetShmFile);
+        if (!targetPath.startsWith('/dev/shm' + path.sep)) {
+            console.warn(`[Backend Security] Rejected shm_file outside /dev/shm: ${targetPath}`);
+            return;
+        }
 
+        let fd = null;
         try {
             let numVal = typeof value === 'number' ? value : parseFloat(value);
-            if (isNaN(numVal)) return;
+            if (!Number.isFinite(numVal)) return;
 
             let rawVal = numVal;
             const minVal = typeof min === 'number' ? min : 0;
@@ -1527,21 +1551,31 @@ io.on('connection', (socket) => {
             const rMin = typeof raw_min === 'number' ? raw_min : 0;
             const rMax = typeof raw_max === 'number' ? raw_max : 4095;
 
-            if (numVal >= minVal && numVal <= maxVal) {
+            if (numVal >= minVal && numVal <= maxVal && maxVal !== minVal) {
                 rawVal = Math.round(((numVal - minVal) / (maxVal - minVal)) * (rMax - rMin)) + rMin;
             }
+            if (!Number.isFinite(rawVal)) return;
             rawVal = Math.max(rMin, Math.min(rMax, Math.round(rawVal)));
+            rawVal = Math.max(0, Math.min(65535, rawVal));
 
-            const channelIdx = parseInt((control || '0').replace(/\D/g, ''), 10) || 0;
-            const byteOffset = typeof shm_offset === 'number' ? shm_offset : channelIdx * 2;
+            const channelIdx = parseInt(String(control || '0').replace(/\D/g, ''), 10) || 0;
+            const byteOffset = shm_offset !== undefined ? Number(shm_offset) : channelIdx * 2;
+            if (!Number.isInteger(byteOffset) || byteOffset < 0 || byteOffset > 65534) {
+                console.warn(`[Backend Security] Rejected invalid shm_offset in peripheral:action: ${shm_offset}`);
+                return;
+            }
 
-            let fd;
             if (!fs.existsSync(targetPath)) {
                 fd = fs.openSync(targetPath, 'w+');
                 fs.ftruncateSync(fd, Math.max(16, byteOffset + 2));
             } else {
+                const lstat = fs.lstatSync(targetPath);
+                if (!lstat.isFile()) {
+                    console.warn(`[Backend Security] Rejected non-regular shm target: ${targetPath}`);
+                    return;
+                }
                 fd = fs.openSync(targetPath, 'r+');
-                const stats = fs.statSync(targetPath);
+                const stats = fs.fstatSync(fd);
                 if (stats.size < byteOffset + 2) {
                     fs.ftruncateSync(fd, Math.max(16, byteOffset + 2));
                 }
@@ -1550,13 +1584,16 @@ io.on('connection', (socket) => {
             const buf = Buffer.alloc(2);
             buf.writeUInt16LE(rawVal, 0);
             fs.writeSync(fd, buf, 0, 2, byteOffset);
-            fs.closeSync(fd);
             console.log(`[Backend] Updated ${targetPath} at offset ${byteOffset} to raw value ${rawVal}`);
 
             // Broadcast registers and updates
             broadcastRegisters(true);
         } catch (e) {
             console.error(`[Backend Error] peripheral:action failed for ${targetPath}:`, e.message);
+        } finally {
+            if (fd !== null) {
+                try { fs.closeSync(fd); } catch (_) {}
+            }
         }
     });
 
@@ -1849,22 +1886,41 @@ app.get('/api/scenario/robot-manifest', (req, res) => {
 });
 
 
-// GET /api/file - Serve temporary telemetry / artifact files (e.g. /tmp/fbb_scenario_telemetry.json)
+// GET /api/file - Serve temporary JSON telemetry / artifact files under /tmp or /dev/shm
+const MAX_API_FILE_BYTES = 16 * 1024 * 1024;
 app.get('/api/file', (req, res) => {
     const filePath = req.query.path;
-    if (!filePath) {
-        return res.status(400).json({ error: 'Missing path query parameter' });
+    if (typeof filePath !== 'string' || !filePath || filePath.includes('\0') || !path.isAbsolute(filePath)) {
+        return res.status(400).json({ error: 'Invalid path query parameter' });
     }
-    const normalized = path.normalize(filePath);
-    if (!normalized.startsWith('/tmp/') && !normalized.startsWith('/dev/shm/')) {
+    const resolved = path.resolve(filePath);
+    if (!resolved.startsWith('/tmp' + path.sep) && !resolved.startsWith('/dev/shm' + path.sep)) {
         return res.status(403).json({ error: 'Access forbidden: outside /tmp or /dev/shm' });
     }
+    const baseName = path.basename(resolved);
+    if (baseName.startsWith('.') || path.extname(resolved).toLowerCase() !== '.json') {
+        return res.status(403).json({ error: 'Access forbidden: only non-hidden .json files are allowed' });
+    }
     try {
-        if (fs.existsSync(normalized)) {
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            return res.sendFile(normalized);
+        if (!fs.existsSync(resolved)) {
+            return res.status(404).json({ message: 'File not found' });
         }
-        return res.status(404).json({ message: 'File not found' });
+        const realPath = fs.realpathSync(resolved);
+        if (!realPath.startsWith('/tmp' + path.sep) && !realPath.startsWith('/dev/shm' + path.sep)) {
+            return res.status(403).json({ error: 'Access forbidden: symlink escapes /tmp or /dev/shm' });
+        }
+        if (path.basename(realPath).startsWith('.') || path.extname(realPath).toLowerCase() !== '.json') {
+            return res.status(403).json({ error: 'Access forbidden: symlink target is not an allowed .json file' });
+        }
+        const stat = fs.statSync(realPath);
+        if (!stat.isFile()) {
+            return res.status(400).json({ error: 'Target path is not a regular file' });
+        }
+        if (stat.size > MAX_API_FILE_BYTES) {
+            return res.status(413).json({ error: 'File too large' });
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.sendFile(realPath);
     } catch (e) {
         return res.status(500).json({ error: e.message });
     }
@@ -2069,23 +2125,53 @@ app.post('/api/layout', (req, res) => {
 const ALLOWED_SCENARIO_FILE_EXTENSIONS = new Set([
     '.py', '.c', '.h', '.cpp', '.hpp', '.dts', '.dtsi', '.json', '.txt', '.md', '.sh', '.v', '.sv'
 ]);
+const WRITABLE_SCENARIO_FILE_EXTENSIONS = new Set([
+    '.py', '.c', '.h', '.cpp', '.hpp', '.dts', '.dtsi', '.json', '.txt', '.md', '.v', '.sv'
+]);
 
-function resolveScenarioFilePath(filename) {
-    if (!filename || typeof filename !== 'string') return null;
+function resolveScenarioFilePath(filename, { forWrite = false } = {}) {
+    if (!filename || typeof filename !== 'string' || filename.includes('\0')) return null;
     const normalized = path.normalize(filename).replace(/\\/g, '/');
     if (normalized.startsWith('..') || path.isAbsolute(normalized)) return null;
 
     const ext = path.extname(normalized).toLowerCase();
-    if (!ALLOWED_SCENARIO_FILE_EXTENSIONS.has(ext)) return null;
+    const allowedExts = forWrite ? WRITABLE_SCENARIO_FILE_EXTENSIONS : ALLOWED_SCENARIO_FILE_EXTENSIONS;
+    if (!allowedExts.has(ext)) return null;
 
     const scnDir = getActiveScenarioDir();
     if (!scnDir || !fs.existsSync(scnDir)) return null;
 
-    const fullPath = path.resolve(scnDir, normalized);
-    const resolvedScn = path.resolve(scnDir);
-    if (!fullPath.startsWith(resolvedScn + path.sep) && fullPath !== resolvedScn) return null;
+    let realScn;
+    try {
+        realScn = fs.realpathSync(scnDir);
+    } catch (_) {
+        return null;
+    }
 
-    return { fullPath, normalized, scnDir };
+    const fullPath = path.resolve(realScn, normalized);
+    if (!fullPath.startsWith(realScn + path.sep)) return null;
+
+    try {
+        if (fs.existsSync(fullPath)) {
+            const realTarget = fs.realpathSync(fullPath);
+            if (!realTarget.startsWith(realScn + path.sep)) return null;
+            return { fullPath: realTarget, normalized, scnDir: realScn };
+        }
+        if (forWrite) {
+            let probeDir = path.dirname(fullPath);
+            while (!fs.existsSync(probeDir)) {
+                const parent = path.dirname(probeDir);
+                if (parent === probeDir) return null;
+                probeDir = parent;
+            }
+            const realProbe = fs.realpathSync(probeDir);
+            if (realProbe !== realScn && !realProbe.startsWith(realScn + path.sep)) return null;
+        }
+    } catch (_) {
+        return null;
+    }
+
+    return { fullPath, normalized, scnDir: realScn };
 }
 
 // GET /api/scenario/file?name=<relative_file_path>
@@ -2128,7 +2214,7 @@ app.post('/api/scenario/file', (req, res) => {
     if (content === undefined || typeof content !== 'string') {
         return res.status(400).json({ error: 'Missing or invalid "content" in request body' });
     }
-    const resolved = resolveScenarioFilePath(filename);
+    const resolved = resolveScenarioFilePath(filename, { forWrite: true });
     if (!resolved) {
         return res.status(400).json({ error: 'Invalid file name, path traversal detected, or unsupported extension' });
     }
@@ -2258,18 +2344,20 @@ app.get('/api/sdcard/list', (req, res) => {
     }
 });
 
+const MAX_SDCARD_DUMP_BYTES = 2 * 1024 * 1024;
 app.get('/api/sdcard/dump', (req, res) => {
     const sdDir = getSdCardDir();
     const fileName = req.query.file;
     const format = req.query.format || 'text';
 
-    if (!fileName) {
+    if (typeof fileName !== 'string' || !fileName.length || fileName.includes('\0')) {
         return res.status(400).json({ error: 'file parameter is required' });
     }
 
-    const filePath = path.resolve(sdDir, fileName);
-    // Path traversal prevention
-    if (!filePath.startsWith(path.resolve(sdDir))) {
+    const resolvedSdDir = path.resolve(sdDir);
+    const filePath = path.resolve(resolvedSdDir, fileName);
+    // Path traversal prevention (including sibling-prefix bypass)
+    if (!filePath.startsWith(resolvedSdDir + path.sep)) {
         return res.status(403).json({ error: 'Access denied' });
     }
 
@@ -2278,8 +2366,20 @@ app.get('/api/sdcard/dump', (req, res) => {
     }
 
     try {
+        const realSdDir = fs.realpathSync(resolvedSdDir);
+        const realFilePath = fs.realpathSync(filePath);
+        if (!realFilePath.startsWith(realSdDir + path.sep)) {
+            return res.status(403).json({ error: 'Access denied' });
+        }
+        const stat = fs.statSync(realFilePath);
+        if (!stat.isFile()) {
+            return res.status(400).json({ error: 'Target path is not a regular file' });
+        }
+        if (stat.size > MAX_SDCARD_DUMP_BYTES) {
+            return res.status(413).json({ error: 'File too large to dump' });
+        }
         if (format === 'hex') {
-            const buffer = fs.readFileSync(filePath);
+            const buffer = fs.readFileSync(realFilePath);
             let hexDump = '';
             for (let i = 0; i < buffer.length; i += 16) {
                 const offset = i.toString(16).padStart(8, '0');
@@ -2300,7 +2400,7 @@ app.get('/api/sdcard/dump', (req, res) => {
             }
             return res.type('text/plain').send(hexDump);
         } else {
-            const content = fs.readFileSync(filePath, 'utf8');
+            const content = fs.readFileSync(realFilePath, 'utf8');
             return res.type('text/plain').send(content);
         }
     } catch (e) {
@@ -2938,6 +3038,7 @@ setupUartBaudWatcher();
 setupMemoryViolationWatcher();
 
 const PORT = process.env.PORT || 8080;
-server.listen(PORT, () => {
-    console.log(`[Backend] Dashboard Server running on http://localhost:${PORT}`);
+const BIND_HOST = process.env.FBB_BIND_HOST || '0.0.0.0';
+server.listen(PORT, BIND_HOST, () => {
+    console.log(`[Backend] Dashboard Server running on http://${BIND_HOST}:${PORT}`);
 });

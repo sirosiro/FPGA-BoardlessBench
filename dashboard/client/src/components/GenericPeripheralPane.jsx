@@ -2,10 +2,22 @@ import React, { useState } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { useDashboard } from './DashboardContext';
 
+function sanitizeSvgMarkup(markup) {
+  return markup
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<object\b[^>]*>[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed\b[^>]*\/?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s(xlink:href|href|src)\s*=\s*(?:"\s*(?:javascript:|data:text\/html)[^"]*"|'\s*(?:javascript:|data:text\/html)[^']*'|(?:javascript:|data:text\/html)[^\s>]+)/gi, '');
+}
+
 function extractSvgInnerHtml(svgStr) {
   if (!svgStr) return '';
   const match = svgStr.match(/<svg[^>]*>([\s\S]*)<\/svg>/i);
-  return match ? match[1] : svgStr;
+  const inner = match ? match[1] : svgStr;
+  return sanitizeSvgMarkup(inner);
 }
 
 // PPA 5.0 Vector Segment Component

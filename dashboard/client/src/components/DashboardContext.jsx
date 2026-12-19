@@ -12,8 +12,8 @@ const DEFAULT_CHAOS_TARGETS = {
 };
 
 const DEFAULT_CHAOS_CONFIG = {
-  enabled: true,
-  mode: 'random',
+  enabled: false,
+  mode: 'off',
   seed: '',
   rate: 0.20,
   stall_min: 8,
