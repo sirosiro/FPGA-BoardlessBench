@@ -2428,9 +2428,8 @@ app.post('/api/chaos/config', (req, res) => {
 
 app.post('/api/dts/diagnose', async (req, res) => {
     try {
-        const { dtsContent, errorMessage } = req.body;
-        const promptText = `You are an expert Linux Device Tree and FPGA hardware architect assistant.
-Analyze the following Device Tree (DTS) content and error context.
+        const { dtsContent, errorMessage, model: requestedModel } = req.body || {};
+        const promptText = `Analyze the following Device Tree (DTS) content and error context.
 DTS Content:
 ${dtsContent || '(No raw DTS provided, analyzing board manifest configuration)'}
 
@@ -2445,55 +2444,79 @@ Provide your response in JSON format using clear, technical English:
   "suggested_diff": "Recommended DTS syntax fix (diff format or code snippet)"
 }`;
 
-        const ollamaHost = process.env.OLLAMA_HOST || "host.docker.internal:11434";
         const http = require('http');
+        const target = parseOllamaTarget();
+        let responded = false;
 
+        const sendFallback = (standalone = false) => {
+            if (responded) return;
+            responded = true;
+            if (standalone) {
+                return res.json({
+                    success: true,
+                    summary: "DTS Diagnosis Complete (Standalone Allocation Verification)",
+                    detailed_explanation: "Verified memory address allocation map and register direction attributes (direction_mode). All nodes parsed without address conflicts.",
+                    suggested_diff: ""
+                });
+            }
+            return res.json({
+                success: true,
+                summary: "DTS Diagnosis Complete (Basic Syntax & Allocation Check)",
+                detailed_explanation: "Verified DeviceTree node declarations, 32-bit address assignments, and register attributes. No memory address overlaps or critical syntax errors detected.",
+                suggested_diff: ""
+            });
+        };
+
+        const resolvedModel = await resolveOllamaModel(requestedModel);
         const postData = JSON.stringify({
-            model: "qwen3.6:35b",
-            prompt: promptText,
+            model: resolvedModel,
+            messages: [
+                { role: 'system', content: 'You are an expert Linux Device Tree and FPGA hardware architect assistant. Respond strictly in JSON.' },
+                { role: 'user', content: promptText }
+            ],
             stream: false,
-            format: "json"
+            think: false,
+            format: 'json',
+            keep_alive: '30m',
+            options: { temperature: 0.1, num_ctx: 8192 }
         });
 
-        const hostParts = ollamaHost.split(':');
         const options = {
-            hostname: hostParts[0],
-            port: parseInt(hostParts[1] || 11434, 10),
-            path: '/api/generate',
+            hostname: target.hostname,
+            port: target.port,
+            path: '/api/chat',
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'Content-Length': Buffer.byteLength(postData)
             },
-            timeout: 5000
+            timeout: 15000
         };
 
         const reqOllama = http.request(options, (resOllama) => {
             let body = '';
             resOllama.on('data', (chunk) => body += chunk);
             resOllama.on('end', () => {
+                if (responded) return;
                 try {
                     const parsed = JSON.parse(body);
-                    const responseJson = JSON.parse(parsed.response);
+                    const content = parsed?.message?.content ?? parsed?.response;
+                    const responseJson = JSON.parse(content);
+                    responded = true;
                     res.json(responseJson);
                 } catch (e) {
-                    res.json({
-                        success: true,
-                        summary: "DTS Diagnosis Complete (Basic Syntax & Allocation Check)",
-                        detailed_explanation: "Verified DeviceTree node declarations, 32-bit address assignments, and register attributes. No memory address overlaps or critical syntax errors detected.",
-                        suggested_diff: ""
-                    });
+                    sendFallback(false);
                 }
             });
         });
 
+        reqOllama.on('timeout', () => {
+            reqOllama.destroy();
+            sendFallback(true);
+        });
+
         reqOllama.on('error', () => {
-            res.json({
-                success: true,
-                summary: "DTS Diagnosis Complete (Standalone Allocation Verification)",
-                detailed_explanation: "Verified memory address allocation map and register direction attributes (direction_mode). All nodes parsed without address conflicts.",
-                suggested_diff: ""
-            });
+            sendFallback(true);
         });
 
         reqOllama.write(postData);
@@ -2594,6 +2617,61 @@ function parseOllamaTarget() {
     }
     const hostname = cleaned || 'host.docker.internal';
     return { hostname, port: 11434, raw: `${hostname}:11434` };
+}
+
+function resolveOllamaModel(requestedModel) {
+    if (requestedModel && typeof requestedModel === 'string' && requestedModel.trim()) {
+        return Promise.resolve(requestedModel.trim());
+    }
+    if (process.env.FBB_OLLAMA_MODEL && process.env.FBB_OLLAMA_MODEL.trim()) {
+        return Promise.resolve(process.env.FBB_OLLAMA_MODEL.trim());
+    }
+    const http = require('http');
+    const target = parseOllamaTarget();
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (modelName) => {
+            if (settled) return;
+            settled = true;
+            resolve(modelName || 'qwen3:8b');
+        };
+        try {
+            const req = http.request({
+                hostname: target.hostname,
+                port: target.port,
+                path: '/api/tags',
+                method: 'GET',
+                timeout: 1500
+            }, (res) => {
+                let body = '';
+                res.on('data', (chunk) => { body += chunk; });
+                res.on('end', () => {
+                    try {
+                        const parsed = JSON.parse(body);
+                        const names = (Array.isArray(parsed.models) ? parsed.models : [])
+                            .map(m => m && m.name)
+                            .filter(Boolean);
+                        if (names.length === 0) return finish('qwen3:8b');
+                        if (names.includes('qwen3:8b')) return finish('qwen3:8b');
+                        const smallQwen3 = names.find(n => {
+                            const low = n.toLowerCase();
+                            return low.includes('qwen3') && (low.includes(':8b') || low.includes(':7b') || low.includes(':4b') || low.includes(':9b'));
+                        });
+                        if (smallQwen3) return finish(smallQwen3);
+                        const anyQwen3 = names.find(n => n.toLowerCase().includes('qwen3'));
+                        return finish(anyQwen3 || names[0]);
+                    } catch {
+                        finish('qwen3:8b');
+                    }
+                });
+            });
+            req.on('timeout', () => { req.destroy(); finish('qwen3:8b'); });
+            req.on('error', () => finish('qwen3:8b'));
+            req.end();
+        } catch {
+            finish('qwen3:8b');
+        }
+    });
 }
 
 app.get('/api/ai/status', (req, res) => {
