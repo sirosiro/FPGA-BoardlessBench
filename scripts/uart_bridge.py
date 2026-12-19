@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+"""
+@file scripts/uart_bridge.py
+@intent:responsibility
+    仮想シリアル PTY デバイスとローカル TCP ソケット間で双方向バイト中継を行う軽量ブリッジ。
+"""
 import os
 import sys
 import socket

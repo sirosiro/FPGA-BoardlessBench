@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility DTS 駆動（SoC 非依存）の複数チャネル GPIO LED/入力トグルグリッド描画および Time-Travel Read-Only ロック
+ */
 import { ToggleRight } from 'lucide-react';
 import { useDashboard, useRegisters } from './DashboardContext';
 

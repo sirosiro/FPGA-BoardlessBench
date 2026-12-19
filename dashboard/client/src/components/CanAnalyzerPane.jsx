@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility CAN バス受信フレームのリアルタイム一覧・ID/CH フィルタ表示および任意 CAN フレーム送信ペイン
+ */
 import { useState, useEffect, useRef } from 'react';
 import { useDashboard } from './DashboardContext';
 import { Play, Pause, Trash2, Send, Filter, Radio, Car } from 'lucide-react';

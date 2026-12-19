@@ -47,6 +47,8 @@ class GdbExtensionGenerator(BaseGenerator):
         devices_json = json.dumps(devices_data, indent=4)
         model_name = getattr(model, "model_name", getattr(model, "name", "generic-vfpga"))
         shm_name = getattr(model, "name", "vfpga")
+        uio_devs = model.get_uio_devices() if hasattr(model, "get_uio_devices") else []
+        shm_base_addr = min(d.base_addr for d in uio_devs) if uio_devs else 0
 
         script_content = f'''# Auto-generated GDB / LLDB Extension for FPGA-BoardlessBench (F-BB)
 # Model: {model_name}
@@ -59,7 +61,21 @@ import os
 
 FBB_MODEL_NAME = "{model_name}"
 FBB_SHM_FILE = "/tmp/{shm_name}"
+FBB_SHM_BASE_ADDR = 0x{shm_base_addr:08X}
 FBB_DEVICES = {devices_json}
+
+FBB_DEV_TYPE_NAMES = {{
+    0: "NONE",
+    1: "MEM",
+    2: "UIO",
+    3: "I2C",
+    4: "SPI",
+    5: "UART",
+    6: "RPMSG",
+    7: "CAN",
+    8: "GPIOCHIP",
+    9: "GPIOLINE",
+}}
 
 
 class FbbRegsCommand(gdb.Command):
@@ -117,9 +133,10 @@ Usage: fbb-regs [device_name_or_filter]"""
                 if not read_success:
                     shm_val = None
                     try:
-                        if os.path.exists(FBB_SHM_FILE):
+                        shm_offset = addr - FBB_SHM_BASE_ADDR
+                        if shm_offset >= 0 and os.path.exists(FBB_SHM_FILE):
                             with open(FBB_SHM_FILE, "rb") as sf:
-                                sf.seek(reg["offset"])
+                                sf.seek(shm_offset)
                                 raw = sf.read(4)
                                 if len(raw) == 4:
                                     shm_val = struct.unpack("<I", raw)[0]
@@ -208,15 +225,17 @@ Usage: fbb-write <REG_NAME|ADDRESS> <VALUE_HEX_OR_DEC>"""
                 pass
 
         wrote_shm = False
-        if reg_offset is not None:
-            try:
-                if os.path.exists(FBB_SHM_FILE):
-                    with open(FBB_SHM_FILE, "r+b") as sf:
-                        sf.seek(reg_offset)
-                        sf.write(struct.pack("<I", val))
-                        wrote_shm = True
-            except Exception:
-                pass
+        if addr is not None:
+            shm_offset = addr - FBB_SHM_BASE_ADDR
+            if shm_offset >= 0:
+                try:
+                    if os.path.exists(FBB_SHM_FILE):
+                        with open(FBB_SHM_FILE, "r+b") as sf:
+                            sf.seek(shm_offset)
+                            sf.write(struct.pack("<I", val))
+                            wrote_shm = True
+                except Exception:
+                    pass
 
         if wrote_mem or wrote_shm:
             target_desc = reg_name if reg_name else f"0x{{addr:08X}}"
@@ -238,6 +257,34 @@ Usage: fbb-fds"""
             dev_type = dev["type"]
             base = f"0x{{dev['base_addr']:08X}}" if dev['base_addr'] else "N/A"
             print(f"  * Node: {{dev['name']:<20}} Type: {{dev_type:<8}} Base: {{base:<12}} Size: 0x{{dev['size']:X}}")
+
+        print("\\n  --- Active Virtual FDs (live C-Shim fd_contexts) ---")
+        try:
+            fd_contexts = gdb.parse_and_eval("fd_contexts")
+            max_fds = int(fd_contexts.type.sizeof // fd_contexts[0].type.sizeof)
+            active_count = 0
+            for fd in range(max_fds):
+                entry = fd_contexts[fd]
+                dev_type_id = int(entry["type"])
+                if dev_type_id != 0:
+                    active_count += 1
+                    type_name = FBB_DEV_TYPE_NAMES.get(dev_type_id, f"UNKNOWN({{dev_type_id}})")
+                    sub_id = int(entry["sub_id"])
+                    extra = ""
+                    if dev_type_id == 2:
+                        extra = f" eventfd={{int(entry['eventfd_fd'])}}"
+                    elif dev_type_id == 3:
+                        extra = f" slave_addr=0x{{int(entry['i2c_slave_addr']):02X}}"
+                    elif dev_type_id == 7:
+                        extra = f" ifindex={{int(entry['can_ifindex'])}}"
+                    print(f"    FD {{fd:<4}} Type={{type_name:<9}} sub_id={{sub_id}}{{extra}}")
+            if active_count == 0:
+                print("    (No active virtual FDs currently open)")
+        except gdb.error as e:
+            print(f"    (Live fd_contexts unavailable: {{e}})")
+        except Exception as e:
+            print(f"    (Unable to inspect live fd_contexts: {{e}})")
+
         print("  * System calls intercepted: open, read, write, ioctl, mmap, munmap, close, socket, bind, connect\\n")
 
 

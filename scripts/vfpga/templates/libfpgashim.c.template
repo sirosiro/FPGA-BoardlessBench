@@ -37,6 +37,18 @@
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <stdint.h>
+/* Avoid including <linux/rpmsg.h>: its _RPMSG_H_ guard collides with OpenAMP's <openamp/rpmsg.h>. */
+struct fbb_rpmsg_endpoint_info {
+    char name[32];
+    uint32_t src;
+    uint32_t dst;
+};
+#ifndef RPMSG_CREATE_EPT_IOCTL
+#define RPMSG_CREATE_EPT_IOCTL _IOW(0xb5, 0x1, struct fbb_rpmsg_endpoint_info)
+#endif
+#ifndef RPMSG_DESTROY_EPT_IOCTL
+#define RPMSG_DESTROY_EPT_IOCTL _IO(0xb5, 0x2)
+#endif
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <poll.h>
@@ -2130,7 +2142,16 @@ int ioctl(int fd, unsigned long request, ...) {
     if (fd >= 0 && fd < MAX_FDS) {
         FbbDeviceContext ctx = fd_contexts[fd];
         if (ctx.type == FBB_DEV_RPMSG) {
-            return 0; // RPMsg ioctl dummy success
+            if (request == RPMSG_CREATE_EPT_IOCTL) {
+                if (!argp) { errno = EFAULT; return -1; }
+                return 0;
+            }
+            if (request == RPMSG_DESTROY_EPT_IOCTL) {
+                teardown_rpmsg_if_match(fd, 0);
+                return 0;
+            }
+            errno = ENOTTY;
+            return -1;
         }
         if (ctx.type == FBB_DEV_I2C) {
             int i2c_bus_id = ctx.sub_id;

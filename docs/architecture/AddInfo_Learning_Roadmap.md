@@ -49,7 +49,7 @@ flowchart TD
 | 順番 | シナリオ名 | 学ぶこと | なぜこの順番か |
 | :--- | :--- | :--- | :--- |
 | **3-1** | [01c_protocol_assertion](../../tests/scenarios/01c_protocol_assertion/README.md) | ハードウェアの自動検証 | 回路がプロトコル違反（おかしな動き）をしていないかを自動で検知するテスト手法。 |
-| **3-2** | [20_dma_cdma](../../tests/scenarios/20_dma_cdma/README.md) | DMA転送 (AXI CDMA) | CPUが1個ずつコピーするのではなく、専用ハードウェア（DMA）にメモリ間転送を丸投げする超高速化技術を学ぶ。 |
+| **3-2** | [20_dma_cdma](../../tests/scenarios/20_dma_cdma/README.md) | DMA転送 (AXI CDMA) | CPUが1個ずつコピーするのではなく、専用ハードウェア（DMA）にメモリ間転送をオフロード（委譲）する高速化技術を学ぶ。 |
 | **3-3** | [21_can_socketcan_ecu](../../tests/scenarios/21_can_socketcan_ecu/README.md) | 車載CAN通信 & OBD-II | 自動車や産業機械の標準ネットワーク（CAN）と、LinuxのSocketCANスタックを体験する。 |
 | **3-4** | [01d_chaos_fault_injection](../../tests/scenarios/01d_chaos_fault_injection/README.md)<br>[01e_axi_contention_audio](../../tests/scenarios/01e_axi_contention_audio/README.md) | 決定論的カオス・AXIバス競合 | 通信エラーやビット反転、およびAXIバス遅延・メモリストールに対する耐障害性とデッドライン設計を検証する。 |
 | **3-5** | [19_acore_sd](../../tests/scenarios/19_acore_sd/README.md) | 仮想SDカード (ブロックデバイス) | Linux Aコアにおける `mount`/`umount` フックと仮想SDカードファイルの透過的アクセス・プレビューを体験する。 |

@@ -1,5 +1,21 @@
 # Architecture Manifest: Scenario P02 自律移動ロボット (AMR) × ROS 2 統合制御
 
+## Part 1: このマニフェストの取扱説明書 (Guide)
+
+### 1.1 目的 (Purpose)
+本マニフェストは、`P02_robot_amr_ros2` における `ros2_control` 透過制御、運動学/オドメトリ処理、および 2-Tier DPPA/PPA コックピットの設計原則と不変条件を規定する。
+
+### 1.2 憲章の書き方 (Guidelines)
+- 汎用コアペインと `amr_manifest.json` によるデータ駆動描画の境界を明確に保つ。
+- 実機ビルド時にホスト側ブリッジ（`/tmp/fbb_amr_*.json`）が混入しない `#ifndef FBB_TARGET_HW` 分離を維持する。
+
+### 1.3 リスクと対策 (Risks and Mitigations)
+- **フロントエンドへのロボット固有寸法のハードコード**: 車体寸法・ミッション定義は必ず `amr_manifest.json` から動的取得する。
+
+---
+
+## Part 2: マニフェスト本体 (Content)
+
 本ドキュメントは、自律移動ロボット（AMR: Autonomous Mobile Robot）の差動二輪運動学、Linux UIO (`/dev/uio0`) を用いた 1kHz リアルタイム制御ループ、および Web ダッシュボードのマルチペイン・コックピットを統合した総合実践シナリオ **`P02_robot_amr_ros2`** のアーキテクチャ設計仕様書です。
 
 ---
@@ -113,3 +129,12 @@ graph TD
   - **Rationale**:
     - DPPA の最大の強みであるマルチモニタ Pop-out (`createPortal`) およびグリッドレイアウト分割を最大限に活かし、従来の CLI ツールより直感的なデバッグ環境を提供するため。
     - 将来の「4輪メカナム車」や「多関節ロボットアーム」シナリオにおいて、フロントエンドの修正なしに同一の汎用ペイン群を 100% 再利用可能にするため。
+
+---
+
+## 6. AI との協調に関する指針 (AI Collaboration Policy)
+- 本シナリオおよび関連ペイン（`Ros2*Pane.jsx`）の改修時は、Time-Travel Debugging 互換の `useScenarioTelemetry()` 経由購読および `amr_manifest.json` 単一情報源原則を遵守すること。
+- ホスト向けテレメトリ/コマンドファイルブリッジは `#ifndef FBB_TARGET_HW` で隔離し、実機透過性を維持すること。
+
+## 7. 既知の未解決課題と保留事項 (Known Open Issues & Deferred Decisions)
+- 本シナリオは外部プラグイン未導入ユーザー向けのオンボーディング導線（`tests/scenarios/ARCHITECTURE_MANIFEST.md` の `ADR-SCN #003`）として本体に維持する。

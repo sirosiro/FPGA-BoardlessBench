@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility PPA 共通ペリフェラルビュー：サニタイズ済み board.svg 描画、OLED/7seg/Canvas/スライダー操作、スタンバイ表示
+ */
 import React, { useState } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { useDashboard } from './DashboardContext';

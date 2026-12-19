@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility プロトコル違反ログ（/api/violations / protocol_violation）の時系列一覧・フィルタ・エクスポートペイン
+ */
 import { useState, useEffect } from 'react';
 import { ShieldAlert, Trash2, Filter, Download, CheckCircle, AlertTriangle, Activity } from 'lucide-react';
 import { useDashboard } from './DashboardContext';

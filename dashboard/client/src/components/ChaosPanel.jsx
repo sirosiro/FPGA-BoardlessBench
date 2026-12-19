@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility マルチコア/RTL ライフサイクル操作（Start/Stop/Restart）とシード再現型カオス障害注入・実行ログ統合ペイン
+ */
 import { useState, useEffect, useRef } from 'react';
 import {
   Zap, Play, Square, RotateCcw, Copy, Check, Dices,

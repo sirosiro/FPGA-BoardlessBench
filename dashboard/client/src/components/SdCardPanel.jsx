@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility /api/sdcard/{status,list,dump} 経由で仮想 SD カードマウント状態・ファイル一覧・Text/Hex ダンプを表示
+ */
 import { useState, useEffect } from 'react';
 import { Database, FileText, CheckCircle, XCircle } from 'lucide-react';
 

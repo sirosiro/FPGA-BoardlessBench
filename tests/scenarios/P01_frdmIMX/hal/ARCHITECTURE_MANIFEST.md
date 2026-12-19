@@ -1,5 +1,21 @@
 # HAL Architecture Manifest: i.MX HAL シナリオ
 
+## Part 1: このマニフェストの取扱説明書 (Guide)
+
+### 1.1 目的 (Purpose)
+本マニフェストは、`P01_frdmIMX` において SoC 差異（i.MX 8M Plus / i.MX 95）と実行環境差異（実機 / F-BB）を隠蔽する HAL 層の設計原則と境界仕様を規定する。
+
+### 1.2 憲章の書き方 (Guidelines)
+- インターフェース契約（`ISerialPort`, `IGpioController`, `IDisplaySink` 等）と SoC 固有レジスタ実装を分離して記述する。
+- 変更時はルート [ARCHITECTURE_MANIFEST.md](../../../../ARCHITECTURE_MANIFEST.md) の透過性・プラグイン隔離方針との整合を保つ。
+
+### 1.3 リスクと対策 (Risks and Mitigations)
+- **アプリケーション層への SoC 固有コード混入**: アドレス・極性変換は必ず HAL 具象クラス内へ閉じ込める。
+
+---
+
+## Part 2: マニフェスト本体 (Content)
+
 本ドキュメントは、i.MX 95 (FRDM-IMX95) および i.MX 8M Plus の評価ボードにおいて、ハードウェア依存性を隠蔽し、実機とシミュレータ環境で同一のファームウェアバイナリを透過的に動作させるために設計された **ハードウェア抽象化レイヤー (HAL)** のアーキテクチャ設計図です。
 
 ---
@@ -871,5 +887,14 @@ sequenceDiagram
 3. `memcpy` による左右画面レイアウト（左側2x2生カメラ、右側AroundView）の組み立て処理。
 
 これらがすべて GPU 側の GLSL フラグメントシェーダー内での座標マッピング（`u_mode = 2.0`）として自動的に統合されました。アプリケーション層は、取得した `getBackBuffer()` のバッファを `processFrame()` の出力先として GPU に直接渡すだけで、自動的に合成・補正・レイアウト配置が施されたフレームが生成され、`outputFrame()` でゼロコピー表示されるシンプルな設計へ整理されました。
+
+---
+
+## 10. AI との協調に関する指針 (AI Collaboration Policy)
+- HAL 改修時は必ず `imx_hal.hpp` の抽象インターフェースおよび実機透過性（`#ifdef` によるアプリ層分岐の禁止）を遵守すること。
+- 本シナリオは内蔵実践シナリオ（`tests/scenarios/ARCHITECTURE_MANIFEST.md` の `ADR-SCN #003`）として維持されるが、F-BB コア側への特定 SoC 固有コードの混入は禁止する。
+
+## 11. 既知の未解決課題と保留事項 (Known Open Issues & Deferred Decisions)
+- 外部プラグインへの分離は行わず、`git clone` 直後に体験できるオンボーディング用内蔵実践シナリオとして保守する。
 
 

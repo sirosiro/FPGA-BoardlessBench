@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility Dockview ベースのウィンドウマネージャー：?screen=/?pane= 解釈、外部ペイン読込、レイアウト保存/復元、Pop-out 管理
+ */
 import React, { Component, useRef, useState, useEffect, useCallback } from 'react';
 import { Box, Plus, ChevronDown } from 'lucide-react';
 import { DockviewReact } from 'dockview-react';

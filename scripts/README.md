@@ -22,7 +22,7 @@ FPGA-BoardlessBench (F-BB) の中心的なエンジンです。**DTSファイル
 - **`dashboard/data/board_manifest.json`**: ダッシュボードがデバイス構成やレジスタ一覧、およびHDMIプレビュー用出力パス（`hdmi_output_path`）を把握するためのメタデータファイル。
 
 ### 内部構造
-詳細なクラス構造や設計原則については、[ARCHITECTURE_MANIFEST.md](../ARCHITECTURE_MANIFEST.md) もあわせて参照してください。
+詳細なクラス構造や設計原則については、[ARCHITECTURE_MANIFEST.md](./ARCHITECTURE_MANIFEST.md) もあわせて参照してください。
 
 自動生成エンジンは、保守性と可読性を向上させるため、`vfpga/` Python パッケージとしてモジュール分割されています。
 
@@ -30,10 +30,12 @@ FPGA-BoardlessBench (F-BB) の中心的なエンジンです。**DTSファイル
 scripts/
   ├── gen_vfpga.py                    # メイン CLI エントリポイント & Facade
   ├── v2gtr.py                        # HDL から config.dts / config.gtr を抽出する CLI エントリ
+  ├── fbb_ollama.py                   # Ollama 純正 /api/chat による Context Offloading CLI
+  ├── ollama_chat_mcp.mjs             # Antigravity IDE 連携用 stdio MCP サーバー (/api/chat)
   ├── fbb_completion.bash             # fbb CLI 用 Bash 補完スクリプト
   ├── verify_plugin_isolation.sh      # F-BB コアへのプラグイン固有識別子混入検査スクリプト
   ├── test_gen_vfpga.py               # ジェネレータ層ユニットテスト
-  ├── tests/                          # Python パーサー / インポーター / カオス / PlantBridge テスト群
+  ├── tests/                          # Python パーサー / インポーター / カオス / PlantBridge / Ollama / GDB テスト群
   └── vfpga/                          # コア・ロジック・パッケージ
         ├── __init__.py               # パッケージ初期化ファイル
         ├── models.py                 # データモデルの定義 (Device, Register, BoardModel 等)
@@ -79,7 +81,8 @@ graph TD
     Manifest -.-> Dash[Web Dashboard]
     
     subgraph "Firmware Side"
-        Header
+        SysHeader
+        DevHeader
         Shim
     end
     
@@ -127,6 +130,10 @@ python3 -m unittest scripts/tests/test_v2gtr.py
 # AXI バス競合・Plant-in-the-Loop ブリッジのユニットテスト
 python3 -m unittest scripts/tests/test_axi_chaos.py
 python3 -m unittest scripts/tests/test_plant_bridge.py
+
+# Ollama /api/chat ヘルパー・GDB 拡張生成のユニットテスト
+python3 -m unittest scripts/tests/test_fbb_ollama.py
+python3 -m unittest scripts/tests/test_gdb_generator.py
 ```
 
 ## 4. uart_bridge.py (The Bridge)

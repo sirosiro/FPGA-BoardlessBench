@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility バイナリ hdmi-frame（Blob URL）プレビュー表示、Fit/ズーム制御、実測 FPS 表示および配信 FPS 上限（0〜30）制御ペイン
+ */
 import { useState, useEffect, useRef } from 'react';
 import { useDashboard } from './DashboardContext';
 import { Tv, AlertCircle, ZoomIn, ZoomOut, RotateCcw, Gauge, Pause, Play } from 'lucide-react';

@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility Recharts レジスタ時系列波形表示、スパン/モード切替、Time-Travel シーク＆コマ送り、トレース出力 UI
+ */
 import { useMemo, useState, useEffect, useRef, useCallback, memo } from 'react';
 import {
   LineChart,

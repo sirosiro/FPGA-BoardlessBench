@@ -404,13 +404,13 @@
         3. Web ダッシュボードにアクセス履歴および違反警告をリアルタイム可視化する `TransactionLoggerPane` を導入。
         4. 専用テストシナリオ [`01c_protocol_assertion`](../../tests/scenarios/01c_protocol_assertion/README.md) を新設。
   - **Rationale:**
-        1. ハードウェアでのサイレントエラー撲滅: 実機 FPGA/SoC で Read-Only レジスタへ誤って Write を行った際にハードウェアが無言で無視（Silent Failure）する挙動に対し、テキストおよび UI レベルで違反をミリ秒で即時切り分け可能にするため。
+        1. ハードウェアでのサイレントエラー撲滅: 実機 FPGA/SoC で Read-Only レジスタへ誤って Write を行った際にハードウェアが暗黙に無視（Silent Failure）する挙動に対し、テキストおよび UI レベルで違反をミリ秒で即時切り分け可能にするため。
 
 - **2026-09-06: ADR #011 決定論的シード再現型カオス・障害注入エンジンと Web ダッシュボード統合マルチコア・ライフサイクル管理の導入 (Deterministic PRNG Chaos Fault Injection & Dashboard Multi-Core Lifecycle Architecture)**
   - **Decision:**
         1. C-Shim (`libfpgashim.c.template`) に SplitMix64 初期化 + `xorshift128+` PRNG による決定論的カオスエンジンを組み込み。同一シード（`FBB_CHAOS_SEED`）を与えることで、全く同一の障害注入シーケンスを 100% 決定論的に再現可能化。
         2. カオスモード無効時（`FBB_CHAOS_MODE=0` または未設定）は単一のインライン条件分岐のみとし、完全ゼロオーバーヘッド動作を保証。
-        3. I2C（確率的 NACK / タイムアウト ETIMEDOUT）、SPI（データバッファのビット反転）、UIO（割り込み待機タイムアウト）、CDMA（非アライメント DecErr 偽装）、SocketCAN（パケット無言ドロップ）の障害モデルを実装し、`/tmp/fbb_chaos_injection.log` へ構造化ログを記録。
+        3. I2C（確率的 NACK / タイムアウト ETIMEDOUT）、SPI（データバッファのビット反転）、UIO（割り込み待機タイムアウト）、CDMA（非アライメント DecErr 偽装）、SocketCAN（パケット暗黙ドロップ）の障害モデルを実装し、`/tmp/fbb_chaos_injection.log` へ構造化ログを記録。
         4. Web ダッシュボードに `ChaosPanel` を追加し、Off / Random / Fixed モード切替、シード再生成（Reroll）、障害率（0.1%〜100%）スライダー、対象ペリフェラル選択、および CLI 再現コマンド（`fbb test <scenario> --chaos --seed ...`）のワンクリックコピー機能を提供。
         5. 停止した特定コアのみを個別に起動・再試行できる選択的マルチコア・ライフサイクル管理 API（`/api/scenario/restart`）および、再起動・再接続時にもコンソール出力を失わない 64KB 永続 UART リングバッファ（`/tmp/fbb_uart.history`）を統合。
         6. 専用テストシナリオ [`01d_chaos_fault_injection`](../../tests/scenarios/01d_chaos_fault_injection/README.md) を新設。

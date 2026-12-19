@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility AMR の 2D 姿勢・走行軌跡の Canvas 描画、ズーム/パン/追従機能を提供するマップペイン
+ */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useScenarioTelemetry } from './DashboardContext';
 import { MapPin, RotateCcw, ZoomIn, ZoomOut, Crosshair, Trash2 } from 'lucide-react';

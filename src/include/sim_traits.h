@@ -1,3 +1,9 @@
+/**
+ * @file src/include/sim_traits.h
+ * @intent:responsibility
+ *   Verilator トップモジュールが任意の信号ポート（クロック・SPI・UIO IRQ・M コア割り込み等）を
+ *   持つかどうかをコンパイル時に検出する SFINAE トレイト定義。
+ */
 #ifndef SIM_TRAITS_H
 #define SIM_TRAITS_H
 

@@ -127,7 +127,7 @@
 
 #### **ADR #010: トランザクション・ロガー＆プロトコル・アサーション・エンジンの導入**
 * **背景と課題**:
-  実機 FPGA/SoC で FW が Read-Only レジスタや未定義アドレスへ誤って Write を行った際、ハードウェアが無言で無視（Silent Failure）するため、波形アナライザ等での原因究明に長時間を要していました。
+  実機 FPGA/SoC で FW が Read-Only レジスタや未定義アドレスへ誤って Write を行った際、ハードウェアが暗黙に無視（Silent Failure）するため、波形アナライザ等での原因究明に長時間を要していました。
 * **決定事項**:
   1. **DTS レジスタアクセスマスク拡張とデフォルト `RW` 補完**: `config.dts` 内で `"STATUS @ 0x04 : RO"` や `"TRIG @ 0x08 : WO"` の属性指定をサポート。属性省略時は自動で `: RW` として処理し、全 32 テストシナリオ（当時、現行 38 シナリオ）に対する 100% 完全上位互換性を保証。
   2. **C-Shim 内アクセス違反のアサーション検出**: `libfpgashim.so` にて Read-Only レジスタへの Write や Write-Only レジスタからの Read 試行をリアルタイム捕捉。標準エラー出力へ赤字アサートメッセージを即時出力するとともに、`/tmp/fbb_protocol_violations.log` へ構造化ログを追記。
@@ -145,7 +145,7 @@
   2. **無効時の実質ゼロオーバーヘッド保証**:
      カオスモードが無効（`FBB_CHAOS_MODE=0` または未設定）の場合、チェック処理は単一の高速インライン条件分岐（`if (__builtin_expect(!g_chaos_enabled, 1)) return;`）のみとなり、通常のファームウェア実行に計測可能なオーバーヘッド・遅延を発生させない。
   3. **マルチプロトコル障害モデルの網羅**:
-     I2C（確率的 NACK / タイムアウト ETIMEDOUT）、SPI（データバッファのランダムビット反転）、UIO（割り込み待機タイムアウト）、CDMA（非アライメント DecErr 偽装）、SocketCAN（パケット無言ドロップ）、AXI4 Master（バス競合・ランダムストール）、および Plant-in-the-Loop `FbbPlantBridge`（外部物理プラント入力バス `plant_in_bus` への決定論的 1bit 反転 `plant_bitflip`）をサポート。注入結果は `/tmp/fbb_chaos_injection.log` へ構造化ログとして即時記録。
+     I2C（確率的 NACK / タイムアウト ETIMEDOUT）、SPI（データバッファのランダムビット反転）、UIO（割り込み待機タイムアウト）、CDMA（非アライメント DecErr 偽装）、SocketCAN（パケット暗黙ドロップ）、AXI4 Master（バス競合・ランダムストール）、および Plant-in-the-Loop `FbbPlantBridge`（外部物理プラント入力バス `plant_in_bus` への決定論的 1bit 反転 `plant_bitflip`）をサポート。注入結果は `/tmp/fbb_chaos_injection.log` へ構造化ログとして即時記録。
   4. **Web ダッシュボード `ChaosPanel` と個別マルチコア・ライフサイクル制御**:
      ダッシュボードに `ChaosPanel` を追加し、Off / Random / Fixed モード切替、シード再生成（Reroll）、障害率（0.1%〜100%）スライダー、対象ペリフェラル選択、および CLI 再現コマンド（`fbb test <scenario> --chaos --seed ...`）のワンクリックコピー機能を提供。さらに、停止した特定コアのみを個別に起動・再試行できる選択的マルチコア・ライフサイクル管理 API（`/api/scenario/restart`）と、再起動・再接続時にもコンソール出力を失わない 64KB メモリ内 UART リングバッファ（`vlogic_controller.py` 内 `history_buffer` および `server.js` 内 `uartLogs` 5000文字キャッシュ）を統合。
 * **設計根拠**:
@@ -173,6 +173,14 @@
      - **Tier 2 (PPA データ駆動アドオン)**: 2D 姿勢マップにおいて車体寸法、トレッド幅、車輪配置、ミッションプリセットをシナリオローカルの `amr_manifest.json`（Single Source of Truth）から REST API 経由で動的取得して描画。
 * **設計根拠**:
   ダッシュボードコアに特定ロボットの寸法や挙動をハードコードすることを構造的に排除し、マルチモニター環境での優れたデバッグ体験と極めて高い再利用性・可搬性を両立させるため。
+
+#### **ADR #014: シナリオ別 UI レイアウト契約 (`fbb_layout.json`) と DTS 整合性の標準化**
+* **背景と課題**:
+  シナリオごとにレガシーなノード名や必須メタデータの欠落が混在し、ダッシュボード側での表示異常やレイアウト復元時のハング要因となっていました。
+* **決定事項**:
+  各シナリオの `fbb_layout.json`（および `fbb_layout_${screen}.json`）において、DTS を唯一の仕様（SSoT）とする厳格なノード名一致、`params._componentName` の付与、およびダッシュボード側での対症療法的リマップ禁止を標準化（詳細規約は [tests/scenarios/ARCHITECTURE_MANIFEST.md](./tests/scenarios/ARCHITECTURE_MANIFEST.md) を参照）。
+* **設計根拠**:
+  シナリオと Web ダッシュボード UI 間の結合契約を明文化し、回帰と保守負債を構造的に排除するため。
 
 #### **ADR #015: Linux標準Device Tree (DTS) の完全維持とGeneral Tree Registers (GTR) 仮想ハードウェア定義分離アーキテクチャの導入**
 * **背景と課題**:
@@ -363,8 +371,14 @@ graph TD
 *   **詳細情報**: アドレスおよびポートマップの仕様については、各シナリオの **[config.dts](./tests/scenarios/02b_multi_spi/config.dts)** 等を参照。
 
 #### **Layer 4: Orchestration & IPC Layer**
-*   **概要**: シミュレーション環境全体のプロセスライフサイクル管理、remoteproc 状態監視、クロック同期エンジン。
-*   **詳細情報**: 統合制御ロジックについては **[vlogic_controller.py](./src/controller/vlogic_controller.py)** を参照。
+*   **概要**: シミュレーション環境全体のプロセスライフサイクル管理、remoteproc 状態監視、クロック同期エンジン、および統一 CLI・ローカル AI 連携・隔離検証スクリプト群。
+*   **主要コンポーネント**:
+    *   **[bin/fbb](./bin/fbb)**: 統一 CLI ツールキット（`new`, `test`, `lab`, `start`, `stop`, `clean`, `inspect`, `plugin`, `debug`, `import`, `convert`）。
+    *   **[start_lab.sh](./start_lab.sh)**: 対話型ラボ環境の起動・停止およびバックグラウンドプロセスライフサイクル管理。
+    *   **[vlogic_controller.py](./src/controller/vlogic_controller.py)**: 統合制御・ペリフェラル起動・PTY/SHM ブリッジ管理。
+    *   **[tests/scenario_runner.sh](./tests/scenario_runner.sh)** / **[tests/regression_test.py](./tests/regression_test.py)**: 単体シナリオ実行および全シナリオ自動回帰テスト基盤。
+    *   **[scripts/fbb_ollama.py](./scripts/fbb_ollama.py)** / **[scripts/ollama_chat_mcp.mjs](./scripts/ollama_chat_mcp.mjs)**: Ollama 純正 `/api/chat` による Context Offloading CLI および MCP サーバー。
+    *   **[scripts/verify_plugin_isolation.sh](./scripts/verify_plugin_isolation.sh)**: F-BB コアからのプラグイン固有具象名排除を検証する静的リンター。
 
 #### **Layer 5: Virtual Peripherals**
 *   **概要**: I2C, SPI, UART などのプロトコルを模擬するプラグイン形式の C++ デバイスエミュレーター群。
@@ -372,7 +386,7 @@ graph TD
 
 #### **Layer 6: RTL Simulation**
 *   **概要**: Verilator によってコンパイルされた RTL シミュレーション実行エンジン。
-*   **詳細情報**: RTL ラッパーおよび HDL ロジックについては **[src/sim/](./src/sim/)** および **[src/rtl/](./src/rtl/)** を参照。
+*   **主要コンポーネント**: **[src/sim/](./src/sim/)**、**[src/rtl/](./src/rtl/)**、**[src/include/sim_traits.h](./src/include/sim_traits.h)**（ポート検出 SFINAE トレイト）、**[src/include/vfpga_system_config.h](./src/include/vfpga_system_config.h)**（DTS/GTR 生成システム設定ヘッダー）。
 
 #### **Layer 7: Visual Diagnostic UI (Web Dashboard)**
 *   **概要**: Express サーバーおよび React 19 で構成される状態可視化・操作ダッシュボード。

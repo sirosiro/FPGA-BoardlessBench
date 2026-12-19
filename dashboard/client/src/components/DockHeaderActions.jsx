@@ -1,4 +1,5 @@
 /**
+ * @intent:responsibility Dockview タブヘッダー右端へ別ウィンドウ切り出し（fbb:popout）ボタンを描画する拡張アクション
  * @file DockHeaderActions.jsx
  * @brief Header actions renderer for Dockview tab groups
  * 

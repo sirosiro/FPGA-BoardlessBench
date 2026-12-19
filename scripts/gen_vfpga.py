@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+"""
+@file scripts/gen_vfpga.py
+@intent:responsibility
+    vfpga パッケージの CLI エントリポイントおよび後方互換ファサード。
+    GTR/DTS 解析から C-Shim・RTL・シミュレータ・Manifest・GDB 拡張の生成を実行する。
+"""
 import sys
 import os
 

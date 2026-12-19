@@ -1,3 +1,8 @@
+"""
+@file scripts/test_gen_vfpga.py
+@intent:responsibility
+    DTSParser および各種コードジェネレータ（C-Shim/RTL/Sim/Manifest）の基本生成契約を検証する単体テスト。
+"""
 import unittest
 import os
 import sys

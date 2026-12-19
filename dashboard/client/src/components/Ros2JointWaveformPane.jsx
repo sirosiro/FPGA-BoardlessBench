@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility ROS 2 ジョイント目標値/実測値の時系列トラッキング波形可視化ペイン
+ */
 import { useState, useEffect, useRef } from 'react';
 import { useScenarioTelemetry } from './DashboardContext';
 import {

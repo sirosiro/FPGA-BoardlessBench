@@ -1,5 +1,22 @@
 # dashboard/ ARCHITECTURE_MANIFEST.md
 
+## Part 1: このマニフェストの取扱説明書 (Guide)
+
+### 1.1 目的 (Purpose)
+本マニフェストは、`dashboard/`（Express バックエンドおよび React 19 / Dockview フロントエンド）における非侵襲観測、DPPA 拡張規約、セキュリティ境界、および主要コンポーネント契約を規定する。
+
+### 1.2 憲章の書き方 (Guidelines)
+- 抽象原則（Decoupled Observability、Adaptive Discovery、Plugin Isolation）と、API / Context / ペインレジストリの具象仕様を分離して記述する。
+- 新規 API やペイン仕様の変更時は、本マニフェストと該当コンポーネントの `@intent:responsibility` を同時に更新する。
+
+### 1.3 リスクと対策 (Risks and Mitigations)
+- **外部 ESM ペインの構文破損やサイレントフェイラー**: 事前 `node --check` 検証と `paneRegistry.jsx` の Fail-Fast 表示を必須とする。
+- **ホスト本体へのプラグイン具象名混入**: `./scripts/verify_plugin_isolation.sh` で常時検証する。
+
+---
+
+## Part 2: マニフェスト本体 (Content)
+
 ## 1. 存在意義 (Core Value)
 `dashboard/` は、物理的な計測器（オシロスコープ、ロジックアナライザ、シリアルコンソール）の仮想的な代替を提供し、学習者がハードウェアの内部状態を非侵襲的かつ直感的に把握できる **UX（ユーザー体験）の要** である。
 
@@ -22,9 +39,13 @@
 - **責務**: 
     - マニフェストの管理（動的リロード）。
     - SHM の定期監視と WebSocket (Socket.io) へのブロードキャスト（UIO, GPIO, DMA デバイス）。
-    - **Register State Tracer**: UIO/GPIO/DMA レジスタ値の変化を検知し、最大500件のスナップショットを履歴として保持・配信。さらに AI 解析向けの汎用トレースエクスポート API (`POST /api/trace-export` → F-BB ルート直下の `fbb_trace.{md,json,csv}`) を提供。
+    - **Register State Tracer**: UIO/GPIO/DMA レジスタ値の変化を検知し、最大500件のスナップショットを履歴として保持・配信。`GET /api/trace-history`、`tracer:subscribe` / `tracer:update` / `tracer:reset` による選択的購読、`register-catalog`（`ghostMetas`）による未宣言レジスタ自動検出、および AI 解析向け汎用トレースエクスポート API (`POST /api/trace-export` → F-BB ルート直下の `fbb_trace.{md,json,csv}`) を提供。
+    - **HDMI バイナリ配信・FPS 制御**: `manifest.hdmi_output_path || '/tmp/hdmi_output.bmp'` を非同期 `fs.stat` + `fs.readFile` で監視し、`io.emit('hdmi-frame', Buffer)` で生バイナリ配信（上限 `0〜30` FPS、既定 `20`、`hdmi:config` / `hdmi:set_fps` および `_fbb_pane_state.hdmi.fps` 同期）。クライアント（`HdmiOutput.jsx`）は `Blob` + `URL.createObjectURL` で描画し、最大 2 世代を超えた旧 URL を解放する。
+    - **DTS AI 診断 API (`POST /api/dts/diagnose`)**: Ollama 純正 `/api/chat`（`think: false`, `format: 'json'`, `keep_alive: '30m'`, `num_ctx: 8192`, `temperature: 0.1`, 15s タイムアウト、既定 `qwen3:8b`）を呼び出し、未接続・エラー時は静的フォールバック JSON を返却する。
+    - **汎用ローカル AI ブリッジ API (`GET /api/ai/status`, `POST /api/ai/chat`)**: Ollama `/api/tags` 疎通確認（優先順 `qwen3` > `coder` > `gemma4` > `deepseek`）および `/api/chat` プロキシ（NDJSON ストリーミング/非ストリーミング両対応、最大 50 ターン・512KB・120s タイムアウト、切断時キャンセル）。
+    - **DPPA 動的外部ペイン配信 API (`GET /api/plugins/panes`, `GET /api/plugins/panes/:pluginId/:filename`)**: `<scenario_dir>/panes`、`<project_root>/.fbb/panes`、`~/.fbb/panes`、`~/.fbb/plugins/*/{pane,panes}` の 4 系統を探索し、エントリおよび同階層ヘルパーモジュール（`/^[A-Za-z0-9._-]+\.(?:js|mjs)$/`）を `realpathSync` 境界検証付きで `application/javascript` 配信。
     - フロントエンドからの **GPIO インジェクション**（トグル操作）のリクエストを、対象オフセットへの 4 バイト局所アトミック書き込み（`pwrite`）により SHM へ非侵襲的に反映（他レジスタへの競合・破壊を防止）。
-    - **UART ブリッジ統合**: PTY <-> TCP (Port 2000~) の中継、外部ポート (Port 3000~) プロキシ、64KB リングバッファによる初期ブート/メニュー出力消失防止、および子プロセスへの `VFPGA_INTERACTIVE=1` 環境変数透過伝播。
+    - **UART ブリッジ統合**: PTY <-> TCP (Port 2000~) の中継、外部ポート (Port 3000~) プロキシ、`server.js` 側 **5,000 文字**キャッシュ（`uartLogs`、なお 64KB リングバッファは `src/controller/vlogic_controller.py` が保持）、および子プロセスへの `VFPGA_INTERACTIVE=1` 環境変数透過伝播。
     - **マルチコア＆RTLシミュレータ・ライフサイクル管理 API**: 実行中のプロセス（Aコア `test_bin` / Mコア `remoteproc*` / RTL シミュレータ `vfpga_sim`）を `/tmp/fbb_app.pid`・`remoteproc*/pid`・`/tmp/fbb_sim.pid` および非同期 `pgrep` によって自動検知 (`GET /api/scenario/status`)。選択対象ごとの停止 (`POST /api/scenario/stop`)、起動 (`POST /api/scenario/start`)、および再起動 (`POST /api/scenario/restart`) を提供する。RTL 停止時は `vfpga.vcd` を安全にクローズするため `SIGTERM` を優先送信し（未終了時のみ `SIGKILL`）、全コア停止状態からの RTL 起動/再起動時は SHM の同一 inode を維持したままゼロ上書き初期化してから最新 `FBB_CHAOS_*` 環境変数付きで `vfpga_sim` を再起動し、RTL カウンタと `AxiStallEngine` 設定を完全に初期化する（FW のみ再起動時は SHM を保持）。
     - **カオス・エンジン・ログ監視**: `/tmp/fbb_chaos_injection.log` をポーリング監視し、発生した障害イベントを WebSocket (`scenario:chaos_event`) 経由でフロントエンドへ即時配信。
     - **レイアウト永続化 API**: シナリオフォルダの `fbb_layout.json`（またはスクリーン指定時は `fbb_layout_${screen}.json`）を通じてレイアウト情報をロード (`GET /api/layout?screen=...`) および保存 (`POST /api/layout?screen=...`) するエンドポイントを提供。
@@ -41,7 +62,7 @@
 - **アーキテクチャ特徴**:
     - **DPPA (Dashboard Pane Plugin Architecture)**: `paneRegistry.jsx` を介した宣言的ペイン管理機構。ペインの実装・定義と Dockview ウィンドウマネージャー（`App.jsx`）を完全疎結合化。
     - **ハイブリッド・マルチスクリーン (Pop-out & Multi-Screen Cockpit)**: Dockview のタブ右上に「Pop out to separate window」アクションを統合。React 19 `createPortal` による子ウィンドウ化および `BroadcastChannel` による画面間ステート同期をサポート。また、URL クエリ `?screen=<id>` / `?pane=<id>` によるモニタ別レイアウト永続化・単体全画面表示に対応。
-    - **Chaos & Multi-Core Lifecycle Panel (`ChaosPanel`)**: シナリオ内の各実行要素（Aコア `test_bin` / Mコア `remoteproc*` / RTL シミュレータ `vfpga_sim`）の稼働状態表示と個別選択 Start/Stop/Restart（`vfpga_sim` はデフォルト選択 ON で一括停止・コールド再起動を既定とし、チェックを外せば FW 単独リセット検証も可能。`Fixed Seed` 時に `RTL Simulator` 未選択で再起動する場合は PRNG 状態残留を防ぐ警告ガードを表示）、シード指定モード（Off / Random / Fixed）、シード再ロール（Reroll）、Plant-in-the-Loop 厳密ステップ同期（`Strict Lockstep (Commit Sync)`、`FBB_PLANT_SYNC_MODE=commit`）トグル、CLI 再現用コマンド（`fbb test --chaos --seed ...`）のワンクリックコピー、障害率スライダー（0〜100%）、ペリフェラル・インターフェース別（I2C, SPI, UIO, CAN, CDMA, AXIバス競合・メモリストール, Plant I/O ビット反転 `plant_bitflip`）障害有効化チェックボックス、および AXI 可変ストールサイクル範囲（Min〜Max サイクル）指定を統合した高機能検証ペイン。また、右側の実行ログ・障害フィード（`Scenario Execution & Injected Fault Feed`）は省スペース化のため初期状態で折りたたまれ、ヘッダーの `Feed` ボタンから必要な時に展開・格納できる（折りたたみ中もログと障害件数バッジはバックグラウンドで更新）。
+    - **Chaos & Multi-Core Lifecycle Panel (`ChaosPanel`)**: シナリオ内の各実行要素（Aコア `test_bin` / Mコア `remoteproc*` / RTL シミュレータ `vfpga_sim`）の稼働状態表示と個別選択 Start/Stop/Restart（`vfpga_sim` はデフォルト選択 ON で一括停止・コールド再起動を既定とし、チェックを外せば FW 単独リセット検証も可能。`Fixed Seed` 時に `RTL Simulator` 未選択で再起動する場合は PRNG 状態残留を防ぐ警告ガードを表示）、シード指定モード（Off / Random / Fixed）、シード再ロール（Reroll）、Plant-in-the-Loop 厳密ステップ同期（`Strict Lockstep (Commit Sync)`、`FBB_PLANT_SYNC_MODE=commit`）トグル、CLI 再現用コマンド（`bin/fbb test <scn> --chaos --seed=<seed> --chaos-rate=<rate>` 等）のワンクリックコピー、障害率スライダー（**1〜100%**、0% 相当は `Off` モード）、ペリフェラル・インターフェース別（I2C, SPI, UIO, CAN, CDMA, AXIバス競合・メモリストール, Plant I/O ビット反転 `plant_bitflip`）障害有効化チェックボックス、および AXI 可変ストールサイクル範囲（Min〜Max サイクル）指定を統合した高機能検証ペイン。また、右側の実行ログ・障害フィード（`Scenario Execution & Injected Fault Feed`）は省スペース化のため初期状態で折りたたまれ、ヘッダーの `Feed` ボタンから必要な時に展開・格納できる（折りたたみ中もログと障害件数バッジはバックグラウンドで更新）。
     - **Register Monitor**: デバイス（モジュール）ごとにアコーディオンパネルで展開・折りたたみ可能にグルーピング表示。個別レジスタの「Trace」チェックボックスに加え、デバイスヘッダーおよびサブグループヘッダーの一括 `✓ Traced` / `Trace` トグルボタンにより、Tracerでの描画および凡例の動的フィルタリングを双方向同期。タイムトラベル中は過去スナップショットの値をシアン色で強調表示し、実機への誤操作を防ぐ安全インターロック（Read-Only ロック）を適用。
     - **GPIO / Pin Array**: GPIO をグリッド表示し、マニフェスト経由で配信される方向モード属性（`direction_mode`: `active_low_input` / `active_high_input`）や複数チャネル構成（DATA/TRI, DATA2/TRI2 等）に基づき LED（出力）とトグルスイッチ（入力）を完全なデータ駆動（SoC非依存）で動的に切り替えて描画。タイムトラベル中は過去のピン点灯状態を復元し、入力トグルを自動無効化。
     - **GTR / DTS Visualizer & AI Diagnostics**: 32-bit物理アドレス空間全体を一括俯瞰する「一体型メモリマップダイアグラム」を表示。マップ上の各デバイスブロックをクリックで直下にインライン展開し、アラインメント・レジスタ・プロパティを詳細確認可能。デバイス間の未割り当て空間（Unmapped Space Gap）をシックなグレーのパターン領域として可視化し、新規IP用空き容量バッファを提示。さらに Ollama LLM / CIP プロンプトと連動した「AI Smart GTR/DTS Check」により、コンパイルエラーの自然言語解説と推奨Fix Diffを提示。
@@ -138,10 +159,11 @@ GPIO の方向判定およびデータレジスタ特定ロジック（`GpioPane
 
 ### 4. 各ソースコードの役割と責務 (Source File Roles & Responsibilities)
 - **`dashboard/client/src/panes/paneRegistry.jsx`**:
-  - 宣言的ペインレジストリ。`BUILTIN_PANES` オブジェクトで全ペインのメタデータ（`id`, `title`, `category`, `icon`, `component`, `defaultParams`, および必要時 `multiInstance`）を一元定義。
+  - 宣言的ペインレジストリ。`PANE_CATEGORIES` および `BUILTIN_PANES` で全ペインのメタデータ（`id`, `title`, `category`, `icon`, `component`, `defaultParams`, および必要時 `multiInstance`）を一元定義。
+  - `getPaneDefinition(id)`: エイリアス解決を含むペイン定義取得。
   - `getGroupedPanesForMenu(manifest)`: メニュー用ツリーの動的抽出。
   - `getDockviewComponentsMap()`: Dockview 用コンポーネントマップの自動生成。
-  - `registerCustomPane(definition)`: アドオンペイン（将来の ROS 2 AMR Nav2 Map 等）用動的拡張フック。
+  - `registerCustomPane(descriptor)` / `loadExternalPanes(onLoaded)`: アドオン・外部 ESM ペインの動的登録・読み込みフック。
 - **`dashboard/client/src/components/PopoutWindow.jsx`**:
   - React 19 `createPortal` によるマルチウィンドウポータルマネージャー。親の `<style>` / `<link>` の子ウィンドウへの完全同期、ダークテーマのクラス伝播、ヘッダーの「Re-dock to Main Window」ボタンおよび `beforeunload` での親Dockviewへの自動リドック処理をカプセル化。
 - **`dashboard/client/src/components/DockHeaderActions.jsx`**:
@@ -213,15 +235,16 @@ DPPA（Dashboard Pane Plugin Architecture）における動的外部 ESM ペイ�
    - 各ペインが個別に `fetch('/api/file')` を呼ぶ HTTP ポーリングを完全に禁止・撤廃する。
 3. **最新テレメトリのインメモリ即時エコーバック**:
    - `server.js` は最新の `scenario:telemetry` ペイロードをメモリキャッシュし、新規クライアント接続時（`io.on('connection')`）や画面リロード時に即座にエコーバック配信する。
-4. **高頻度テレメトリとダッシュボード状態の Context レベル分離 (Telemetry Context Decoupling)**:
-   - 秒間 30〜50 回の頻度で到着する `scenario:telemetry` が `DashboardContext` 全体の再評価を引き起こし、関係のない `RegisterMonitor` や `RegisterTracer` に連鎖的な再レンダリングを波及させるのを防止するため、`TelemetryProvider`（`TelemetryContext`）としてコンテキストを物理的に分離。
-   - `useScenarioTelemetry()` を購読するペインのみに再描画スコープを限定し、レジスタ表示やトレーサー側のメインスレッド負荷を最小化する。
+4. **高頻度テレメトリおよびレジスタ更新の 3-Context 分離 (`DashboardContext.jsx`)**:
+   - `DashboardProvider` (`DashboardContext` / `useDashboard()`): WebSocket 接続・UI 状態・`BroadcastChannel` 単一チャネル同期（`syncSenderIdRef` 自己エコー防止）を管理。
+   - `TelemetryProvider` (`TelemetryContext` / `useScenarioTelemetry()`): 秒間 30〜50 回到着する `scenario:telemetry` を分離し、購読ペインのみを再描画。
+   - `RegistersProvider` (`RegistersContext` / `useRegisters()`): 5Hz 更新の `registers` 受信および Time-Travel 時の `effectiveRegisters` 合成を分離（`main.jsx` で `window.FBB.useRegisters` としても公開）。
 
 ## 3.10 ペインレジストリ・エイリアス対称性と対症療法禁止規約 (Pane Registry Alias Symmetry & Anti-Patch Protocol)
 
 ### 1. エイリアス対称性の不変条件 (Alias Symmetry Invariant)
-- `dashboard/client/src/panes/paneRegistry.jsx` において、`resolvePaneDefinition(id)` で認識される後方互換エイリアス（例: `tracer` / `tracerPanel` → `registerTracer`, `chaosPanel` → `chaosEngine`, `canPanel` → `canAnalyzer`, `dtsPanel` → `dtsVisualizer`, および `oledDisplay` / `seg7Display` / `spiAdcPanel` → `genericPeripheralPane`）は、**必ず `getDockviewComponentsMap()` においても同一のコンポーネント実体へマッピングされなければならない**。
-- 一方のみでエイリアスを解決し、他方で解決しない場合、Dockview がシリアライズされたレイアウト（`fbb_layout.json`）を復元する際にコンポーネント未登録と判定され、「`Loading {title}...`」のまま無言でハングする（サイレントフェイラー）。これを構造的に防ぐため、エイリアスの定義は常に両メソッド間で対称（Symmetric）でなければならない。
+- `dashboard/client/src/panes/paneRegistry.jsx` において、`getPaneDefinition(id)` で認識される後方互換エイリアス（例: `tracer` / `tracerPanel` → `registerTracer`, `chaosPanel` → `chaosEngine`, `canPanel` → `canAnalyzer`, `dtsPanel` → `dtsVisualizer`, および `oledDisplay` / `seg7Display` / `spiAdcPanel` → `genericPeripheralPane`）は、**必ず `getDockviewComponentsMap()` においても同一のコンポーネント実体へマッピングされなければならない**。
+- 一方のみでエイリアスを解決し、他方で解決しない場合、Dockview がシリアライズされたレイアウト（`fbb_layout.json`）を復元する際にコンポーネント未登録と判定され、「`Loading {title}...`」のままエラーを出力せずハングする（サイレントフェイラー）。これを構造的に防ぐため、エイリアスの定義は常に両メソッド間で対称（Symmetric）でなければならない。
 
 ### 2. 対症療法的名前リマップの絶対禁止 (Strict Ban on Ad-Hoc Name-Remapping)
 - `App.jsx` や `server.js` 内において、特定のシナリオ（例: S01 等）で発生した古い命名やタイポ（例: `vfpga_uart_1`）を救済するための `if` 文や置換コード（`remapping`）を記述してはならない。
@@ -279,10 +302,11 @@ F-BB は、世界中のサードパーティ製ハードウェア・ゲーム・
 1. **抽象テレメトリの履歴自動カプセル化 (Generic Telemetry in Trace Snapshot)**:
    - `server.js` はレジスタ変化検知時に生成するスナップショットへ、その時点の `cachedScenarioTelemetry` を複製した `telemetry` フィールドを付加して `traceHistory`（最大 500 件）に蓄積する。
    - F-BB コアは特定プラグインの構造体やプロパティ名に一切依存せず、完全な抽象 JSON オブジェクトとして透過的に搬送する（プラグイン完全隔離原則の遵守）。
-2. **中央ストア（`DashboardContext`）による実効ステート合成 (`effectiveRegisters`, `effectiveTelemetry`)**:
+2. **3-Context 中央ストアによる実効ステート合成 (`effectiveRegisters`, `effectiveTelemetry`)**:
    - `DashboardContext.jsx` は `timeTravelState = { isLive, selectedIndex, snapshot }` を一元管理する。
-   - 通常時（`isLive === true`）: `registers` および `scenarioTelemetry` をそのままストリーミング伝播する。
-   - タイムトラベル時（`isLive === false`）: 選択されたスナップショットから `effectiveRegisters` を動的合成し、`isHistorical: true` 属性を付与する。同時に `effectiveTelemetry` を合成し、カスタムイベント `fbb:telemetry:effective` をディスパッチして 3D Orbit Viewer 等の外部 ESM ペインへ過去姿勢・座標を即時反映する。
+   - `RegistersProvider` が `registers` と `timeTravelState` から `effectiveRegisters` を合成し、`TelemetryProvider` が `effectiveTelemetry` を合成する。
+   - 通常時（`isLive === true`）: ライブの `registers` および `scenarioTelemetry` をそのまま伝播する。
+   - タイムトラベル時（`isLive === false`）: 選択されたスナップショットから `effectiveRegisters`（`isHistorical: true`）および `effectiveTelemetry` を合成し、カスタムイベント `fbb:telemetry:effective` をディスパッチして外部 ESM ペインへ過去姿勢・座標を即時反映する。
 3. **安全インターロック規約（Read-Only Protection Invariant）**:
    - タイムトラベル中、`RegisterMonitor` および `GpioPanel` は上部に `🔒 TIME-TRAVEL (READ-ONLY)` バッジを明示し、**ビット書き込みおよび入力 GPIO ピンのトグル操作を強制的に無効化（インターロック）**しなければならない。
    - 「画面には過去が表示されているのに、背後のリアルタイム実機/Verilatorハードウェアへ書き込み命令が送信されてしまう」という致命的なシミュレーション状態破壊を構造的に防止する。
@@ -300,8 +324,7 @@ F-BB は、世界中のサードパーティ製ハードウェア・ゲーム・
 
 ## 4. 既知の未解決課題 (Known Open Issues)
 - **多重接続時の競合**: 同一の UART に対して複数のブラウザタブから入力を試みた際の排他制御。
-- **波形エクスポート**: トレーサーで記録したデータの AI Markdown / JSON / CSV 形式での F-BB ルート保存（`POST /api/trace-export` → `fbb_trace.*`）およびダウンロード・コピー機能。[解決済]
-- **シナリオ別UIレイアウトの保存と復元（マルチスクリーン対応）**: 各シナリオフォルダ内の `fbb_layout.json` / `fbb_layout_${screen}.json` を通じたペインレイアウトの永続化。[NEW - マルチスクリーン対応完了]
+- **外部 UART プロキシのバインド範囲**: `server.js` 内の外部 UART TCP プロキシは現状 `0.0.0.0` 固定バインド（必要に応じ `FBB_BIND_HOST` 連動を検討）。
 
 
 

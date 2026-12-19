@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility 32-bit 物理アドレス空間メモリマップ可視化（重複/空き領域検出・詳細展開）と /api/dts/diagnose 連携 AI 診断ペイン
+ */
 import { useState, useEffect } from 'react';
 import { Cpu, Layers, AlertTriangle, CheckCircle, Sparkles, RefreshCw, ChevronDown, ChevronRight, MapPin, PlusCircle } from 'lucide-react';
 

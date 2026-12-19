@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility WebSocket 接続・UI 状態・BroadcastChannel 画面間同期を統括する DashboardProvider / RegistersProvider / TelemetryProvider 群
+ */
 import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 

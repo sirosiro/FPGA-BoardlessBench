@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility useScenarioTelemetry() 経由の ROS 2 ros2_control リアルタイムジッター・状態・E-STOP/Fault 表示ペイン
+ */
 import { useScenarioTelemetry } from './DashboardContext';
 import { Gauge, CheckCircle2, AlertTriangle, ShieldCheck, Activity, Cpu } from 'lucide-react';
 

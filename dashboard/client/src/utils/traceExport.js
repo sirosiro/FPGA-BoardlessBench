@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility Register State Tracer 履歴の AI 解析向け Markdown / JSON / CSV 整形・エクスポートユーティリティ
+ */
 // Utility helpers for formatting and exporting Register State Tracer history
 // in AI-ready Markdown, lossless JSON, and CSV formats.
 

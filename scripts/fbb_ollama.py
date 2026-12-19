@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 """
+@file scripts/fbb_ollama.py
+@intent:responsibility
+    Ollama 純正 /api/chat エンドポイントを用いた Context Offloading 用 CLI ヘルパー。
+    commit メッセージ生成・長大ログ要約・ファイル対ファイル翻訳を think:false 既定で実行する。
+
 F-BB Lightweight Ollama /api/chat Helper (Context Offloading CLI).
 
 Uses Ollama's native /api/chat endpoint with proper chat templates,

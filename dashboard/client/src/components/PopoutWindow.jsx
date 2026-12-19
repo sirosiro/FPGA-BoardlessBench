@@ -1,4 +1,5 @@
 /**
+ * @intent:responsibility window.open + React 19 createPortal による子ウィンドウ描画、スタイル複製、クローズ時の自動リドック制御
  * @file PopoutWindow.jsx
  * @brief Multi-Screen Pop-out Child Window via React Portal
  * 

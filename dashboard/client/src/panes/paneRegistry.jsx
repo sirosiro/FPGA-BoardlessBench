@@ -1,4 +1,5 @@
 /**
+ * @intent:responsibility DPPA 宣言的ペインレジストリ：組込・動的外部 ESM ペイン登録、Fail-Fast エラー表示、エイリアス解決、メニュー生成
  * @file paneRegistry.js
  * @brief DPPA (Dashboard Pane Plugin Architecture) - Core Pane Registry
  * 

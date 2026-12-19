@@ -1,5 +1,22 @@
 # scripts/ ARCHITECTURE_MANIFEST.md
 
+## Part 1: このマニフェストの取扱説明書 (Guide)
+
+### 1.1 目的 (Purpose)
+本マニフェストは、`scripts/` 配下の自動生成エンジン（`gen_vfpga.py` / `vfpga/`）、HDL 仕様抽出ツール（`v2gtr`）、ローカル AI 連携、および静的検証スクリプトの設計原則と不変条件を規定する。
+
+### 1.2 憲章の書き方 (Guidelines)
+- 抽象原則（DTS/GTR 中心設計、厳格な疎結合、118 ピン標準）と、生成器の具象仕様・テスト義務を分離して記述する。
+- 生成コード（`libfpgashim.c`, `vfpga_top.v`, `sim_main.cpp` 等）の仕様変更時は、必ず本マニフェストと `scripts/tests/` を同時に更新する。
+
+### 1.3 リスクと対策 (Risks and Mitigations)
+- **生成物への直接編集による消失**: 変更は必ず `config.gtr` / `config.dts` または `scripts/vfpga/` テンプレートに対して行う。
+- **プラグイン固有識別子の混入**: 変更時は `./scripts/verify_plugin_isolation.sh` でコア隔離を検証する。
+
+---
+
+## Part 2: マニフェスト本体 (Content)
+
 ## 1. 存在意義 (Core Value)
 `scripts/` 配下のツール（主に `gen_vfpga.py`）は、抽象的なボード定義（DTS）を、具体的かつ動作可能な「ハードウェア・ソフトウェアの架け橋」へと変換する **唯一の情報源（Single Source of Truth）** である。
 
@@ -45,7 +62,17 @@ DTS の論理構造を抽象化したデータモデル。
 - **RTLGenerator**: Verilog トップモジュール (`vfpga_top.v`) を生成
 - **SimulatorGenerator**: Verilator 用 C++ ラッパー (`sim_main.cpp`) を生成。共有メモリとRTLレジスタ間の同期（`: WO` 属性レジスタへの書込み検知・RTL 反映直後の自動ストローブクリアを含む）および DMA デバイスノード向け Simple モード自動 `memmove` 転送（`BTT` 書込みトリガー＋境界検証＋UIO 完了 IRQ 通知）を行うとともに、仮想IPI（`TRIG`）レジスタへの書き込み検知時にAコアへシグナル（`SIGUSR2`）を自動中継。また `has_mcore_irq_out<T>` SFINAE トレイトを介して RTL 側の `mcore_irq_out` 立ち上がりエッジを検知し、起動中の M コアプロセス（`remoteproc0/pid`）へ実機透過のハードウェア割り込みシグナル（`SIGUSR1`）をリレーする。さらに 118 ピン標準インターフェース（`l_pins_i` [117:0]）向けに C++17 SFINAE トレイト `has_l_pins_i<T>` を介した型安全な 4 ワード一括代入を生成し、AXI Master ポート（`m_axi_*`）を検知した場合、`AxiStallEngine` と C++17 SFINAE トレイト（`sim_traits.h`）を連携させ、サイクル精度でのバス競合・ランダムストール注入（Chaos Engine）をゼロオーバーヘッド・バイパス付きで自動生成する。加えて、Plant-in-the-Loop 標準ポート（`plant_pwm_o`, `plant_out_bus`, `plant_in_bus`）を SFINAE トレイトで検知した場合、汎用 UNIX ドメインソケット（`/tmp/fbb_plant_io.sock`）経由の同期を行う `FbbPlantBridge`（ADR #018）および、ステップ直後の即時 RTL→SHM フラッシュ・`FBB_PLANT_START_GATE`（`auto|write|off`）・汎用 `: WO` コミットストローブ同期（`fbb,plant-sync-reg` / `FBB_PLANT_SYNC_MODE=commit`、ADR #019）を自動生成する。
 - **ManifestGenerator**: Webダッシュボード用メタデータ (`board_manifest.json`) を生成
-- **GdbExtensionGenerator**: GDB / LLDB 用 Python デバッガ拡張スクリプト (`fbb_gdb.py` および `.gdbinit`) を生成。DTS 由来のレジスタ名、オフセット、アクセス属性、仮想デバイス情報を埋め込み、デバッグコンソールから直感的なレジスタ監視・書き込み（`fbb-regs`, `fbb-write`, `fbb-fds`, `fbb-info`）を可能にする。
+- **RustPACGenerator**: Embedded Rust 検証シナリオ向けに、DTS/GTR 定義と同期した安全なアクセスライブラリ（`fbb_pac.rs`）を生成（`scripts/vfpga/generator_rtl.py` 内）
+- **GdbExtensionGenerator**: GDB / LLDB 用 Python デバッガ拡張スクリプト (`fbb_gdb.py` および `.gdbinit`) を生成。DTS 由来のレジスタ名、オフセット、アクセス属性、仮想デバイス情報、`FBB_SHM_BASE_ADDR` 基準のマルチデバイス SHM オフセット計算を埋め込み、デバッグコンソールから直感的なレジスタ監視・書き込み・ライブ `fd_contexts` 検査（`fbb-regs`, `fbb-write`, `fbb-fds`, `fbb-info`）を可能にする。
+
+### 3.5 支援・検証・ローカル AI 連携スクリプト群
+- **`scripts/v2gtr.py`**: HDL 静的解析・GTR 抽出パイプラインの CLI エントリポイント（`fbb import` と連携）。
+- **`scripts/fbb_ollama.py`**: Ollama 純正 `/api/chat`（既定 `think: false`）を用いた Context Offloading 用 CLI（コミットメッセージ生成・ログ要約・ファイル翻訳）。
+- **`scripts/ollama_chat_mcp.mjs`**: Antigravity IDE 連携向けのゼロ依存 stdio MCP サーバー（純正 `/api/chat` 統一）。
+- **`scripts/verify_plugin_isolation.sh`**: F-BB コア 20 パスに対するプラグイン固有具象名の混入検査リンター。
+- **`scripts/fbb_completion.bash`**: `bin/fbb` の全サブコマンドおよび主要オプション向けの Bash 補完定義。
+- **`scripts/uart_bridge.py`**: 仮想 PTY とローカル TCP ソケットを中継するスタンドアロンブリッジ（通常運用は `vlogic_controller.py` へ統合済み）。
+- **`scripts/tests/`**: `test_dts_parser.py`, `test_v2gtr.py`, `test_axi_chaos.py`, `test_plant_bridge.py`, `test_fbb_ollama.py`, `test_gdb_generator.py` による単体テストスイート。
 
 ### 3.4 HDL 静的解析・仕様抽出層 (`v2gtr` / `fbb import`)
 外部の既存 Verilog HDL ソースコードや IP コアから、F-BB 標準の `config.dts` および `config.gtr` を自動生成するリバースエンジニアリングパイプライン。
@@ -103,6 +130,9 @@ classDiagram
     class ManifestGenerator {
         +generate(model) String
     }
+    class RustPACGenerator {
+        +generate(model) String
+    }
     class GdbExtensionGenerator {
         +generate(model) String
     }
@@ -118,6 +148,7 @@ classDiagram
     BaseGenerator <|-- RTLGenerator
     BaseGenerator <|-- SimulatorGenerator
     BaseGenerator <|-- ManifestGenerator
+    BaseGenerator <|-- RustPACGenerator
     BaseGenerator <|-- GdbExtensionGenerator
 ```
 
@@ -139,3 +170,10 @@ classDiagram
 ### 5.3 テンプレートの品質
 - 生成物は常に「人間が書いたように読みやすいコード品質（高い可読性）」を維持しなければならない。
 - エンジンのデバッグログや一時的なコメントを生成コード内に残してはならない。
+
+## 6. AI との協調に関する指針 (AI Collaboration Policy)
+- スクリプト改修前に必ず本マニフェストとルート `ARCHITECTURE_MANIFEST.md` を照合し、DTS/GTR 単一情報源原則およびプラグイン完全隔離原則（`verify_plugin_isolation.sh`）を遵守すること。
+- 手書きスクリプトには `@intent:responsibility` ヘッダーを付与すること。
+
+## 7. 既知の未解決課題と保留事項 (Known Open Issues & Deferred Decisions)
+- `libfpgashim.c.template` の RPMsg `ioctl` 処理は `RPMSG_CREATE_EPT_IOCTL`（`argp` 検証）および `RPMSG_DESTROY_EPT_IOCTL`（破棄連携）の最小契約まで対応済み。複数動的エンドポイントの同時多重管理は将来課題とする。

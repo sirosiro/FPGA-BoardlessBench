@@ -1,3 +1,9 @@
+"""
+@file scripts/vfpga/orchestrator.py
+@intent:responsibility
+    BoardModel から全ターゲット成果物（ヘッダー、C-Shim、RTL、シミュレータ、Manifest、Rust PAC、GDB 拡張）の
+    生成順序を統括・出力するコード生成オーケストレーター。
+"""
 import os
 import sys
 from vfpga.models import BoardModel

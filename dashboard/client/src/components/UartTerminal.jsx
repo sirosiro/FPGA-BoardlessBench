@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility ANSI カラー対応シリアルコンソール表示、ボーレート設定バッジ、および uart-send 対話コマンド送信ペイン
+ */
 import { useState, useRef, useEffect } from 'react';
 import { Terminal as TerminalIcon, Send } from 'lucide-react';
 import { useDashboard } from './DashboardContext';

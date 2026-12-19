@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility デバイス/グループ別 MMIO・Ghost レジスタ値表示、Trace 対象一括切替および Time-Travel Read-Only 保護
+ */
 import React, { useState, useMemo, memo } from 'react';
 import { 
   Cpu, 

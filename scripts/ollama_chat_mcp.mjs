@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 /**
+ * @file scripts/ollama_chat_mcp.mjs
+ * @intent:responsibility
+ *   Ollama 純正 /api/chat を呼び出すゼロ依存 stdio MCP サーバー。
+ *   Antigravity IDE から think:false・num_ctx・keep_alive を制御したローカル LLM 連携を提供する。
+ *
  * Lightweight zero-dependency stdio MCP server for Ollama native /api/chat.
  *
  * Replaces @iflow-mcp/ollama-mcp (which sends raw:true to /api/generate and

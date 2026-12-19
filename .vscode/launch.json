@@ -104,8 +104,8 @@
     {
       "id": "scenarioName",
       "type": "promptString",
-      "description": "Enter F-BB Scenario name or prefix (e.g. 01b, 21, P02):",
-      "default": "01b"
+      "description": "Enter full F-BB Scenario directory name (e.g. 01b_uio_irq_interrupt, 21_can_socketcan_ecu, P02_robot_amr_ros2):",
+      "default": "01b_uio_irq_interrupt"
     }
   ]
 }

@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility React エントリポイントおよび外部 DPPA ペイン向けグローバルブリッジ（window.FBB / THREE / hooks / icons / socket）公開
+ */
 import React, { StrictMode, useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as ReactDOM from 'react-dom'

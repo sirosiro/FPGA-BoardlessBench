@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility 仮想ジョイスティック・方向ボタン・速度上限設定・E-STOP により amr:command / amr:estop を送信する操作コンソール
+ */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useDashboard, useScenarioTelemetry } from './DashboardContext';
 import {

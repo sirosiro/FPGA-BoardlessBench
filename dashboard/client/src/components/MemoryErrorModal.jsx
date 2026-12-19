@@ -1,3 +1,6 @@
+/**
+ * @intent:responsibility /tmp/fbb_memory_violation 検知時の memory-error イベントを受け、メモリアクセス違反をモーダル警告表示
+ */
 import { useDashboard } from './DashboardContext';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 

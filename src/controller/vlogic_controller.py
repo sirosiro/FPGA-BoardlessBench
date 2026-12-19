@@ -1,3 +1,9 @@
+"""
+@file src/controller/vlogic_controller.py
+@intent:responsibility
+    GTR/DTS からペリフェラルプロセス（I2C/SPI/UART/CAN/HUB75 等）と共有メモリ・PTY ブリッジを統括起動し、
+    SIGTERM/SIGINT 受信時に子プロセスを確実に停止するバックエンドオーケストレーター。
+"""
 import time
 import sys
 import re
