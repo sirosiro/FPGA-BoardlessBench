@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const cors = require('cors');
 const chokidar = require('chokidar');
-const { spawn, exec, execSync, execFileSync } = require('child_process');
+const { spawn, exec, execSync, execFile, execFileSync } = require('child_process');
 
 
 const EXTRA_ALLOWED_CORS_ORIGINS = new Set(
@@ -579,34 +579,48 @@ function startRtlSimulator(chaos, resetShm) {
     } catch (e) { }
 
     try {
-        activeSimProcess = spawn(simBin, [], {
+        const proc = spawn(simBin, [], {
             cwd: PROJECT_ROOT,
             env: env,
             detached: true,
             stdio: ['ignore', logFd, logFd]
         });
+        activeSimProcess = proc;
         if (typeof logFd === 'number') {
             try { fs.closeSync(logFd); } catch (e) { }
         }
-        try { fs.writeFileSync(SIM_PID_FILE, activeSimProcess.pid.toString()); } catch (e) { }
+        try { fs.writeFileSync(SIM_PID_FILE, proc.pid.toString()); } catch (e) { }
         cachedRtlRunning = true;
-        cachedRtlPid = activeSimProcess.pid;
+        cachedRtlPid = proc.pid;
 
         io.emit('scenario:log', {
             type: 'info',
-            text: `[Lifecycle] Started RTL Simulator (vfpga_sim) PID ${activeSimProcess.pid} (Chaos: ${chaos.enabled && chaos.mode !== 'off' ? `${chaos.mode}, seed=${chaos.seed}` : 'OFF'})\n`
+            text: `[Lifecycle] Started RTL Simulator (vfpga_sim) PID ${proc.pid} (Chaos: ${chaos.enabled && chaos.mode !== 'off' ? `${chaos.mode}, seed=${chaos.seed}` : 'OFF'})\n`
         });
 
-        activeSimProcess.on('close', (code) => {
+        proc.on('error', (err) => {
+            io.emit('scenario:log', { type: 'stderr', text: `[RTL Simulator Error: ${err.message}]\n` });
+            if (activeSimProcess === proc) {
+                activeSimProcess = null;
+                cachedRtlRunning = false;
+                cachedRtlPid = null;
+                try { fs.unlinkSync(SIM_PID_FILE); } catch (e) { }
+                broadcastScenarioStatus();
+            }
+        });
+
+        proc.on('close', (code) => {
             io.emit('scenario:log', { type: 'info', text: `[RTL Simulator Exited with code ${code}]\n` });
-            activeSimProcess = null;
-            cachedRtlRunning = false;
-            cachedRtlPid = null;
-            try { fs.unlinkSync(SIM_PID_FILE); } catch (e) { }
-            broadcastScenarioStatus();
+            if (activeSimProcess === proc) {
+                activeSimProcess = null;
+                cachedRtlRunning = false;
+                cachedRtlPid = null;
+                try { fs.unlinkSync(SIM_PID_FILE); } catch (e) { }
+                broadcastScenarioStatus();
+            }
         });
 
-        return { success: true, pid: activeSimProcess.pid };
+        return { success: true, pid: proc.pid };
     } catch (e) {
         if (typeof logFd === 'number') {
             try { fs.closeSync(logFd); } catch (_) { }
@@ -655,44 +669,58 @@ function startScenario(options = {}, preResolvedChaos = null) {
 
     try {
         const runScript = path.join(scnDir, 'run.sh');
-        activeScenarioProcess = spawn(runScript, [], {
+        const proc = spawn(runScript, [], {
             cwd: scnDir,
             env: env,
             detached: true,
             stdio: ['ignore', 'pipe', 'pipe']
         });
-        try { fs.writeFileSync(APP_PID_FILE, activeScenarioProcess.pid.toString()); } catch (e) { }
+        activeScenarioProcess = proc;
+        try { fs.writeFileSync(APP_PID_FILE, proc.pid.toString()); } catch (e) { }
         cachedAcoreRunning = true;
-        cachedAcorePid = activeScenarioProcess.pid;
+        cachedAcorePid = proc.pid;
 
-        io.emit('scenario:log', { type: 'info', text: `\n[Lifecycle] Started scenario PID ${activeScenarioProcess.pid} (Chaos: ${chaos.enabled && chaos.mode !== 'off' ? chaos.mode : 'OFF'})\n` });
+        io.emit('scenario:log', { type: 'info', text: `\n[Lifecycle] Started scenario PID ${proc.pid} (Chaos: ${chaos.enabled && chaos.mode !== 'off' ? chaos.mode : 'OFF'})\n` });
 
-        const restartBanner = `\r\n\x1b[1;36m============================================================\x1b[0m\r\n\x1b[1;36m  [Scenario Restarted] PID ${activeScenarioProcess.pid} | Chaos: ${chaos.enabled && chaos.mode !== 'off' ? chaos.mode : 'OFF'}\x1b[0m\r\n\x1b[1;36m============================================================\x1b[0m\r\n`;
+        const restartBanner = `\r\n\x1b[1;36m============================================================\x1b[0m\r\n\x1b[1;36m  [Scenario Restarted] PID ${proc.pid} | Chaos: ${chaos.enabled && chaos.mode !== 'off' ? chaos.mode : 'OFF'}\x1b[0m\r\n\x1b[1;36m============================================================\x1b[0m\r\n`;
         const targetUarts = new Set([...Object.keys(uartLogs), ...getUartAliases('vfpga_uart_1')]);
         targetUarts.forEach(aName => {
             uartLogs[aName] = ((uartLogs[aName] || "") + restartBanner).slice(-5000);
             io.emit('uart-data', { name: aName, text: restartBanner });
         });
 
-        activeScenarioProcess.stdout.on('data', (data) => {
+        proc.stdout.on('data', (data) => {
             io.emit('scenario:log', { type: 'stdout', text: data.toString('utf8') });
         });
 
-        activeScenarioProcess.stderr.on('data', (data) => {
+        proc.stderr.on('data', (data) => {
             io.emit('scenario:log', { type: 'stderr', text: data.toString('utf8') });
         });
 
-        activeScenarioProcess.on('close', (code) => {
+        proc.on('error', (err) => {
+            io.emit('scenario:log', { type: 'stderr', text: `[Scenario Process Error: ${err.message}]\n` });
+            if (activeScenarioProcess === proc) {
+                activeScenarioProcess = null;
+                cachedAcoreRunning = false;
+                cachedAcorePid = null;
+                try { fs.unlinkSync(APP_PID_FILE); } catch (e) { }
+                broadcastScenarioStatus();
+            }
+        });
+
+        proc.on('close', (code) => {
             io.emit('scenario:log', { type: 'info', text: `[Scenario Process Exited with code ${code}]\n` });
-            activeScenarioProcess = null;
-            cachedAcoreRunning = false;
-            cachedAcorePid = null;
-            try { fs.unlinkSync(APP_PID_FILE); } catch (e) { }
-            broadcastScenarioStatus();
+            if (activeScenarioProcess === proc) {
+                activeScenarioProcess = null;
+                cachedAcoreRunning = false;
+                cachedAcorePid = null;
+                try { fs.unlinkSync(APP_PID_FILE); } catch (e) { }
+                broadcastScenarioStatus();
+            }
         });
 
         broadcastScenarioStatus();
-        return { success: true, pid: activeScenarioProcess.pid, chaos };
+        return { success: true, pid: proc.pid, chaos };
     } catch (e) {
         return { success: false, error: e.message };
     }
@@ -1119,7 +1147,6 @@ function broadcastRegisters(force = false) {
         if (traceHistory.length > MAX_TRACE_HISTORY) {
             traceHistory.shift();
         }
-        io.emit('trace-history-update', snapshot);
         lastRegState = { ...currentState };
 
         // 選択的購読中の Tracer ソケットへは、購読対象キーに変化があった場合のみ最小ペイロードを配信
@@ -1282,6 +1309,13 @@ function connectToUart(name, port) {
                 });
             });
 
+            server.on('error', (err) => {
+                console.warn(`[Backend] External UART proxy error for ${name} (port ${extPort}): ${err.message}`);
+                if (externalUartServers[name] === server) {
+                    delete externalUartServers[name];
+                }
+            });
+
             server.listen(extPort, '0.0.0.0', () => {
                 console.log(`[Backend] External UART proxy for ${name} listening on port ${extPort}`);
             });
@@ -1315,12 +1349,16 @@ function connectToUart(name, port) {
     });
 
     client.on('close', () => {
-        delete uartConnections[name];
-        cleanupExternalUart(name);
+        if (uartConnections[name] === client || uartConnections[name] === 'connecting') {
+            delete uartConnections[name];
+            cleanupExternalUart(name);
+        }
     });
     client.on('error', () => {
-        delete uartConnections[name];
-        cleanupExternalUart(name);
+        if (uartConnections[name] === client || uartConnections[name] === 'connecting') {
+            delete uartConnections[name];
+            cleanupExternalUart(name);
+        }
     });
 }
 
@@ -1332,7 +1370,6 @@ io.on('connection', (socket) => {
     socket.data.tracerSub = { active: false, keys: [], lastSentValues: {} };
     socket.emit('uart-init', uartLogs);
     socket.emit('uart-settings', uartSettings);
-    socket.emit('trace-history-init', traceHistory);
     socket.emit('register-catalog', { ghostMetas: lastGhostMetas });
     if (lastRegData) {
         socket.emit('registers', lastRegData);
@@ -1431,7 +1468,6 @@ io.on('connection', (socket) => {
                 sock.data.tracerSub.lastSentValues = {};
             }
         }
-        io.emit('trace-history-init', []);
         io.emit('tracer:reset', { reload: false });
     });
 
@@ -1517,7 +1553,6 @@ io.on('connection', (socket) => {
                     sock.data.tracerSub.lastSentValues = {};
                 }
             }
-            io.emit('trace-history-init', traceHistory);
             io.emit('tracer:reset', { reload: true });
             broadcastRegisters(true);
         } catch (e) {
@@ -1597,75 +1632,105 @@ io.on('connection', (socket) => {
         }
     });
 
+    const CAN_DGRAM_SENDER_PY = [
+        'import errno, os, socket, struct, sys',
+        'bus_id = int(sys.argv[1])',
+        'can_id = int(sys.argv[2]) & 0xFFFFFFFF',
+        'dlc = max(0, min(8, int(sys.argv[3])))',
+        'data = bytes(int(x) & 0xFF for x in sys.argv[4:12])',
+        'data = (data + b"\\x00" * 8)[:8]',
+        'frame = struct.pack("<IB3x8s", can_id, dlc, data)',
+        'peers_dir = f"/tmp/fbb_can_p{bus_id}"',
+        'if not os.path.isdir(peers_dir): sys.exit(0)',
+        'sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)',
+        'try:',
+        '    for peer in os.listdir(peers_dir):',
+        '        if not peer.endswith(".s"): continue',
+        '        p = os.path.join(peers_dir, peer)',
+        '        try:',
+        '            sock.sendto(frame, p)',
+        '        except OSError as e:',
+        '            if e.errno in (errno.ECONNREFUSED, errno.ENOENT):',
+        '                try: os.unlink(p)',
+        '                except OSError: pass',
+        'finally:',
+        '    sock.close()'
+    ].join('\n');
+
     function pushCanFrameToRing(busId, canId, dlc, dataBytes) {
+        let fd = null;
         try {
+            if (!Number.isInteger(busId) || busId < 0 || busId > 15) return;
             const filePath = `/dev/shm/fbb_can_ring${busId}`;
             if (!fs.existsSync(filePath)) return;
-            const buffer = fs.readFileSync(filePath);
-            if (buffer.length < 16) return;
-            const magic = buffer.readUInt32LE(0);
-            if (magic !== 0x43414E30) return;
-
-            const head = buffer.readUInt32LE(4);
+            fd = fs.openSync(filePath, 'r+');
+            const stats = fs.fstatSync(fd);
             const CAPACITY = 256;
             const ENTRY_SIZE = 24;
+            if (stats.size < 16 + ENTRY_SIZE) return;
+
+            const hdr = Buffer.alloc(16);
+            if (fs.readSync(fd, hdr, 0, 16, 0) < 16) return;
+            const magic = hdr.readUInt32LE(0);
+            if (magic !== 0x43414E30) return;
+
+            const head = hdr.readUInt32LE(4);
+            if (head >= CAPACITY) return;
             const offset = 16 + (head * ENTRY_SIZE);
-            if (offset + ENTRY_SIZE <= buffer.length) {
-                const nowUs = BigInt(Date.now()) * 1000n;
-                const ts_lo = Number(nowUs & 0xFFFFFFFFn);
-                const ts_hi = Number((nowUs >> 32n) & 0xFFFFFFFFn);
-                buffer.writeUInt32LE(ts_lo, offset);
-                buffer.writeUInt32LE(ts_hi, offset + 4);
-                buffer.writeUInt32LE(canId, offset + 8);
-                buffer.writeUInt8(dlc, offset + 12);
-                buffer.writeUInt8(0, offset + 13);
-                buffer.writeUInt8(busId, offset + 14);
-                buffer.writeUInt8(0, offset + 15);
-                for (let i = 0; i < 8; i++) {
-                    buffer.writeUInt8(dataBytes[i] || 0, offset + 16 + i);
-                }
-                const nextHead = (head + 1) % CAPACITY;
-                buffer.writeUInt32LE(nextHead, 4);
-                fs.writeFileSync(filePath, buffer);
+            if (offset + ENTRY_SIZE > stats.size) return;
+
+            const entry = Buffer.alloc(ENTRY_SIZE);
+            const nowUs = BigInt(Date.now()) * 1000n;
+            entry.writeUInt32LE(Number(nowUs & 0xFFFFFFFFn), 0);
+            entry.writeUInt32LE(Number((nowUs >> 32n) & 0xFFFFFFFFn), 4);
+            entry.writeUInt32LE(canId >>> 0, 8);
+            entry.writeUInt8(dlc & 0xFF, 12);
+            entry.writeUInt8(0, 13);
+            entry.writeUInt8(busId & 0xFF, 14);
+            entry.writeUInt8(0, 15);
+            for (let i = 0; i < 8; i++) {
+                entry.writeUInt8((Number(dataBytes[i]) || 0) & 0xFF, 16 + i);
             }
+            fs.writeSync(fd, entry, 0, ENTRY_SIZE, offset);
+
+            const nextHeadBuf = Buffer.alloc(4);
+            nextHeadBuf.writeUInt32LE((head + 1) % CAPACITY, 0);
+            fs.writeSync(fd, nextHeadBuf, 0, 4, 4);
         } catch (e) {
             console.error('[Backend Error] pushCanFrameToRing failed:', e.message);
+        } finally {
+            if (fd !== null) {
+                try { fs.closeSync(fd); } catch (_) { }
+            }
         }
     }
 
     socket.on('can:send', (payload) => {
         try {
-            const busId = payload.busId !== undefined ? payload.busId : 0;
-            const canId = parseInt(payload.canId, 16) || 0;
-            const dlc = payload.dlc !== undefined ? payload.dlc : 8;
-            const dataBytes = Array.isArray(payload.data) ? payload.data : [];
+            if (!payload || typeof payload !== 'object') return;
+            const busId = payload.busId !== undefined ? Number(payload.busId) : 0;
+            if (!Number.isInteger(busId) || busId < 0 || busId > 15) return;
+            const canId = (parseInt(payload.canId, 16) || 0) >>> 0;
+            const rawDlc = payload.dlc !== undefined ? Number(payload.dlc) : 8;
+            const dlc = Math.max(0, Math.min(8, Number.isFinite(rawDlc) ? Math.trunc(rawDlc) : 8));
+            const rawBytes = Array.isArray(payload.data) ? payload.data : [];
+            const dataBytes = Array.from({ length: 8 }, (_, i) => (Number(rawBytes[i]) || 0) & 0xFF);
 
             // Record into SHM ring buffer for live analyzer visibility
             pushCanFrameToRing(busId, canId, dlc, dataBytes);
 
-            // Construct struct can_frame (16 bytes)
-            const frameBuf = Buffer.alloc(16);
-            frameBuf.writeUInt32LE(canId, 0);
-            frameBuf.writeUInt8(dlc, 4);
-            for (let i = 0; i < 8; i++) {
-                frameBuf.writeUInt8(dataBytes[i] || 0, 8 + i);
-            }
-
-            const dgram = require('dgram');
-            const client = dgram.createSocket('unix_dgram');
-            const peersDir = `/tmp/fbb_can_p${busId}`;
-            if (fs.existsSync(peersDir)) {
-                const peers = fs.readdirSync(peersDir);
-                peers.forEach(peer => {
-                    const peerPath = path.join(peersDir, peer);
-                    try {
-                        client.send(frameBuf, 0, frameBuf.length, peerPath, () => { });
-                    } catch (e) { }
-                });
-            }
-            setTimeout(() => {
-                try { client.close(); } catch (e) { }
-            }, 100);
+            // Node.js dgram does not support AF_UNIX/SOCK_DGRAM; send via python3 stdlib socket
+            execFile('python3', [
+                '-c', CAN_DGRAM_SENDER_PY,
+                String(busId),
+                String(canId),
+                String(dlc),
+                ...dataBytes.map(String)
+            ], { timeout: 1500 }, (err) => {
+                if (err) {
+                    console.error('[Backend Error] can:send AF_UNIX delivery failed:', err.message);
+                }
+            });
         } catch (e) {
             console.error('[Backend Error] can:send failed:', e.message);
         }
@@ -1745,14 +1810,27 @@ io.on('connection', (socket) => {
 });
 
 const lastShmBuffers = {};
-function updatePeripheralShm() {
+const lastShmStatKeys = {};
+let peripheralShmInFlight = false;
+async function updatePeripheralShm() {
+    if (peripheralShmInFlight || io.engine.clientsCount === 0) return;
+    peripheralShmInFlight = true;
     try {
-        if (!fs.existsSync('/dev/shm')) return;
-        const files = fs.readdirSync('/dev/shm').filter(f => f.startsWith('fbb_') && !f.startsWith('fbb_can_ring'));
-        files.forEach(file => {
+        let entries;
+        try {
+            entries = await fs.promises.readdir('/dev/shm');
+        } catch (_) {
+            return;
+        }
+        const files = entries.filter(f => f.startsWith('fbb_') && !f.startsWith('fbb_can_ring'));
+        for (const file of files) {
             const filePath = path.join('/dev/shm', file);
             try {
-                const buffer = fs.readFileSync(filePath);
+                const st = await fs.promises.stat(filePath);
+                const statKey = `${st.mtimeMs}:${st.size}`;
+                if (lastShmStatKeys[file] === statKey) continue;
+                const buffer = await fs.promises.readFile(filePath);
+                lastShmStatKeys[file] = statKey;
                 if (!lastShmBuffers[file] || !lastShmBuffers[file].equals(buffer)) {
                     lastShmBuffers[file] = buffer;
                     io.emit('peripheral:frame', {
@@ -1768,32 +1846,45 @@ function updatePeripheralShm() {
                     }
                 }
             } catch (e) { }
-        });
-    } catch (e) { }
+        }
+    } catch (e) {
+    } finally {
+        peripheralShmInFlight = false;
+    }
 }
 
 const lastCanTails = {};
-function updateCanRingBuffers() {
+let canRingInFlight = false;
+async function updateCanRingBuffers() {
+    if (canRingInFlight || io.engine.clientsCount === 0) return;
+    canRingInFlight = true;
     try {
-        if (!fs.existsSync('/dev/shm')) return;
-        const files = fs.readdirSync('/dev/shm').filter(f => f.startsWith('fbb_can_ring'));
-        files.forEach(file => {
+        let dirEntries;
+        try {
+            dirEntries = await fs.promises.readdir('/dev/shm');
+        } catch (_) {
+            return;
+        }
+        const files = dirEntries.filter(f => f.startsWith('fbb_can_ring'));
+        for (const file of files) {
             const filePath = path.join('/dev/shm', file);
             try {
-                const buffer = fs.readFileSync(filePath);
-                if (buffer.length < 16) return;
+                const buffer = await fs.promises.readFile(filePath);
+                if (buffer.length < 16) continue;
                 const magic = buffer.readUInt32LE(0);
-                if (magic !== 0x43414E30) return; // "CAN0"
+                if (magic !== 0x43414E30) continue; // "CAN0"
 
+                const CAPACITY = 256;
                 const head = buffer.readUInt32LE(4);
-                const lastTail = lastCanTails[file] !== undefined ? lastCanTails[file] : 0;
-                if (head === lastTail) return;
+                if (head >= CAPACITY) continue; // Guard against corrupt ring head causing infinite loop
+                const lastTail = lastCanTails[file] !== undefined && lastCanTails[file] < CAPACITY ? lastCanTails[file] : 0;
+                if (head === lastTail) continue;
 
                 const entries = [];
-                const CAPACITY = 256;
                 const ENTRY_SIZE = 24; // 8B ts + 4B can_id + 1B dlc + 1B flags + 1B ch + 1B res + 8B data = 24B
                 let cur = lastTail;
-                while (cur !== head) {
+                let steps = 0;
+                while (cur !== head && steps < CAPACITY) {
                     const offset = 16 + (cur * ENTRY_SIZE);
                     if (offset + ENTRY_SIZE <= buffer.length) {
                         const ts_lo = buffer.readUInt32LE(offset);
@@ -1817,6 +1908,7 @@ function updateCanRingBuffers() {
                         });
                     }
                     cur = (cur + 1) % CAPACITY;
+                    steps++;
                 }
                 lastCanTails[file] = head;
                 if (entries.length > 0) {
@@ -1826,8 +1918,11 @@ function updateCanRingBuffers() {
                     });
                 }
             } catch (e) { }
-        });
-    } catch (e) { }
+        }
+    } catch (e) {
+    } finally {
+        canRingInFlight = false;
+    }
 }
 
 setInterval(() => {
@@ -1836,30 +1931,39 @@ setInterval(() => {
     syncUartConnections();
 }, 200);
 
-function updateScenarioTelemetry() {
+let telemetryPollInFlight = false;
+async function updateScenarioTelemetry() {
+    if (telemetryPollInFlight) return;
+    telemetryPollInFlight = true;
     const candidateFiles = [
         '/tmp/fbb_scenario_telemetry.json',
         '/tmp/fbb_telemetry.json',
         '/tmp/fbb_amr_telemetry.json'
     ];
-    for (const tPath of candidateFiles) {
-        if (fs.existsSync(tPath)) {
+    try {
+        for (const tPath of candidateFiles) {
             try {
-                const stats = fs.statSync(tPath);
+                const stats = await fs.promises.stat(tPath);
                 const lastMtime = lastTelemetryMtime[tPath] || 0;
                 if (stats.mtimeMs !== lastMtime) {
-                    lastTelemetryMtime[tPath] = stats.mtimeMs;
-                    const raw = fs.readFileSync(tPath, 'utf8');
+                    const raw = await fs.promises.readFile(tPath, 'utf8');
                     const telemetry = JSON.parse(raw);
+                    lastTelemetryMtime[tPath] = stats.mtimeMs;
                     cachedScenarioTelemetry = telemetry;
-                    io.emit('scenario:telemetry', telemetry);
-                    if (telemetry.type === 'amr' || tPath.includes('amr')) {
+                    if (io.engine.clientsCount > 0) {
+                        io.emit('scenario:telemetry', telemetry);
+                        if (telemetry.type === 'amr' || tPath.includes('amr')) {
+                            lastAmrTelemetry = telemetry;
+                            io.emit('amr:telemetry', telemetry);
+                        }
+                    } else if (telemetry.type === 'amr' || tPath.includes('amr')) {
                         lastAmrTelemetry = telemetry;
-                        io.emit('amr:telemetry', telemetry);
                     }
                 }
             } catch (e) { }
         }
+    } finally {
+        telemetryPollInFlight = false;
     }
 }
 
@@ -2051,23 +2155,30 @@ app.get('/api/plugins/panes', (req, res) => {
     }
 });
 
-// GET /api/plugins/panes/:pluginId/:filename - Serve dynamic ESM pane script
+// GET /api/plugins/panes/:pluginId/:filename - Serve dynamic ESM pane script or sibling .js helper module
 app.get('/api/plugins/panes/:pluginId/:filename', (req, res) => {
     try {
         const pluginId = req.params.pluginId;
         const filename = req.params.filename;
+        if (!filename || !/^[A-Za-z0-9._-]+\.(?:js|mjs)$/.test(filename)) {
+            return res.status(400).send('Invalid pane script filename');
+        }
         const panes = discoverDynamicPanes();
-        const matched = panes.find(p => p.id === pluginId && p.entryFile === filename);
+        const matched = panes.find(p => p.id === pluginId);
         if (!matched) {
+            return res.status(404).send('Dynamic pane not found');
+        }
+        const realBase = fs.realpathSync(matched.baseDir);
+        const candidatePath = path.resolve(realBase, filename);
+        if (!candidatePath.startsWith(realBase + path.sep) || !fs.existsSync(candidatePath)) {
             return res.status(404).send('Dynamic pane file not found');
         }
-        const filePath = path.join(matched.baseDir, filename);
-        if (fs.existsSync(filePath)) {
-            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-            return res.sendFile(filePath, { dotfiles: 'allow' });
-        } else {
-            return res.status(404).send('File missing');
+        const realFile = fs.realpathSync(candidatePath);
+        if (!realFile.startsWith(realBase + path.sep)) {
+            return res.status(403).send('Access denied');
         }
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        return res.sendFile(realFile, { dotfiles: 'allow' });
     } catch (e) {
         res.status(500).send(e.message);
     }

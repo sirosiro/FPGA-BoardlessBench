@@ -4,7 +4,8 @@ module vfpga_top (
     input wire [31:0] addr,
     input wire [31:0] w_data,
     input wire w_en,
-    output reg [31:0] r_data
+    output reg [31:0] r_data,
+    output wire mcore_irq_out
 );
 
     reg [31:0] CMD;
@@ -14,6 +15,8 @@ module vfpga_top (
     reg [31:0] TIMER_TARGET;
     reg [31:0] TIMER_CURRENT;
     reg [31:0] TIMER_IRQ;
+
+    assign mcore_irq_out = (CMD == 32'h000000A1);
 
     // Write & Count Logic
     always @(posedge clk or negedge rst_n) begin

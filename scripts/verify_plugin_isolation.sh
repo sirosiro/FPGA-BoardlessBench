@@ -18,14 +18,29 @@ echo "=========================================================="
 
 # 検出対象の禁止プラグインキーワード（正規表現）
 # サードパーティ固有のバイナリ名、デーモン名、スクリプト名、固有SHM名
-FORBIDDEN_REGEX="(space_guidance|pilot\.py|rct_z80|retro_core_tracer|fbb_space_guidance_shm)"
+FORBIDDEN_REGEX="(space_guidance|pilot\.py|rct_z80|retro_core_tracer|fbb_space_guidance_shm|sg_avionics|space_physics_plant)"
 
 # 検査対象ファイルおよびディレクトリ（F-BB コアコンポーネント）
 INSPECT_TARGETS=(
+  "$REPO_ROOT/bin/fbb"
   "$REPO_ROOT/start_lab.sh"
+  "$REPO_ROOT/CMakeLists.txt"
   "$REPO_ROOT/dashboard/server.js"
-  "$REPO_ROOT/src/controller/vlogic_controller.py"
+  "$REPO_ROOT/dashboard/client/src"
+  "$REPO_ROOT/dashboard/rebuild_dashboard.sh"
+  "$REPO_ROOT/src/controller"
+  "$REPO_ROOT/src/sim"
+  "$REPO_ROOT/src/shim"
+  "$REPO_ROOT/src/include"
+  "$REPO_ROOT/src/rtl"
   "$REPO_ROOT/scripts/vfpga"
+  "$REPO_ROOT/scripts/gen_vfpga.py"
+  "$REPO_ROOT/scripts/uart_bridge.py"
+  "$REPO_ROOT/scripts/v2gtr.py"
+  "$REPO_ROOT/scripts/fbb_ollama.py"
+  "$REPO_ROOT/scripts/ollama_chat_mcp.mjs"
+  "$REPO_ROOT/tests/scenario_runner.sh"
+  "$REPO_ROOT/tests/run_tests.sh"
 )
 
 VIOLATIONS=0

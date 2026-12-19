@@ -1,21 +1,8 @@
-import { useState, useEffect } from 'react';
-import { useDashboard } from './DashboardContext';
+import { useScenarioTelemetry } from './DashboardContext';
 import { Gauge, CheckCircle2, AlertTriangle, ShieldCheck, Activity, Cpu } from 'lucide-react';
 
 export default function Ros2ControlStatusPane() {
-  const { socket } = useDashboard();
-  const [telemetry, setTelemetry] = useState(null);
-
-  useEffect(() => {
-    if (!socket) return;
-    const handleTelemetry = (data) => {
-      setTelemetry(data);
-    };
-    socket.on('amr:telemetry', handleTelemetry);
-    return () => {
-      socket.off('amr:telemetry', handleTelemetry);
-    };
-  }, [socket]);
+  const telemetry = useScenarioTelemetry();
 
   const rtMetrics = telemetry?.rt_metrics || {
     target_hz: 1000,

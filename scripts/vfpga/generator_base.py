@@ -59,16 +59,34 @@ class SystemConfigGenerator(BaseGenerator):
         shm_name = model.name
         shm_size = self.compute_shm_size(model)
 
-        # PL SPI デバイスの検出
+        # PL SPI デバイスの検出 (SoC非依存: DTS compatible / プロパティ / ノード名で判定)
         pl_spi_socket = ""
         for dev in model.devices:
-            if dev.type == "spi" and dev.base_addr != 0xE0006000 and dev.base_addr != 0xE0007000:
-                if hasattr(dev, "spi_slaves") and dev.spi_slaves:
+            if dev.type == "spi":
+                compat = str(dev.extra_props.get("compatible", "")).lower()
+                is_pl_spi = (
+                    "axi-quad-spi" in compat
+                    or "xps-spi" in compat
+                    or bool(dev.extra_props.get("fbb,pl-spi"))
+                    or "pl_spi" in dev.name.lower()
+                )
+                if is_pl_spi and hasattr(dev, "spi_slaves") and dev.spi_slaves:
                     slave = dev.spi_slaves[0]
                     bus_id = dev.extra_props.get("bus_id", 1)
                     cs = slave.cs
                     pl_spi_socket = f"/tmp/fbb_spi_b{bus_id}_c{cs}"
                     break
+
+        gpio_widths = []
+        for dev in model.devices:
+            if dev.type == "gpio":
+                w = dev.extra_props.get("ngpios") or dev.extra_props.get("xlnx,gpio-width")
+                if w is not None:
+                    try:
+                        gpio_widths.append(int(w))
+                    except (ValueError, TypeError):
+                        pass
+        gpio_count = max(gpio_widths) if gpio_widths else 118
 
         return """/* Auto-generated System Config from DTS */
 #ifndef VFPGA_SYSTEM_CONFIG_H
@@ -76,13 +94,14 @@ class SystemConfigGenerator(BaseGenerator):
 #define SHM_NAME "%s"
 #define SHM_FILE "/tmp/%s"
 #define SHM_SIZE %d
-#define GPIO_COUNT 118
+#define GPIO_COUNT %d
 #define PL_SPI_SOCKET "%s"
 #endif
 """ % (
             shm_name,
             shm_name,
             shm_size,
+            gpio_count,
             pl_spi_socket,
         )
 

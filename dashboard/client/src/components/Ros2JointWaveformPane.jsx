@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useDashboard } from './DashboardContext';
+import { useScenarioTelemetry } from './DashboardContext';
 import {
   LineChart,
   Line,
@@ -15,7 +15,7 @@ import { Activity, Play, Pause, Trash2 } from 'lucide-react';
 const MAX_HISTORY_POINTS = 50;
 
 export default function Ros2JointWaveformPane() {
-  const { socket } = useDashboard();
+  const telemetry = useScenarioTelemetry();
   const [history, setHistory] = useState([]);
   const [isPaused, setIsPaused] = useState(false);
   const [selectedJoint, setSelectedJoint] = useState('all');
@@ -26,48 +26,40 @@ export default function Ros2JointWaveformPane() {
   }, [isPaused]);
 
   useEffect(() => {
-    if (!socket) return;
+    const data = telemetry;
+    if (isPausedRef.current || !data || !data.joints) return;
 
-    const handleTelemetry = (data) => {
-      if (isPausedRef.current || !data || !data.joints) return;
+    const timeLabel = new Date(data.timestamp_ms || Date.now()).toLocaleTimeString([], {
+      hour12: false,
+      minute: '2-digit',
+      second: '2-digit',
+      fractionalSecondDigits: 1
+    });
 
-      const timeLabel = new Date(data.timestamp_ms || Date.now()).toLocaleTimeString([], {
-        hour12: false,
-        minute: '2-digit',
-        second: '2-digit',
-        fractionalSecondDigits: 1
-      });
-
-      const entry = {
-        time: timeLabel,
-        cycle: data.cycle_count
-      };
-
-      data.joints.forEach((joint) => {
-        const prefix = joint.name.includes('left') ? 'L' : joint.name.includes('right') ? 'R' : joint.name;
-        const cmdVal = joint.cmd_vel !== undefined ? joint.cmd_vel : (joint.command !== undefined ? joint.command : 0);
-        const velVal = joint.state_vel !== undefined ? joint.state_vel : 0;
-        const pwmVal = joint.pwm_duty !== undefined ? joint.pwm_duty : (joint.pwm !== undefined ? joint.pwm : 0);
-        entry[`${prefix}_cmd`] = Number(cmdVal.toFixed(2));
-        entry[`${prefix}_vel`] = Number(velVal.toFixed(2));
-        entry[`${prefix}_pwm`] = Number(pwmVal);
-        entry[`${prefix}_err`] = Number((cmdVal - velVal).toFixed(2));
-      });
-
-      setHistory((prev) => {
-        const updated = [...prev, entry];
-        if (updated.length > MAX_HISTORY_POINTS) {
-          return updated.slice(updated.length - MAX_HISTORY_POINTS);
-        }
-        return updated;
-      });
+    const entry = {
+      time: timeLabel,
+      cycle: data.cycle_count
     };
 
-    socket.on('amr:telemetry', handleTelemetry);
-    return () => {
-      socket.off('amr:telemetry', handleTelemetry);
-    };
-  }, [socket]);
+    data.joints.forEach((joint) => {
+      const prefix = joint.name.includes('left') ? 'L' : joint.name.includes('right') ? 'R' : joint.name;
+      const cmdVal = joint.cmd_vel !== undefined ? joint.cmd_vel : (joint.command !== undefined ? joint.command : 0);
+      const velVal = joint.state_vel !== undefined ? joint.state_vel : 0;
+      const pwmVal = joint.pwm_duty !== undefined ? joint.pwm_duty : (joint.pwm !== undefined ? joint.pwm : 0);
+      entry[`${prefix}_cmd`] = Number(cmdVal.toFixed(2));
+      entry[`${prefix}_vel`] = Number(velVal.toFixed(2));
+      entry[`${prefix}_pwm`] = Number(pwmVal);
+      entry[`${prefix}_err`] = Number((cmdVal - velVal).toFixed(2));
+    });
+
+    setHistory((prev) => {
+      const updated = [...prev, entry];
+      if (updated.length > MAX_HISTORY_POINTS) {
+        return updated.slice(updated.length - MAX_HISTORY_POINTS);
+      }
+      return updated;
+    });
+  }, [telemetry]);
 
   const handleClear = () => {
     setHistory([]);

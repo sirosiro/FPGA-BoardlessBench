@@ -12,7 +12,6 @@
 #include <unistd.h>
 #include <stdint.h>
 #include <string.h>
-#include <signal.h>
 
 #include "../vfpga_device_config.h"
 #define UIO_DEVICE FBB_DEV_PATH_VFPGA_REG
@@ -23,23 +22,6 @@
 #define IDX_STATUS   5
 #define IDX_DATA_IN  6
 #define IDX_DATA_OUT 7
-
-// Helper to trigger virtual IPI (SIGUSR1) to M-Core
-void trigger_mcore_interrupt() {
-    FILE *fp = fopen("/tmp/fbb/sys/class/remoteproc/remoteproc0/pid", "r");
-    if (!fp) {
-        perror("[A-Core] Failed to open M-Core pid file");
-        return;
-    }
-    int pid = 0;
-    if (fscanf(fp, "%d", &pid) == 1 && pid > 0) {
-        printf("[A-Core] Sending SIGUSR1 to M-Core PID %d...\n", pid);
-        kill(pid, SIGUSR1);
-    } else {
-        printf("[A-Core] Error reading M-Core PID.\n");
-    }
-    fclose(fp);
-}
 
 int main() {
     printf("--- Rust AMP RTIC Test Start ---\n");
@@ -75,12 +57,8 @@ int main() {
     printf("[A-Core] Writing test value %u to REG_DATA_IN...\n", test_val);
     regs[IDX_DATA_IN] = test_val;
 
-    printf("[A-Core] Sending Command 0xA1 to REG_CMD...\n");
+    printf("[A-Core] Sending Command 0xA1 to REG_CMD (hardware RTL asserts mcore_irq_out)...\n");
     regs[IDX_CMD] = 0xA1;
-
-    // Trigger virtual IPI interrupt (SIGUSR1) to M-Core
-    printf("[A-Core] Triggering Virtual Interrupt (SIGUSR1) to M-Core...\n");
-    trigger_mcore_interrupt();
 
     // Poll STATUS register for processing completion (0x01 = READY)
     printf("[A-Core] Waiting for M-Core to set REG_STATUS to READY (0x01)...\n");

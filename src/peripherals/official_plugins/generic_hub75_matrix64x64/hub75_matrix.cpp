@@ -103,7 +103,7 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "[HUB75 Matrix] Shutting down HUB75 emulator daemon..." << std::endl;
-    munmap(frame_ptr, HUB75_FRAME_SIZE);
+    munmap(frame_ptr, frame_size);
     close(shm_fd);
     return 0;
 }

@@ -281,14 +281,28 @@ export const DashboardProvider = ({ children }) => {
     socket.emit('gpio-inject', { deviceName, bitIndex, value: !currentOn, dataRegName });
   };
   
-  // Cross-window BroadcastChannel synchronization
+  // Cross-window BroadcastChannel synchronization (single instance + senderId self-echo guard)
+  const syncChannelRef = useRef(null);
+  const syncSenderIdRef = useRef(`fbb_${Math.random().toString(36).slice(2)}_${Date.now()}`);
+
+  const postSyncMessage = useCallback((type, payload) => {
+    try {
+      const ch = syncChannelRef.current;
+      if (ch) {
+        ch.postMessage({ type, payload, senderId: syncSenderIdRef.current });
+      }
+    } catch { /* ignore BroadcastChannel errors */ }
+  }, []);
+
   useEffect(() => {
     let channel;
     try {
       if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
         channel = new BroadcastChannel('fbb_dashboard_sync');
+        syncChannelRef.current = channel;
         channel.onmessage = (event) => {
-          const { type, payload } = event.data || {};
+          const { type, payload, senderId } = event.data || {};
+          if (senderId && senderId === syncSenderIdRef.current) return;
           if (type === 'SYNC_HIDDEN_TRACE_KEYS' && payload) {
             setHiddenTraceKeys(payload);
           } else if (type === 'SYNC_TIME_TRAVEL' && payload) {
@@ -317,6 +331,9 @@ export const DashboardProvider = ({ children }) => {
     }
     return () => {
       if (channel) {
+        if (syncChannelRef.current === channel) {
+          syncChannelRef.current = null;
+        }
         channel.close();
       }
     };
@@ -330,13 +347,7 @@ export const DashboardProvider = ({ children }) => {
       snapshot: snapshot
     };
     setTimeTravelState(newState);
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        const ch = new BroadcastChannel('fbb_dashboard_sync');
-        ch.postMessage({ type: 'SYNC_TIME_TRAVEL', payload: newState });
-        ch.close();
-      }
-    } catch {}
+    postSyncMessage('SYNC_TIME_TRAVEL', newState);
   };
 
   const returnToLive = () => {
@@ -346,13 +357,7 @@ export const DashboardProvider = ({ children }) => {
       snapshot: null
     };
     setTimeTravelState(newState);
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        const ch = new BroadcastChannel('fbb_dashboard_sync');
-        ch.postMessage({ type: 'SYNC_TIME_TRAVEL', payload: newState });
-        ch.close();
-      }
-    } catch {}
+    postSyncMessage('SYNC_TIME_TRAVEL', newState);
   };
 
   const isTimeTravelActive = !timeTravelState.isLive && !!timeTravelState.snapshot;
@@ -371,15 +376,7 @@ export const DashboardProvider = ({ children }) => {
         ...prev,
         [key]: !prev[key]
       };
-      try {
-        if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-          const ch = new BroadcastChannel('fbb_dashboard_sync');
-          ch.postMessage({ type: 'SYNC_HIDDEN_TRACE_KEYS', payload: updated });
-          ch.close();
-        }
-      } catch {
-        // ignore
-      }
+      postSyncMessage('SYNC_HIDDEN_TRACE_KEYS', updated);
       return updated;
     });
   };
@@ -390,15 +387,7 @@ export const DashboardProvider = ({ children }) => {
         ...prev,
         ...updates
       };
-      try {
-        if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-          const ch = new BroadcastChannel('fbb_dashboard_sync');
-          ch.postMessage({ type: 'SYNC_HIDDEN_TRACE_KEYS', payload: updated });
-          ch.close();
-        }
-      } catch {
-        // ignore
-      }
+      postSyncMessage('SYNC_HIDDEN_TRACE_KEYS', updated);
       return updated;
     });
   };
@@ -406,13 +395,7 @@ export const DashboardProvider = ({ children }) => {
   const updateTracerState = (partial) => {
     setTracerState(prev => {
       const next = { ...prev, ...partial };
-      try {
-        if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-          const ch = new BroadcastChannel('fbb_dashboard_sync');
-          ch.postMessage({ type: 'SYNC_TRACER_STATE', payload: next });
-          ch.close();
-        }
-      } catch {}
+      postSyncMessage('SYNC_TRACER_STATE', next);
       return next;
     });
   };
@@ -420,13 +403,7 @@ export const DashboardProvider = ({ children }) => {
   const updateMonitorState = (partial) => {
     setMonitorState(prev => {
       const next = { ...prev, ...partial };
-      try {
-        if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-          const ch = new BroadcastChannel('fbb_dashboard_sync');
-          ch.postMessage({ type: 'SYNC_MONITOR_STATE', payload: next });
-          ch.close();
-        }
-      } catch {}
+      postSyncMessage('SYNC_MONITOR_STATE', next);
       return next;
     });
   };
@@ -452,46 +429,28 @@ export const DashboardProvider = ({ children }) => {
           ...partial
         }
       };
-        try {
-          if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-            const ch = new BroadcastChannel('fbb_dashboard_sync');
-            ch.postMessage({ type: 'SYNC_PLUGIN_PANE_STATES', payload: { states: next, isRestore: false } });
-            ch.close();
-          }
-        } catch { /* ignore BroadcastChannel errors */ }
+      postSyncMessage('SYNC_PLUGIN_PANE_STATES', { states: next, isRestore: false });
       return next;
     });
-  }, []);
+  }, [postSyncMessage]);
 
   const restorePluginPaneStates = useCallback((states) => {
     const normalized = (states && typeof states === 'object') ? states : {};
     setPluginPaneStates(normalized);
     setPaneStateRevision(r => r + 1);
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        const ch = new BroadcastChannel('fbb_dashboard_sync');
-        ch.postMessage({ type: 'SYNC_PLUGIN_PANE_STATES', payload: { states: normalized, isRestore: true } });
-        ch.close();
-      }
-    } catch { /* ignore BroadcastChannel errors */ }
-  }, []);
+    postSyncMessage('SYNC_PLUGIN_PANE_STATES', { states: normalized, isRestore: true });
+  }, [postSyncMessage]);
 
   const updateChaosConfig = useCallback((partial, opts = {}) => {
     const next = normalizeChaosConfig(chaosConfigRef.current, partial);
     chaosConfigRef.current = next;
     setChaosConfig(next);
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        const ch = new BroadcastChannel('fbb_dashboard_sync');
-        ch.postMessage({ type: 'SYNC_CHAOS_CONFIG', payload: next });
-        ch.close();
-      }
-    } catch { /* ignore BroadcastChannel errors */ }
+    postSyncMessage('SYNC_CHAOS_CONFIG', next);
     if (opts.syncServer !== false) {
       socket.emit('chaos:update_config', { ...next, _quiet: opts.quiet !== false });
     }
     return next;
-  }, []);
+  }, [postSyncMessage]);
 
   const restoreChaosConfig = useCallback((saved) => {
     if (!saved || typeof saved !== 'object') return;
@@ -499,29 +458,17 @@ export const DashboardProvider = ({ children }) => {
     const next = normalizeChaosConfig(DEFAULT_CHAOS_CONFIG, saved);
     chaosConfigRef.current = next;
     setChaosConfig(next);
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        const ch = new BroadcastChannel('fbb_dashboard_sync');
-        ch.postMessage({ type: 'SYNC_CHAOS_CONFIG', payload: next });
-        ch.close();
-      }
-    } catch { /* ignore BroadcastChannel errors */ }
+    postSyncMessage('SYNC_CHAOS_CONFIG', next);
     socket.emit('chaos:update_config', next);
-  }, []);
+  }, [postSyncMessage]);
 
   const updateHdmiFps = useCallback((fps) => {
     const next = normalizeHdmiFps(fps);
     setHdmiFps(next);
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        const ch = new BroadcastChannel('fbb_dashboard_sync');
-        ch.postMessage({ type: 'SYNC_HDMI_FPS', payload: next });
-        ch.close();
-      }
-    } catch { /* ignore BroadcastChannel errors */ }
+    postSyncMessage('SYNC_HDMI_FPS', next);
     socket.emit('hdmi:set_fps', { fps: next });
     return next;
-  }, []);
+  }, [postSyncMessage]);
 
   const restoreHdmiFps = useCallback((fps) => {
     if (fps === undefined || fps === null) return;

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useDashboard } from './DashboardContext';
+import { useDashboard, useScenarioTelemetry } from './DashboardContext';
 import {
   Navigation,
   AlertOctagon,
@@ -13,6 +13,7 @@ import {
 
 export default function Ros2TeleopConsolePane() {
   const { socket } = useDashboard();
+  const telemetry = useScenarioTelemetry();
   const [manifest, setManifest] = useState(null);
   const [linearCmd, setLinearCmd] = useState(0.0);
   const [angularCmd, setAngularCmd] = useState(0.0);
@@ -54,19 +55,13 @@ export default function Ros2TeleopConsolePane() {
       .catch((err) => console.warn('[Teleop] Manifest fetch error:', err));
   }, []);
 
-  // Listen to telemetry for safety & status
+  // Unified telemetry listener for safety & status (Time-Travel compatible)
   useEffect(() => {
-    if (!socket) return;
-    const handleTelemetry = (data) => {
-      if (data?.safety) {
-        setIsEstop(Boolean(data.safety.estop ?? data.safety.estop_active ?? false));
-      }
-    };
-    socket.on('amr:telemetry', handleTelemetry);
-    return () => {
-      socket.off('amr:telemetry', handleTelemetry);
-    };
-  }, [socket]);
+    if (telemetry?.safety) {
+      const next = Boolean(telemetry.safety.estop ?? telemetry.safety.estop_active ?? false);
+      queueMicrotask(() => setIsEstop(next));
+    }
+  }, [telemetry]);
 
   // Command transmission
   const sendCommand = useCallback(

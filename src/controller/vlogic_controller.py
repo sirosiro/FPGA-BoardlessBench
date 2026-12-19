@@ -5,6 +5,7 @@ import os
 import mmap
 import glob
 import shutil
+import signal
 import socket
 import threading
 import select
@@ -14,38 +15,6 @@ excluded_uarts = set()
 
 sys.path.append(os.path.join(PROJECT_ROOT, "scripts"))
 from vfpga.parser import DTSParser
-
-LAUNCHER_REGISTRY = {
-    'i2c': {
-        'atmel,24c02': {
-            'binary': 'fbb_i2c_eeprom',
-            'args': lambda p: ["--socket", f"/tmp/fbb_i2c_b{p['bus_id']}_a{p['addr']:02x}", "--init-val", str(p['init_val'])] + (["--file", p['mock_file'] if os.path.isabs(p['mock_file']) else os.path.join(PROJECT_ROOT, p['mock_file'])] if p.get('mock_file') else [])
-        },
-        'solomon,ssd1306': {
-            'binary': 'fbb_i2c_oled',
-            'args': lambda p: ["--socket", f"/tmp/fbb_i2c_b{p['bus_id']}_a{p['addr']:02x}"],
-            'log': 'i2c_oled_daemon.log'
-        }
-    },
-    'uart': {
-        'uart_loopback': {
-            'binary': 'fbb_uart_loopback',
-            'args': lambda p: ["--pts-file", os.path.join(PROJECT_ROOT, f"dashboard/data/vfpga_uart_{p['uart_id']}")],
-            'log': 'loopback_daemon.log'
-        }
-    },
-    'spi': {
-        'winbond,w25q128': {
-            'binary': 'fbb_spi_flash',
-            'args': lambda p: ["--socket", f"/tmp/fbb_spi_b{p['bus_id']}_c{p['cs']}"] + (["--file", p['mock_file'] if os.path.isabs(p['mock_file']) else os.path.join(PROJECT_ROOT, p['mock_file'])] if p.get('mock_file') else [])
-        },
-        'microchip,mcp3208': {
-            'binary': 'fbb_spi_adc',
-            'args': lambda p: ["--socket", f"/tmp/fbb_spi_b{p['bus_id']}_c{p['cs']}", "--init-val", str(p['init_val'])]
-        }
-    }
-}
-
 
 SUPPORTED_PPA_SCHEMA_VERSION = 1
 
@@ -753,36 +722,18 @@ def main():
             except Exception as e:
                 print(f"[Python] Error starting PPA plugin for {compat}: {e}")
 
-        # 2. Fallback to LAUNCHER_REGISTRY
-        registry = LAUNCHER_REGISTRY.get(p_type, {}).get(compat)
-        if not registry:
-            print(f"[Python] Warning: No launcher or PPA plugin registered for peripheral {p_type}/{compat}")
-            continue
-            
-        bin_name = registry['binary']
-        bin_path = os.path.join(PROJECT_ROOT, f"build/bin/{bin_name}")
-        if not os.path.exists(bin_path):
-            tmp_bin = f"/tmp/fbb_build/bin/{bin_name}"
-            if os.path.exists(tmp_bin):
-                bin_path = tmp_bin
-                
-        args = [bin_path] + registry['args'](p)
-        print(f"[Python] Starting Virtual {p_type.upper()} ({compat}): {' '.join(args)}")
-        
-        try:
-            if 'log' in registry:
-                log_path = os.path.join(os.path.dirname(dts_path), registry['log'])
-                with open(log_path, "w") as log_file:
-                    proc = subprocess.Popen(args, stdout=log_file, stderr=subprocess.STDOUT)
-            else:
-                proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            peripheral_processes.append(proc)
-        except Exception as e:
-            print(f"[Python] Error starting daemon for {p_type}/{compat}: {e}")
+        print(f"[Python] Warning: No PPA plugin registered for peripheral {p_type}/{compat}")
 
     path = f"/tmp/{board_name}"
     print(f"[Python] Creating SHM file: {path}, Size: {board_size}")
     
+    stop_event = threading.Event()
+    def _handle_stop_signal(signum, _frame):
+        print(f"\n[Python] Received signal {signum}, stopping Controller...")
+        stop_event.set()
+    signal.signal(signal.SIGTERM, _handle_stop_signal)
+    signal.signal(signal.SIGINT, _handle_stop_signal)
+
     shm = None
     try:
         # Create or open the file
@@ -796,8 +747,8 @@ def main():
         print("[Python] Backend is ready. Logic is handled by Verilator/RTL.")
         print("[Python] Press Ctrl+C to stop.")
         
-        while True:
-            time.sleep(1)
+        while not stop_event.is_set():
+            stop_event.wait(1.0)
             
     except KeyboardInterrupt:
         print("\n[Python] Stopping Controller...")

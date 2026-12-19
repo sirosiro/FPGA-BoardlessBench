@@ -225,8 +225,7 @@ const RegisterTracer = ({ api }) => {
   const isStringBufferKey = useCallback((key) => {
     const meta = regMetaMap[key];
     const grp = (meta?.group || '').toLowerCase();
-    const name = (meta?.name || key).toUpperCase();
-    return grp.includes('string') || grp.includes('buffer') || name.startsWith('GRADE_STR') || name.startsWith('EVENT_STR') || name === 'SHM_MAGIC';
+    return grp.includes('string') || grp.includes('buffer') || Boolean(meta?.isStringBuffer) || meta?.format === 'string';
   }, [regMetaMap]);
 
   // 現在の選択グループに属するレジスタ

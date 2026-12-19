@@ -39,6 +39,7 @@
 #include <stdint.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <poll.h>
 #include <time.h>
 #include <pthread.h>
 #include "vfpga_system_config.h"
@@ -85,6 +86,9 @@ typedef struct {
     uint8_t spi_mode;
     uint8_t spi_bits_per_word;
     uint32_t spi_max_speed_hz;
+    pthread_t uio_irq_thread;
+    int uio_irq_stop_fd;
+    int uio_irq_active;
 } FbbDeviceContext;
 
 static FbbDeviceContext fd_contexts[MAX_FDS];
@@ -582,6 +586,7 @@ static int handle_rpmsg_open(void);
 struct uio_irq_args {
     int route_idx;
     int efd;
+    int stop_read_fd;
 };
 
 /**
@@ -595,14 +600,22 @@ static void* uio_irq_listener_thread(void *arg) {
     struct uio_irq_args *args = (struct uio_irq_args *)arg;
     int route_idx = args->route_idx;
     int efd = args->efd;
+    int stop_read_fd = args->stop_read_fd;
     free(args);
+
+    if (!original_read) original_read = dlsym(RTLD_NEXT, "read");
+    if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
+    if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
 
     char sock_path[128];
     snprintf(sock_path, sizeof(sock_path), "/tmp/fbb_uio_irq_%%d", route_idx);
     unlink(sock_path);
 
     int listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (listen_fd < 0) return NULL;
+    if (listen_fd < 0) {
+        if (stop_read_fd >= 0) original_close(stop_read_fd);
+        return NULL;
+    }
 
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
@@ -610,42 +623,74 @@ static void* uio_irq_listener_thread(void *arg) {
     strncpy(addr.sun_path, sock_path, sizeof(addr.sun_path) - 1);
 
     if (bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        close(listen_fd);
+        original_close(listen_fd);
+        if (stop_read_fd >= 0) original_close(stop_read_fd);
         return NULL;
     }
 
     listen(listen_fd, 5);
 
-    if (!original_read) original_read = dlsym(RTLD_NEXT, "read");
-    if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
-    if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+    struct pollfd pfds[2];
+    pfds[0].fd = listen_fd;
+    pfds[0].events = POLLIN;
+    pfds[1].fd = stop_read_fd;
+    pfds[1].events = POLLIN;
+    int nfds = (stop_read_fd >= 0) ? 2 : 1;
 
     while (1) {
-        int client_fd = accept(listen_fd, NULL, NULL);
-        if (client_fd < 0) break;
-        uint64_t val = 1;
-        ssize_t rn = original_read(client_fd, &val, sizeof(val));
-        if (rn <= 0) val = 1;
-        original_close(client_fd);
-        uint64_t evt = (val > 0) ? val : 1;
-        if (original_write(efd, &evt, sizeof(evt)) < 0 && errno == EBADF) break;
+        int pr = poll(pfds, nfds, -1);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+            break;
+        }
+        if (pfds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) {
+            break;
+        }
+        if (pfds[0].revents & POLLIN) {
+            int client_fd = accept(listen_fd, NULL, NULL);
+            if (client_fd < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            uint64_t val = 1;
+            ssize_t rn = original_read(client_fd, &val, sizeof(val));
+            if (rn <= 0) val = 1;
+            original_close(client_fd);
+            uint64_t evt = (val > 0) ? val : 1;
+            if (original_write(efd, &evt, sizeof(evt)) < 0 && errno == EBADF) break;
+        }
     }
     original_close(listen_fd);
+    if (stop_read_fd >= 0) original_close(stop_read_fd);
     unlink(sock_path);
     return NULL;
 }
 
 static void setup_uio_irq_listener(int route_idx, int efd) {
-    if (efd < 0) return;
+    if (efd < 0 || efd >= MAX_FDS) return;
+    int stop_pipe[2] = { -1, -1 };
+    if (pipe(stop_pipe) != 0) {
+        return;
+    }
     struct uio_irq_args *args = (struct uio_irq_args *)malloc(sizeof(struct uio_irq_args));
-    if (!args) return;
+    if (!args) {
+        close(stop_pipe[0]);
+        close(stop_pipe[1]);
+        return;
+    }
     args->route_idx = route_idx;
     args->efd = efd;
-    pthread_t t;
-    if (pthread_create(&t, NULL, uio_irq_listener_thread, args) == 0) {
-        pthread_detach(t);
+    args->stop_read_fd = stop_pipe[0];
+    if (pthread_create(&fd_contexts[efd].uio_irq_thread, NULL, uio_irq_listener_thread, args) == 0) {
+        fd_contexts[efd].uio_irq_stop_fd = stop_pipe[1];
+        fd_contexts[efd].uio_irq_active = 1;
     } else {
         free(args);
+        close(stop_pipe[0]);
+        close(stop_pipe[1]);
     }
 }
 
@@ -1085,6 +1130,8 @@ static int open_uio_eventfd(int route_idx, int flags) {
         fd_contexts[fd].type = FBB_DEV_UIO;
         fd_contexts[fd].sub_id = route_idx;
         fd_contexts[fd].eventfd_fd = fd;
+        fd_contexts[fd].uio_irq_stop_fd = -1;
+        fd_contexts[fd].uio_irq_active = 0;
         setup_uio_irq_listener(route_idx, fd);
     }
     return fd;
@@ -1300,6 +1347,8 @@ static void sync_duped_context(int oldfd, int newfd) {
             fd_contexts[newfd] = fd_contexts[oldfd];
             if (fd_contexts[newfd].type == FBB_DEV_UIO) {
                 fd_contexts[newfd].eventfd_fd = -1; // newfd itself refers to the duplicated eventfd
+                fd_contexts[newfd].uio_irq_stop_fd = -1;
+                fd_contexts[newfd].uio_irq_active = 0;
             } else if (fd_contexts[newfd].type == FBB_DEV_CAN) {
                 fd_contexts[newfd].can_sock_path[0] = '\0';
             } else if (fd_contexts[newfd].type == FBB_DEV_GPIOLINE) {
@@ -1338,15 +1387,33 @@ int dup3(int oldfd, int newfd, int flags) {
     return res;
 }
 
+static void teardown_rpmsg_if_match(int fd, int close_app_fd);
+
 /**
  * @intent:responsibility
  *   ファイル記述子の解放時に、F-BB の仮想コンテキスト（eventfd, SocketCAN ソケット等）をクリーンアップする。
  */
 int close(int fd) {
     if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+    if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
     if (fd >= 0 && fd < MAX_FDS) {
-        if (fd_contexts[fd].type == FBB_DEV_UIO && fd_contexts[fd].eventfd_fd >= 0 && fd_contexts[fd].eventfd_fd != fd) {
-            original_close(fd_contexts[fd].eventfd_fd);
+        if (fd_contexts[fd].type == FBB_DEV_UIO) {
+            if (fd_contexts[fd].uio_irq_active) {
+                char stop_byte = 1;
+                if (fd_contexts[fd].uio_irq_stop_fd >= 0) {
+                    ssize_t _wr = original_write(fd_contexts[fd].uio_irq_stop_fd, &stop_byte, 1);
+                    (void)_wr;
+                    original_close(fd_contexts[fd].uio_irq_stop_fd);
+                    fd_contexts[fd].uio_irq_stop_fd = -1;
+                }
+                pthread_join(fd_contexts[fd].uio_irq_thread, NULL);
+                fd_contexts[fd].uio_irq_active = 0;
+            }
+            if (fd_contexts[fd].eventfd_fd >= 0 && fd_contexts[fd].eventfd_fd != fd) {
+                original_close(fd_contexts[fd].eventfd_fd);
+            }
+        } else if (fd_contexts[fd].type == FBB_DEV_RPMSG) {
+            teardown_rpmsg_if_match(fd, 0);
         } else if (fd_contexts[fd].type == FBB_DEV_CAN) {
             if (fd_contexts[fd].can_sock_path[0]) {
                 unlink(fd_contexts[fd].can_sock_path);
@@ -1364,6 +1431,7 @@ int close(int fd) {
         }
         memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
         fd_contexts[fd].eventfd_fd = -1;
+        fd_contexts[fd].uio_irq_stop_fd = -1;
     }
     return original_close(fd);
 }
@@ -2463,7 +2531,9 @@ static void *rpmsg_worker_thread(void *arg) {
         if (ret > 0) {
             if (fds[1].revents & POLLIN) {
                 char dummy;
-                read(signal_pipe[0], &dummy, 1);
+                ssize_t _rd = read(signal_pipe[0], &dummy, 1);
+                (void)_rd;
+                if (!rpmsg_running) break;
                 fprintf(stderr, "[Shim] Worker received signal notification, notifying rproc\n");
                 rproc_virtio_notified(rvdev.vdev, 100);
                 rproc_virtio_notified(rvdev.vdev, 101);
@@ -2492,6 +2562,50 @@ static void shim_sigusr2_handler(int sig) {
     }
 }
 
+static void teardown_rpmsg_if_match(int fd, int close_app_fd) {
+    if (fd >= 0 && fd != app_socket_fd) return;
+    if (!rpmsg_running && app_socket_fd == -1 && shim_socket_fd == -1) return;
+    if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
+    if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+
+    int was_running = rpmsg_running;
+    rpmsg_running = 0;
+    if (signal_pipe[1] != -1) {
+        char dummy = 1;
+        ssize_t _wr = original_write(signal_pipe[1], &dummy, 1);
+        (void)_wr;
+    }
+    if (was_running) {
+        pthread_join(rpmsg_thread, NULL);
+        rpmsg_destroy_ept(&ept);
+        rpmsg_deinit_vdev(&rvdev);
+    }
+    if (close_app_fd && app_socket_fd != -1) {
+        original_close(app_socket_fd);
+    }
+    app_socket_fd = -1;
+    if (shim_socket_fd != -1) {
+        original_close(shim_socket_fd);
+        shim_socket_fd = -1;
+    }
+    if (signal_pipe[0] != -1) {
+        original_close(signal_pipe[0]);
+        signal_pipe[0] = -1;
+    }
+    if (signal_pipe[1] != -1) {
+        original_close(signal_pipe[1]);
+        signal_pipe[1] = -1;
+    }
+    if (rpmsg_shm_ptr && rpmsg_shm_ptr != MAP_FAILED) {
+        if (original_munmap) original_munmap(rpmsg_shm_ptr, SHM_SIZE);
+        else munmap(rpmsg_shm_ptr, SHM_SIZE);
+    }
+    rpmsg_shm_ptr = NULL;
+    if (was_running) {
+        metal_finish();
+    }
+}
+
 static int handle_rpmsg_open(void) {
     fprintf(stderr, "[Shim] handle_rpmsg_open entering\n");
     if (app_socket_fd != -1) {
@@ -2506,6 +2620,8 @@ static int handle_rpmsg_open(void) {
 
     if (pipe(signal_pipe) < 0) {
         close(sv[0]); close(sv[1]);
+        app_socket_fd = -1; shim_socket_fd = -1;
+        signal_pipe[0] = -1; signal_pipe[1] = -1;
         return -1;
     }
 
@@ -2513,21 +2629,29 @@ static int handle_rpmsg_open(void) {
     if (shm_fd < 0) {
         close(sv[0]); close(sv[1]);
         close(signal_pipe[0]); close(signal_pipe[1]);
+        app_socket_fd = -1; shim_socket_fd = -1;
+        signal_pipe[0] = -1; signal_pipe[1] = -1;
         return -1;
     }
     rpmsg_shm_ptr = mmap(NULL, SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
     close(shm_fd);
     if (rpmsg_shm_ptr == MAP_FAILED) {
+        rpmsg_shm_ptr = NULL;
         close(sv[0]); close(sv[1]);
         close(signal_pipe[0]); close(signal_pipe[1]);
+        app_socket_fd = -1; shim_socket_fd = -1;
+        signal_pipe[0] = -1; signal_pipe[1] = -1;
         return -1;
     }
 
     struct metal_init_params init_params = METAL_INIT_DEFAULTS;
     if (metal_init(&init_params) != 0) {
         munmap(rpmsg_shm_ptr, SHM_SIZE);
+        rpmsg_shm_ptr = NULL;
         close(sv[0]); close(sv[1]);
         close(signal_pipe[0]); close(signal_pipe[1]);
+        app_socket_fd = -1; shim_socket_fd = -1;
+        signal_pipe[0] = -1; signal_pipe[1] = -1;
         return -1;
     }
 
@@ -2605,6 +2729,11 @@ static int handle_rpmsg_open(void) {
     return app_socket_fd;
 }
 #else
+static void teardown_rpmsg_if_match(int fd, int close_app_fd) {
+    (void)fd;
+    (void)close_app_fd;
+}
+
 static int handle_rpmsg_open(void) {
     errno = ENODEV;
     return -1;
@@ -2697,18 +2826,7 @@ static void __attribute__((destructor)) cleanup_shim(void) {
     if (!fbb_mcore || strcmp(fbb_mcore, "1") != 0) {
         unlink("/tmp/fbb/sys/class/remoteproc/remoteproc0/proxy_pid");
 #ifdef FBB_WITH_OPENAMP
-        if (rpmsg_running) {
-            rpmsg_running = 0;
-            pthread_join(rpmsg_thread, NULL);
-            rpmsg_destroy_ept(&ept);
-            rpmsg_deinit_vdev(&rvdev);
-            if (app_socket_fd != -1) close(app_socket_fd);
-            if (shim_socket_fd != -1) close(shim_socket_fd);
-            if (signal_pipe[0] != -1) close(signal_pipe[0]);
-            if (signal_pipe[1] != -1) close(signal_pipe[1]);
-            if (rpmsg_shm_ptr) munmap(rpmsg_shm_ptr, SHM_SIZE);
-            metal_finish();
-        }
+        teardown_rpmsg_if_match(-1, 1);
 #endif
     }
     if (fbb_gpio_shm) {

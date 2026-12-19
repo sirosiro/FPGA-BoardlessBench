@@ -1,16 +1,26 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { useDashboard } from './DashboardContext';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useScenarioTelemetry } from './DashboardContext';
 import { MapPin, RotateCcw, ZoomIn, ZoomOut, Crosshair, Trash2 } from 'lucide-react';
 
 const MAX_TRAIL_LENGTH = 1000;
 
 export default function Ros2PoseMap2DPane() {
-  const { socket } = useDashboard();
+  const telemetry = useScenarioTelemetry();
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
 
   const [manifest, setManifest] = useState(null);
-  const [pose, setPose] = useState({ x: 0, y: 0, theta: 0, linear_vel: 0, angular_vel: 0 });
+  const pose = useMemo(() => {
+    if (!telemetry || !telemetry.pose) {
+      return { x: 0, y: 0, theta: 0, linear_vel: 0, angular_vel: 0 };
+    }
+    const p = telemetry.pose;
+    return {
+      ...p,
+      linear_vel: telemetry.twist?.linear ?? p.linear_vel ?? 0,
+      angular_vel: telemetry.twist?.angular ?? p.angular_vel ?? 0
+    };
+  }, [telemetry]);
   const trailRef = useRef([]);
 
   // Viewport transform: zoom (pixels per meter), pan offset (pixels in screen space)
@@ -45,43 +55,32 @@ export default function Ros2PoseMap2DPane() {
       .catch((err) => console.warn('[PoseMap2D] Manifest fetch error:', err));
   }, []);
 
-  // Socket telemetry listener
+  // Unified telemetry listener (Time-Travel compatible via TelemetryContext)
   useEffect(() => {
-    if (!socket) return;
+    const data = telemetry;
+    if (!data || !data.pose) return;
+    const p = data.pose;
 
-    const handleTelemetry = (data) => {
-      if (!data || !data.pose) return;
-      const p = data.pose;
-      setPose({
-        ...p,
-        linear_vel: data.twist?.linear ?? p.linear_vel ?? 0,
-        angular_vel: data.twist?.angular ?? p.angular_vel ?? 0
-      });
-
-      // Auto-follow robot if enabled
-      if (isFollowingRef.current) {
+    // Auto-follow robot if enabled
+    if (isFollowingRef.current) {
+      queueMicrotask(() => {
         setPan({
           x: -p.x * zoomRef.current,
           y: p.y * zoomRef.current
         });
-      }
+      });
+    }
 
-      // Append to trail
-      const trail = trailRef.current;
-      const last = trail[trail.length - 1];
-      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 0.005) {
-        trail.push({ x: p.x, y: p.y, theta: p.theta });
-        if (trail.length > MAX_TRAIL_LENGTH) {
-          trail.shift();
-        }
+    // Append to trail
+    const trail = trailRef.current;
+    const last = trail[trail.length - 1];
+    if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 0.005) {
+      trail.push({ x: p.x, y: p.y, theta: p.theta });
+      if (trail.length > MAX_TRAIL_LENGTH) {
+        trail.shift();
       }
-    };
-
-    socket.on('amr:telemetry', handleTelemetry);
-    return () => {
-      socket.off('amr:telemetry', handleTelemetry);
-    };
-  }, [socket]);
+    }
+  }, [telemetry]);
 
   // Center on robot and engage auto-follow
   const handleCenterRobot = useCallback(() => {

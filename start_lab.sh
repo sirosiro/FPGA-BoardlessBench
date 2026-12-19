@@ -30,8 +30,15 @@ export VFPGA_INTERACTIVE=1
 export FORCE_MESA_FALLBACK=1
 export FORCE_HOST_DISPLAY=1
 
+CLEANUP_DONE=0
+
 # クリーンアップ関数
 cleanup() {
+    if [ "$CLEANUP_DONE" = "1" ]; then
+        return
+    fi
+    CLEANUP_DONE=1
+    trap - EXIT INT TERM
     echo ""
     echo "Stopping background processes..."
     [ -n "$CONTROLLER_PID" ] && kill $CONTROLLER_PID 2>/dev/null
@@ -89,7 +96,7 @@ cleanup() {
     exit
 }
 
-trap cleanup SIGINT SIGTERM
+trap cleanup EXIT INT TERM
 
 echo "===================================================="
 echo "   F-BB Integrated Launcher"
@@ -223,5 +230,11 @@ echo "  http://localhost:8080"
 echo "  Press Ctrl+C to terminate the lab and all background processes."
 echo "===================================================="
 
-wait $DASHBOARD_PID 2>/dev/null || while true; do sleep 1; done
+set +e
+wait "$DASHBOARD_PID" 2>/dev/null
+DASH_RC=$?
+set -e
+if [ "$DASH_RC" -ne 0 ] && [ "$DASH_RC" -ne 130 ] && [ "$DASH_RC" -ne 143 ]; then
+    echo "[Lab Error] Web Dashboard exited unexpectedly (rc=$DASH_RC). Check ${LOG_DIR}/dashboard.log." >&2
+fi
 cleanup

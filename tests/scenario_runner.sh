@@ -130,9 +130,10 @@ if [ "$CLEAN" = true ]; then
         CLEAN_TARGETS="clean"
     fi
     echo "[Runner] Cleaning artifacts for scenario: ${SCENARIO_NAME} with targets: ${CLEAN_TARGETS}..."
-    pkill -f "fbb_" 2>/dev/null || true
-    pkill -f vlogic_controller 2>/dev/null || true
-    pkill -f vfpga_sim 2>/dev/null || true
+    for _bin in vfpga_sim fbb_i2c_eeprom fbb_i2c_oled fbb_i2c_ht16k33 fbb_spi_adc fbb_spi_flash fbb_uart_loopback fbb_hub75_matrix; do
+        pkill -TERM -x "$_bin" 2>/dev/null || true
+    done
+    pkill -TERM -f "vlogic_controller.py" 2>/dev/null || true
     if [ -d "build" ]; then rm -rf build/* build/.[!.]* 2>/dev/null; fi
     rm -f libfpgashim.so vfpga_sim 2>/dev/null
     rm -rf logs obj_dir 2>/dev/null
@@ -162,19 +163,44 @@ else
     DTS="${SCENARIO_DIR}/config.dts"
 fi
 
+CONTROLLER_PID=""
+SIM_PID=""
+
+stop_pid_gracefully() {
+    local pid="$1"
+    [ -n "$pid" ] || return 0
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+    if [ "$pid" -eq "$$" ] || [ "$pid" -eq "$PPID" ]; then
+        return 0
+    fi
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -TERM "$pid" 2>/dev/null || true
+        for _ in 1 2 3 4 5 6; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+                return 0
+            fi
+            sleep 0.05
+        done
+        kill -9 "$pid" 2>/dev/null || true
+    fi
+}
+
 # --- プロセス掃除関数 ---
 cleanup() {
     if [ "$CLEAN" = true ] || [ "$BUILD_ONLY" = true ]; then
         return
     fi
     echo -e "\n[Runner] Stopping background processes..."
-    pkill -f vlogic_controller || true
-    pkill -f vfpga_sim || true
-    pkill -f "/bin/fbb_" || true
-    pkill -f "fbb_i2c_" || true
-    pkill -f "fbb_spi_" || true
-    pkill -f "fbb_uart_" || true
-    pkill -f "fbb_hub75_" || true
+    stop_pid_gracefully "$CONTROLLER_PID"
+    stop_pid_gracefully "$SIM_PID"
+    for _bin in vfpga_sim fbb_i2c_eeprom fbb_i2c_oled fbb_i2c_ht16k33 fbb_spi_adc fbb_spi_flash fbb_uart_loopback fbb_hub75_matrix; do
+        pkill -TERM -x "$_bin" 2>/dev/null || true
+    done
+    pkill -TERM -f "vlogic_controller.py" 2>/dev/null || true
+    sleep 0.1
+    for _bin in vfpga_sim fbb_i2c_eeprom fbb_i2c_oled fbb_i2c_ht16k33 fbb_spi_adc fbb_spi_flash fbb_uart_loopback fbb_hub75_matrix; do
+        pkill -9 -x "$_bin" 2>/dev/null || true
+    done
     
     # remoteproc M-core processes cleanup (supports multiple M-cores)
     for pid_file in /tmp/fbb/sys/class/remoteproc/*/pid; do
@@ -244,7 +270,9 @@ fi
 # 3. バックグラウンドプロセスの起動
 echo "[Runner] Starting Backend Controller & RTL Simulator..."
 python3 -u "${CONTROLLER}" "${DTS}" > "${SCENARIO_DIR}/controller.log" 2>&1 &
+CONTROLLER_PID=$!
 "${SIMULATOR}" > "${SCENARIO_DIR}/simulator.log" 2>&1 &
+SIM_PID=$!
 
 # ダッシュボードサーバーが未起動の場合は自動的にバックグラウンド起動
 if ! pgrep -f "node dashboard/server.js" > /dev/null 2>&1; then

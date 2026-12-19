@@ -108,15 +108,18 @@ static void export_telemetry_json(
     ss << "  \"total_distance\": " << kin.get_total_distance() << "\n";
     ss << "}\n";
 
-    // Atomic write via temporary file
-    std::string tmp_path = "/tmp/fbb_amr_telemetry.json.tmp";
-    std::string final_path = "/tmp/fbb_amr_telemetry.json";
+    // Atomic write via temporary file (host dashboard observability; excluded on target HW)
+#ifndef FBB_TARGET_HW
+    const char* env_tlm = std::getenv("FBB_AMR_TELEMETRY_PATH");
+    std::string final_path = (env_tlm && env_tlm[0]) ? env_tlm : "/tmp/fbb_amr_telemetry.json";
+    std::string tmp_path = final_path + ".tmp";
     std::ofstream ofs(tmp_path);
     if (ofs.is_open()) {
         ofs << ss.str();
         ofs.close();
         rename(tmp_path.c_str(), final_path.c_str());
     }
+#endif
 }
 
 int main(int argc, char* argv[]) {
@@ -372,9 +375,12 @@ int main(int argc, char* argv[]) {
         };
 
         while (g_running) {
-            // Check for command file every 20ms (50Hz)
+            // Check for command file every 20ms (50Hz) (host dashboard bridge; excluded on target HW)
             if (cycle_count % 20 == 0) {
-                std::ifstream cmd_file("/tmp/fbb_amr_cmd.json");
+#ifndef FBB_TARGET_HW
+                const char* env_cmd = std::getenv("FBB_AMR_CMD_PATH");
+                std::string cmd_path = (env_cmd && env_cmd[0]) ? env_cmd : "/tmp/fbb_amr_cmd.json";
+                std::ifstream cmd_file(cmd_path);
                 if (cmd_file.is_open()) {
                     try {
                         std::string line;
@@ -398,6 +404,7 @@ int main(int argc, char* argv[]) {
                     } catch (...) {}
                     cmd_file.close();
                 }
+#endif
 
                 auto ws = kinematics.twist_to_wheel_speeds(target_v, target_w);
                 // Scale m/s to PWM duty (-1000 ~ +1000, 1.0 m/s ~ 1000 PWM)
