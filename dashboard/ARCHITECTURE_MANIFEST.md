@@ -28,12 +28,13 @@
     - **マルチコア＆RTLシミュレータ・ライフサイクル管理 API**: 実行中のプロセス（Aコア `test_bin` / Mコア `remoteproc*` / RTL シミュレータ `vfpga_sim`）を `/tmp/fbb_app.pid`・`remoteproc*/pid`・`/tmp/fbb_sim.pid` および非同期 `pgrep` によって自動検知 (`GET /api/scenario/status`)。選択対象ごとの停止 (`POST /api/scenario/stop`)、起動 (`POST /api/scenario/start`)、および再起動 (`POST /api/scenario/restart`) を提供する。RTL 停止時は `vfpga.vcd` を安全にクローズするため `SIGTERM` を優先送信し（未終了時のみ `SIGKILL`）、全コア停止状態からの RTL 起動/再起動時は SHM の同一 inode を維持したままゼロ上書き初期化してから最新 `FBB_CHAOS_*` 環境変数付きで `vfpga_sim` を再起動し、RTL カウンタと `AxiStallEngine` 設定を完全に初期化する（FW のみ再起動時は SHM を保持）。
     - **カオス・エンジン・ログ監視**: `/tmp/fbb_chaos_injection.log` をポーリング監視し、発生した障害イベントを WebSocket (`scenario:chaos_event`) 経由でフロントエンドへ即時配信。
     - **レイアウト永続化 API**: シナリオフォルダの `fbb_layout.json`（またはスクリーン指定時は `fbb_layout_${screen}.json`）を通じてレイアウト情報をロード (`GET /api/layout?screen=...`) および保存 (`POST /api/layout?screen=...`) するエンドポイントを提供。
-    - **シナリオファイル安全アクセス API (Generic Script Bridge)**: 実行中シナリオフォルダ内のスクリプト・ソースファイル（`.py`, `.c`, `.h`, `.cpp`, `.hpp`, `.dts`, `.dtsi`, `.json`, `.txt`, `.md`, `.sh`, `.v`, `.sv` — `ALLOWED_SCENARIO_FILE_EXTENSIONS` 許可リスト）を Web エディタから直接参照・編集・復元するためのセキュアなエンドポイント (`GET /api/scenario/file?name=...`, `POST /api/scenario/file`) を提供。パストラバーサル防止 (`..` / 絶対パス遮断)、サンドボックス境界防衛、キャッシュ無効化ヘッダー (`no-store`)、および拡張子ホワイトリスト検証を内蔵。
+    - **シナリオファイル安全アクセス API (Generic Script Bridge)**: 実行中シナリオフォルダ内のスクリプト・ソースファイル（読取は `.py`, `.c`, `.h`, `.cpp`, `.hpp`, `.dts`, `.dtsi`, `.json`, `.txt`, `.md`, `.sh`, `.v`, `.sv` — `ALLOWED_SCENARIO_FILE_EXTENSIONS`、書込は `.sh` を除外した `WRITABLE_SCENARIO_FILE_EXTENSIONS`）を Web エディタから直接参照・編集・復元するためのセキュアなエンドポイント (`GET /api/scenario/file?name=...`, `POST /api/scenario/file`) を提供。パストラバーサル防止 (`..` / 絶対パス / NULL バイト遮断)、`fs.realpathSync()` によるシンボリックリンク脱出防御、サンドボックス境界防衛、キャッシュ無効化ヘッダー (`no-store`)、および拡張子ホワイトリスト検証を内蔵。
+    - **API・WebSocket セキュリティ境界**: Express / Socket.IO の CORS を `localhost` / `127.0.0.1` / `[::1]`（および環境変数 `FBB_CORS_ORIGINS`）に制限（バインドは `FBB_BIND_HOST`、既定 `0.0.0.0` で Docker ポートフォワードを維持）。`GET /api/file` は `/tmp/`・`/dev/shm/` 配下の非隠し通常 `.json`（`realpathSync` 検証・上限 16MB）、`GET /api/sdcard/dump` は `realpathSync`・境界プレフィックス検証・通常ファイル限定・上限 2MB、`peripheral:action` は `shm_file` 正規表現（`^[A-Za-z0-9._-]{1,64}$`）・`/dev/shm/` 閉じ込め・`lstatSync` 通常ファイル確認・`shm_offset`（`0..65534`）・`rawVal`（`0..65535`）クランプ・`finally` での `fd` クローズを適用。
 - **データ構造**:
     - `shmBuffer`: SHM ファイルのメモリマッピング。
     - `traceHistory`: レジスタ状態の時系列スナップショット配列。
     - `uartConnections`: アクティブな UART ブリッジへの TCP ソケット。
-    - `currentChaosConfig`: カオス障害注入の動作状態・シード値・障害率・対象ペリフェラル辞書。
+    - `currentChaosConfig`: カオス障害注入の動作状態（既定: `enabled: false`, `mode: 'off'`, `rate: 0.20`）・シード値・障害率・対象ペリフェラル辞書。
 
 ### 3.2 Dashboard Frontend (React)
 - **技術スタック**: Vite + React 19 + Lucide-react (Icons) + Socket.io-client + **recharts** (Charting) + **dockview-react** (Docking Layout)。
@@ -46,7 +47,7 @@
     - **GTR / DTS Visualizer & AI Diagnostics**: 32-bit物理アドレス空間全体を一括俯瞰する「一体型メモリマップダイアグラム」を表示。マップ上の各デバイスブロックをクリックで直下にインライン展開し、アラインメント・レジスタ・プロパティを詳細確認可能。デバイス間の未割り当て空間（Unmapped Space Gap）をシックなグレーのパターン領域として可視化し、新規IP用空き容量バッファを提示。さらに Ollama LLM / CIP プロンプトと連動した「AI Smart GTR/DTS Check」により、コンパイルエラーの自然言語解説と推奨Fix Diffを提示。
     - **Register State Tracer**: レジスタの変化履歴を正規化表示し、微小な変化も可視化。Zero-Center（ゼロ中央50%基準）、Signed（2の補数符号付き自動レンジ）、Unsigned（絶対値0〜4.29G）のモード切替をサポート。波形上のクリック／なぞりドラッグによるタイムトラベル静止シーク、オシロスコープ式時間軸スパン切替（50pt / 100pt / 250pt / All）、キーボード左右キー（◄/►）コマ送り/コマ戻し、および別ウィンドウを含む 3D Orbit Viewer / 全計器との連動に対応。
     - **IDE-style Docking Layout (Dockview)**: VS Code互換のドッキングレイアウトを採用。パネルのドラッグ＆ドロップによる分割・結合・タブ化・フローティング化をネイティブサポートし、UI全体の配置リセット機能（Reset Layout）も完備。レガシーな手動リサイズコードを撤去し、高精度なリサイズ体験を提供。
-    - **Generic Peripheral View (PPA 共通レンダリング対応)**: 公式・サードパーティを問わず全ペリフェラルプラグインを 100% 均一に扱う汎用ビューペイン。`fbb-plugin.json` 内で指定されたベクターグラフィック `board.svg` を解像度低下ゼロ（500%+ 拡大耐性）でレンダリングし、その上にリアルタイムフレームバッファ（Canvas Stream）やセンサー制御スライダー等を自動オーバーレイ描画。ペリフェラル非接続時は特定機器に偏らないスタイリッシュな **`NO ACTIVE PERIPHERAL CONNECTED` (スタンバイ画面)** を表示。
+    - **Generic Peripheral View (PPA 共通レンダリング対応)**: 公式・サードパーティを問わず全ペリフェラルプラグインを 100% 均一に扱う汎用ビューペイン。`fbb-plugin.json` 内で指定されたベクターグラフィック `board.svg` を `sanitizeSvgMarkup()` で XSS サニタイズした上で解像度低下ゼロ（500%+ 拡大耐性）でレンダリングし、その上にリアルタイムフレームバッファ（Canvas Stream）やセンサー制御スライダー等を自動オーバーレイ描画。ペリフェラル非接続時は特定機器に偏らないスタイリッシュな **`NO ACTIVE PERIPHERAL CONNECTED` (スタンバイ画面)** を表示。
     - **レイアウト状態の保存・復元と個別ペイン追加機能**: 起動時に自動でサーバーからシナリオ別レイアウトを読み込み復元し、ヘッダーの「Save Layout」ボタンから現在の配置状態および汎用ペイン表示状態（`_fbb_pane_state.panes` を含む外部 DPPA ペイン固有のカメラ・表示設定、`_fbb_pane_state.chaos` による Chaos & Fault Injection 設定（モード・シード・障害率・対象インターフェース・AXI ストール範囲・Strict Lockstep 同期モード）、ならびに `_fbb_pane_state.hdmi.fps` による HDMI ストリーム配信 FPS 上限設定）を保存・復元可能（バックエンドの `currentChaosConfig` / `hdmiTargetFps` とも双方向同期）。さらに **`+ Add Pane`** ドロップダウンメニューから、閉じた任意のペイン（または動的発見された複数ペリフェラルペイン）を選択して単体動的復元・フォーカス移動が可能。
 
 ## 3.3 UIレイアウトライブラリ選定意思決定ログ (UI Layout Library Decision Log)

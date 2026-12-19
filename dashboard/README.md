@@ -41,7 +41,7 @@ F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の�
 | :--- | :--- | :--- |
 | **Virtual Peripheral View**<br>(`genericPeripheralPane`) | PPA に基づく汎用ペリフェラル基板ビュー。ベクターグラフィック（`board.svg`）を高品質レンダリング。 | ・**マウス操作**: 50%〜400% ズーム、クリック＆ドラッグによる自由な視点移動（パンニング）。<br>・**制御スライダー**: 接続中のセンサー（ADC等）の入力電圧・物理値をリアルタイム操作。<br>・**スタンバイ画面**: プラグイン非接続時はシックなスタンバイ画面を表示。 |
 | **Virtual SD Card**<br>(`sdCard`) | 仮想 SD カードイメージのマウント状態とファイルシステム監視。 | ・**ファイル一覧**: SD カード内の保存ファイル一覧をツリー表示。<br>・**ファイルプレビュー**: `/api/sdcard/dump` を通じて選択ファイルの Text / HEX プレビューをリアルタイム表示。 |
-| **HDMI Output Preview**<br>(`hdmiOutput`) | 仮想 FPGA のフレームバッファから出力される映像信号（HDMI）のプレビュー。 | ・シミュレータが描画した画面フレームをリアルタイム表示。 |
+| **HDMI Output Preview**<br>(`hdmiOutput`) | 仮想 FPGA のフレームバッファから出力される映像信号（HDMI）のプレビュー。 | ・シミュレータが描画した画面フレームをリアルタイム表示。<br>・**`HDMI Target FPS` スライダー**: `0〜30 fps`（既定 `20`、`0 = Paused`）で環境に応じた配信頻度を調整、一時停止/再開トグル、実測 FPS 表示。<br>・**ズーム**: `100%〜1600%`。 |
 
 ### 4. 拡張・ロボティクス系 (Add-ons & Robotics)
 
@@ -150,7 +150,7 @@ flowchart TD
     subgraph UI["Web ダッシュボード (Chaos & Fault Injection ペイン)"]
         CORE_CTRL["マルチコア制御<br/>(Aコア test_bin / Mコア remoteproc)"]
         SEED_CTRL["決定論的 PRNG シード設定<br/>(Off / Random / Fixed Seed)"]
-        RATE_CTRL["障害注入率スライダー (1〜100%)"]
+        RATE_CTRL["障害注入率スライダー (0〜100%)"]
         TARGET_GRID["7種類の障害注入対象を選択<br/>(I2C / SPI / UIO / CAN / CDMA / AXI / Plant Bitflip)"]
         STALL_CTRL["AXI ストールサイクル範囲<br/>Min: 8 〜 Max: 32 cycles"]
         CLI_BTN["[Copy Reproduction CLI Command]<br/>ワンクリック CLI 再現コマンドコピー"]
@@ -242,18 +242,19 @@ node server.js
 - `POST /api/scenario/start`: 停止中のシナリオ（または指定された個別コア）を起動します。
 - `POST /api/scenario/stop`: 実行中のシナリオ（または指定された個別コア）を停止します。
 - `POST /api/scenario/restart`: シナリオ（または指定された個別コア）を停止し、指定されたカオス設定を適用して再起動します。
-- `POST /api/chaos/config`: カオス障害注入設定（有効/無効、シード値、障害率、ターゲット、同期モード）を更新・配信します。
+- `POST /api/chaos/config`: カオス障害注入設定（既定 `mode: 'off'`, `enabled: false`, `rate: 0.20`）の有効/無効、シード値、障害率、ターゲット、同期モードを更新・配信します。
 - `GET /api/dts/tree`: 32-bit物理アドレス空間のメモリマップ割り当て、デバイス間/High/Low未割り当て空間（Unmapped Gap）サイズ、および重なり検知ステータスとDTSソースを取得します。
-- `POST /api/dts/diagnose`: DTSエラーメッセージをローカルLLM (Ollama `qwen3.6:35b`) へ投入し、AIによる自然言語解説と推奨Fix Diffを取得します。
+- `POST /api/dts/diagnose`: DTSエラーメッセージをローカルLLM（Ollama 純正 `/api/chat`、`resolveOllamaModel()` により `qwen3:8b` 等を優先解決、`think: false` / `format: 'json'`）へ投入し、AIによる自然言語解説と推奨Fix Diffを取得します。
 - `GET /api/ai/status` / `POST /api/ai/chat`: ローカル Ollama 連携ステータス確認と対話型チャットプロキシを提供します。
 - `GET /api/trace-history` / `POST /api/trace-export`: トレース履歴の取得、および AI 解析用フォーマット（Markdown / JSON / CSV）での `fbb_trace.*` 保存を提供します。
-- `GET /api/scenario/file` / `POST /api/scenario/file`: アクティブシナリオフォルダ内のホワイトリスト許可ファイルの安全な参照・保存を行います。
+- `GET /api/file`: `/tmp/` または `/dev/shm/` 配下の非隠し通常 `.json` ファイル（`realpathSync` 検証・上限 16MB）を配信します（WebSocket 切断時のフォールバック用途）。
+- `GET /api/scenario/file` / `POST /api/scenario/file`: アクティブシナリオフォルダ内のホワイトリスト許可ファイルの安全な参照・保存を行います（`POST` 書込では `.sh` を除外、`realpathSync` によるシンボリックリンク脱出防御内蔵）。
 - `GET /api/scenario/robot-manifest`: ロボット構成マニフェスト（`amr_manifest.json` 等）を取得します。
 - `GET /api/plugins/panes` / `GET /api/plugins/panes/:pluginId/:filename`: 動的発見された外部 DPPA ペイン一覧および ESM モジュールを配信します。
 - `GET /api/violations`: ガードページ境界違反ログを取得します。
 - `GET /api/sdcard/status`: 仮想 SD カードの現在のマウント・エミュレーションステータスを取得します。
 - `GET /api/sdcard/list`: 仮想 SD カードイメージ内のファイル一覧を取得します。
-- `GET /api/sdcard/dump`: 仮想 SD カードイメージから指定ファイルの Text / HEX プレビュー用データを取得します。
+- `GET /api/sdcard/dump`: 仮想 SD カードイメージから指定ファイルの Text / HEX プレビュー用データを取得します（境界チェック・`realpathSync`・上限 2MB）。
 
 ## 設計上の配慮 (Design Philosophy)
 

@@ -301,7 +301,7 @@ fbb test 01d_chaos_fault_injection --chaos --seed 12345 --chaos-rate 0.05
 fbb test 02_multi_i2c --chaos --chaos-targets i2c,spi
 fbb test 01e_axi_contention_audio --chaos --chaos-targets axi_stall --stall-min 8 --stall-max 32 --seed 12345
 
-# 4. Plant-in-the-Loop 厳密ステップ同期モード (--plant-sync, --plant-sync-reg, --plant-start-gate)
+# 4. Plant-in-the-Loop 厳密ステップ同期モード (--plant-sync realtime|commit|lockstep, --plant-sync-reg, --plant-start-gate)
 fbb test ./plugins/SpaceGuidance-FBB/scenario/01_asteroid_pipeline --plant-sync commit --plant-sync-reg STEP_COMMIT --plant-start-gate write
 
 # 5. フルスタック対話型Webラボ＆シミュレータ環境のワンショット起動 (別名: fbb start, 停止: fbb stop / fbb lab --stop)
@@ -845,12 +845,15 @@ export default function CustomMonitorPane() {
 
 ## プロジェクト構成
 
+- `bin/`: 統合 CLI エントリポイント (`fbb`)
+- `src/include/`: 共通ヘッダー・統一 CLI パーサー (`cli_helper.hpp`)
 - `src/shim/`: システムコールインターセプト層（自動生成）
 - `src/rtl/`: Verilogソースファイル（スケルトンは自動生成）
 - `src/sim/`: Verilator用C++シミュレーションラッパー
 - `src/controller/`: Pythonバックエンド管理（共有メモリ初期化、RTL同期、UARTブリッジ制御、PPAプラグイン自動検出）
 - `src/peripherals/`: 周辺デバイス共通基底クラス（`common/`）および公式プラグイン群（`official_plugins/`）
-- `dashboard/`: Webダッシュボードサーバー (Node.js)
+- `dashboard/`: Webダッシュボードサーバー (Node.js) および React 19 UI (`client/`)
+- `docs/`: アーキテクチャ設計書、ADR 補足、各種ガイド (`architecture/`), 過去の仕様書 (`history/`)
 - `tests/scenarios/`: 各プロジェクト（シナリオ）ごとのテスト一式
   - `config.gtr`: 仮想レジスタ仕様契約 (General Tree Registers)
   - `config.dts`: Linux標準デバイスツリー定義 (Device Tree Source)
@@ -860,6 +863,8 @@ export default function CustomMonitorPane() {
 - `scripts/`: 生成スクリプトおよびユーティリティ
   - `gen_vfpga.py`: コード自動生成 CLI エントリポイント
   - `vfpga/`: 生成エンジンコアパッケージ（データモデル、GTR/DTSパーサー、各種ジェネレータ、Cテンプレート）
+  - `fbb_ollama.py` / `ollama_chat_mcp.mjs`: ローカル Ollama 純正 `/api/chat` クライアントおよび軽量 MCP ブリッジ
+- `.agents/` / `.antigravity/`: エージェント開発規約・ローカル MCP 設定テンプレート
 
 ## 言語統計とフルスタック構造
 
@@ -869,27 +874,27 @@ F-BBは、ハードウェア記述言語（RTL）から、低レイヤーのシ�
 
 ビルド成果物（`build`, `dist`, `obj_dir`）、外部パッケージ（`node_modules`）、および一時ファイルを除外し、`./tests/run_tests.sh --clean --cleanall` によって動的取得される外部 RTOS・スケジューラ（FreeRTOS, ThreadX, CMSIS_5, simple-functions-scheduler 等）を除外したリポジトリ全体の静的ソースコードを `cloc` (Count Lines of Code v1.90) にて計測した結果です。
 
-F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 58,561 行 (約 58.6k LOC)**、総行数 **73,707 行**（全 441 ファイル）で構成されています。
+F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 60,688 行 (約 60.7k LOC)**、総行数 **76,081 行**（全 444 ファイル）で構成されています。
 
 > **Project Scale Summary (`cloc` 計測値):**
-> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **58,561 Lines of Code** *(総行数 73,707行 / 441ファイル / コメント 5,007行 / 空行 10,139行)*
-> - **主要言語構成:** *(Markdown/Doc: ~14.8k LOC, C/C++: ~15.3k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~8.8k LOC, JSON: ~7.7k LOC, Python: ~5.2k LOC, JavaScript: ~2.7k LOC)*
+> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **60,688 Lines of Code** *(総行数 76,081行 / 444ファイル / コメント 5,082行 / 空行 10,311行)*
+> - **主要言語構成:** *(Markdown/Doc: ~14.9k LOC, C/C++: ~15.5k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~9.1k LOC, JSON: ~7.7k LOC, Python: ~6.0k LOC, JavaScript: ~3.3k LOC)*
 
 | 言語分類 (cloc) | 拡張子 | ファイル数 | 空行 (Blank) | コメント (Comment) | 実コード (Pure LOC) | 総行数 (Total Lines) | 主な構成要素と役割 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Markdown** | `.md` | 139 | 5,294 | 0 | **14,775行** | **20,069行** | システム仕様書、ADR、初学者学習ロードマップ、全38シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
-| **JSX** | `.jsx` | 22 | 700 | 243 | **8,752行** | **9,695行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン） |
-| **JSON / Manifest** | `.json` | 36 | 0 | 0 | **7,672行** | **7,672行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
+| **Markdown** | `.md` | 139 | 5,302 | 0 | **14,911行** | **20,213行** | システム仕様書、ADR、初学者学習ロードマップ、全38シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
+| **JSX** | `.jsx` | 22 | 718 | 243 | **9,098行** | **10,059行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン） |
+| **JSON / Manifest** | `.json` | 36 | 0 | 0 | **7,661行** | **7,661行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
 | **C** | `.c` | 39 | 1,025 | 794 | **7,148行** | **8,967行** | システムコール横取り Shim、エミュレータデーモン、カオス障害注入エンジン、全シナリオ FW（SFS 連携 M コア含む） |
-| **C++** | `.cpp` | 25 | 1,025 | 993 | **6,659行** | **8,677行** | Verilator シミュレーションコア、PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
-| **Python** | `.py` / CLI | 21 | 923 | 1,898 | **5,211行** | **8,032行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成、GDB 拡張自動生成、PPA プラグイン自動起動 |
-| **JavaScript** | `.js` | 4 | 291 | 113 | **2,664行** | **3,068行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO書き込み・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API |
+| **C++** | `.cpp` | 25 | 1,038 | 993 | **6,842行** | **8,873行** | Verilator シミュレーションコア、PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
+| **Python** | `.py` / CLI | 23 | 1,019 | 1,960 | **5,976行** | **8,955行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成、GDB 拡張自動生成、PPA プラグイン自動起動、ローカル LLM 連携 (`fbb_ollama.py`) |
+| **JavaScript** | `.js` / `.mjs` | 5 | 328 | 126 | **3,347行** | **3,801行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO書き込み・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API、Ollama MCP ブリッジ (`scripts/ollama_chat_mcp.mjs`) |
 | **C/C++ Header** | `.h` / `.hpp` | 42 | 229 | 335 | **1,476行** | **2,040行** | 統一 CLI パーサー (`cli_helper.hpp`)、デバイス共通ヘッダー、レジスタ定義、SFINAE特性 (`sim_traits.h`)、Shimマクロ、Mコア BSP、hardware_interface 互換層 |
 | **Verilog** | `.v` | 22 | 134 | 235 | **1,198行** | **1,567行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, PWM/QEI/E-STOP回路含む) |
-| **Bourne Shell** | `.sh` | 43 | 219 | 208 | **1,158行** | **1,585行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
+| **Bourne Shell** | `.sh` | 43 | 219 | 208 | **1,182行** | **1,609行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
 | **CMake** | `CMakeLists.txt` / `.cmake` | 26 | 135 | 70 | **906行** | **1,111行** | マルチターゲットビルド設定（シナリオ・PPA・カーネル・ハードウェア抽象化層） |
-| **Other / Rust** | `.rs` / `.css` / 他 | 22 | 164 | 118 | **942行** | **1,224行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
-| **合計 (SUM Total)** | **-** | **441** | **10,139** | **5,007** | **58,561行** | **73,707行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
+| **Other / Rust** | `.rs` / `.css` / 他 | 22 | 164 | 118 | **943行** | **1,225行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
+| **合計 (SUM Total)** | **-** | **444** | **10,311** | **5,082** | **60,688行** | **76,081行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
 
 
 > **コード生成エンジンによる動的コード**
@@ -903,41 +908,40 @@ F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プ
 
 ## Antigravity IDE とローカル Ollama の連携 (任意)
 
-本プロジェクトの開発において、AIコーディングアシスタント **Antigravity IDE** を使用する場合、ホストPC側のローカルで実行している **Ollama** を MCP (Model Context Protocol) サーバー経由で呼び出すように設定し、APIクォータを大幅に節約することができます。
+本プロジェクトの開発において、AIコーディングアシスタント **Antigravity IDE** を使用する場合、ホストPC側のローカルで実行している **Ollama** を純 HTTP 通信の純正 `/api/chat` クライアント（`scripts/fbb_ollama.py`）または軽量 MCP サーバー（`scripts/ollama_chat_mcp.mjs`）経由で呼び出し、コミットメッセージ生成・長文ログ要約・ファイル単位翻訳などのコンテキスト負荷をローカルへオフロードできます。
+
+※ 旧パッケージ `@iflow-mcp/ollama-mcp` は `/api/generate` + `raw: true` 送信のためチャットテンプレート・`think: false`・`num_ctx`・`keep_alive` に非対応であり、使用しません。
 
 この機能はオプトイン（任意）であり、実際のローカル設定ファイルは Git 管理から除外されています。利用したい開発者は、以下の手順でローカル環境を設定してください。
 
 ### 設定手順
 
 1. **Ollama にモデルをプルする**  
-   ホストPC（Dockerコンテナの外）のターミナル等で、利用したいモデル（例: `qwen2.5-coder:7b` など）をあらかじめダウンロードしておきます。
+   ホストPC（Dockerコンテナの外）のターミナル等で、既定モデル `qwen3:8b`（高精度分析用には `qwen3.8:27b` 等）をあらかじめダウンロードしておきます。
    ```bash
-   ollama pull qwen2.5-coder:7b
+   ollama pull qwen3:8b
    ```
 
 2. **設定ファイルをコピーして適用する**  
-   プロジェクトルートのテンプレートファイルから設定ファイルを作成し、IDEのグローバル設定ディレクトリにコピーします。
+   プロジェクトルートのテンプレートファイル（`scripts/ollama_chat_mcp.mjs` を直接 `node` 起動する設定）からローカル設定を作成し、IDEのグローバル設定ディレクトリへコピーします。
    ```bash
    cp .antigravity/mcp_config.json.template .antigravity/mcp_config.json
    mkdir -p /root/.gemini/config && cp .antigravity/mcp_config.json /root/.gemini/config/mcp_config.json
    ```
-   ※ この設定ファイルでは、コンテナ内からホストPC側の Ollama に接続するため、エンドポイントが `http://host.docker.internal:11434` に設定されています。
+   ※ コンテナ内からホストPC側の Ollama へ接続するため、`OLLAMA_HOST` は既定で `http://host.docker.internal:11434`、`FBB_OLLAMA_MODEL` は `qwen3:8b` に設定されています。また、`scripts/ollama_chat_mcp.mjs` および `scripts/fbb_ollama.py` は純 HTTP（Node.js / Python 標準ライブラリ）で通信するため、**コンテナ内への Ollama CLI インストールは不要**です。
 
-3. **Ollama CLI をコンテナ内にインストールする**  
-   コンテナ内のMCPサーバーが正しく Ollama を操作できるよう、コンテナ（Devcontainer）側にも Ollama CLI をインストールします（インストーラの展開に `zstd` が必要なため、あわせてインストールします）。
+3. **CLI からの直接利用（任意）**  
+   MCP を経由せずターミナルから直接利用することも可能です。
    ```bash
-   sudo apt-get update && sudo apt-get install -y zstd
-   curl -fsSL https://ollama.com/install.sh | sh
+   python3 scripts/fbb_ollama.py commit --staged
+   python3 scripts/fbb_ollama.py summarize --file path/to/build.log
    ```
 
-4. **優先ルールを有効化する (任意)**  
-   要約やコード整形、翻訳などを Ollama へ優先的にルーティングするルールを有効化したい場合は、テンプレートからルールファイルを作成します。
-   ```bash
-   cp .agents/AGENTS.md.template .agents/AGENTS.md
-   ```
+4. **優先ルールをカスタマイズする (任意)**  
+   `.agents/AGENTS.md` には開発規約・モデルルーティング規則・純正 `/api/chat` 統一ルールが定義済みです。別環境向けの最小構成が必要な場合は `.agents/AGENTS.md.template` をベースに調整してください。
 
 5. **IDEを再読み込み / 再起動する**  
-   Antigravity IDE をリロードまたは再起動することで、MCPサーバーが自動認識されます。
+   Antigravity IDE をリロードまたは再起動することで、`ollama-mcp`（`scripts/ollama_chat_mcp.mjs`）が自動認識されます。
 
 ## 詳細ドキュメント
 

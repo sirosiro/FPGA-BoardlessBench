@@ -1,14 +1,13 @@
 {
   "mcpServers": {
     "ollama-mcp": {
-      "command": "npx",
+      "command": "node",
       "args": [
-        "-y",
-        "@iflow-mcp/ollama-mcp"
+        "/workspaces/FPGA-BoardlessBench/scripts/ollama_chat_mcp.mjs"
       ],
       "env": {
         "OLLAMA_HOST": "http://host.docker.internal:11434",
-        "OLLAMA_BASE_URL": "http://host.docker.internal:11434"
+        "FBB_OLLAMA_MODEL": "qwen3:8b"
       }
     }
   }
