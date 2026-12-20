@@ -8,16 +8,18 @@ echo "=========================================================="
 echo " Running Scenario 06c: HUB75 128x64 Daisy-Chain Matrix"
 echo "=========================================================="
 
-cd "$PROJECT_ROOT"
-CONFIG_FILE="${SCENARIO_DIR}/config.gtr"
-if [ ! -f "$CONFIG_FILE" ]; then
-    CONFIG_FILE="${SCENARIO_DIR}/config.dts"
-fi
-PYTHONPATH=scripts python3 scripts/gen_vfpga.py "$CONFIG_FILE"
+if [ "$FBB_ACTIVE" != "1" ]; then
+    cd "$PROJECT_ROOT"
+    CONFIG_FILE="${SCENARIO_DIR}/config.gtr"
+    if [ ! -f "$CONFIG_FILE" ]; then
+        CONFIG_FILE="${SCENARIO_DIR}/config.dts"
+    fi
+    PYTHONPATH=scripts python3 scripts/gen_vfpga.py "$CONFIG_FILE"
 
-cd "$PROJECT_ROOT/build"
-cmake ..
-make -j$(nproc)
+    cd "$PROJECT_ROOT/build"
+    cmake ..
+    make -j$(nproc)
+fi
 
 # Launch hub75_matrix plugin binary in background mapped to /dev/shm/fbb_hub75_chain0 (128x64 = 24,576 bytes)
 PLUGIN_BIN="${PROJECT_ROOT}/build/bin/fbb_hub75_matrix"
