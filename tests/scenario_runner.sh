@@ -275,7 +275,7 @@ CONTROLLER_PID=$!
 SIM_PID=$!
 
 # ダッシュボードサーバーが未起動の場合は自動的にバックグラウンド起動
-if ! pgrep -f "node dashboard/server.js" > /dev/null 2>&1; then
+if ! pgrep -f "node (.*/)?dashboard/server\.js" > /dev/null 2>&1; then
     echo "[Runner] Starting Web Dashboard Server (http://localhost:8080)..."
     mkdir -p "${PROJECT_ROOT}/logs"
     nohup node "${PROJECT_ROOT}/dashboard/server.js" > "${PROJECT_ROOT}/logs/dashboard.log" 2>&1 </dev/null &

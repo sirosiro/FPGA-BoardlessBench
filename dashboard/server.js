@@ -1810,7 +1810,6 @@ io.on('connection', (socket) => {
 });
 
 const lastShmBuffers = {};
-const lastShmStatKeys = {};
 let peripheralShmInFlight = false;
 async function updatePeripheralShm() {
     if (peripheralShmInFlight || io.engine.clientsCount === 0) return;
@@ -1826,11 +1825,10 @@ async function updatePeripheralShm() {
         for (const file of files) {
             const filePath = path.join('/dev/shm', file);
             try {
-                const st = await fs.promises.stat(filePath);
-                const statKey = `${st.mtimeMs}:${st.size}`;
-                if (lastShmStatKeys[file] === statKey) continue;
+                // NOTE: Do NOT gate reads on stat().mtimeMs/size here.
+                // Peripheral emulators write /dev/shm/fbb_* via mmap(MAP_SHARED),
+                // which does not reliably update st_mtime on Linux.
                 const buffer = await fs.promises.readFile(filePath);
-                lastShmStatKeys[file] = statKey;
                 if (!lastShmBuffers[file] || !lastShmBuffers[file].equals(buffer)) {
                     lastShmBuffers[file] = buffer;
                     io.emit('peripheral:frame', {

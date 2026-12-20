@@ -25,6 +25,7 @@
 ### 2.1 Decoupled Observability (非侵襲・疎結合な観測)
 - シミュレーションの実行ループ（Python/RTL）と可視化ループ（Node.js）をプロセスレベルで分離し、UI の描画負荷がハードウェアの論理動作に影響を与えないようにする。
 - 観測は主に共有メモリ (SHM) のポーリングを通じて行い、ターゲットの実行を停止させない。定期ポーリングループ（`updateShm`）は完全な Read-Only を徹底し、共有メモリファイルへの定期書き戻しは厳禁とする。
+- **`mmap` 共有メモリへの `mtimeMs` キャッシュ禁止**: `/dev/shm/fbb_*` 等の共有メモリは周辺エミュレータから `mmap(MAP_SHARED)` 経由で直接更新されるため、Linux では `st_mtime` が更新されない場合がある。`updatePeripheralShm()` 等では `stat` の `mtimeMs:size` スキップを用いず、内容のバイト差分比較（`Buffer.equals()`）で更新を検知する。
 
 ### 2.2 Adaptive Discovery (動的適応)
 - ボード構成は `board_manifest.json` を唯一の正解とし、ハードウェア構成の変更（UARTの追加、GPIOビット幅の変更等）を、サーバーの再起動なしに UI へ反映する。
@@ -210,7 +211,7 @@ DPPA（Dashboard Pane Plugin Architecture）における動的外部 ESM ペイ�
 
 ### アーキテクチャ不変条件 (Invariants & Protocols)
 - **1. 動的外部ペインの独立静的検証義務 (Validation Invariant)**:
-  - 外部ペインコード（`panes/*/index.js`）を新規作成・修正・マイグレーションする際は、コミットおよびスクリプト適用前に、必ず Node.js の構文チェッカー（`node --input-type=module --check < file.js`）等による静的検証をパスすることを必須とする。未検証コードの配置は厳禁とする。
+  - 外部ペインコード（`panes/*/index.js`）を新規作成・修正・マイグレーションする際は、コミットおよびスクリプト適用前に、Node.js の構文チェッカー（`node --input-type=module --check < file.js`）に加えて ESLint `no-undef`（未定義変数の静的検出）をパスし、さらに UI ロジック変更時はブラウザでの実描画確認（`Dashboard Render Exception` およびコンソールエラー 0 件）を実施することを必須とする。未検証コードの配置は厳禁とする。
 - **2. Fail-Fast UI エラーバウンダリ契約 (Error Boundary Contract)**:
   - プラグインの動的ロード失敗時（SyntaxError, ネットワークエラー, APIバージョン不整合等）、`paneRegistry.jsx` は決して `Loading...` を返し続けてはならない。
   - 必ず失敗状態（`failedPanes`）を保持し、UI 上に即座に `[DPPA Plugin Error]` とエラー詳細メッセージ、および修正ヒントを赤字で明示すること（原則5: フェイルファースト、マニフェスト 8.3: サイレントフェイラーの完全排除）。
@@ -239,6 +240,9 @@ DPPA（Dashboard Pane Plugin Architecture）における動的外部 ESM ペイ�
    - `DashboardProvider` (`DashboardContext` / `useDashboard()`): WebSocket 接続・UI 状態・`BroadcastChannel` 単一チャネル同期（`syncSenderIdRef` 自己エコー防止）を管理。
    - `TelemetryProvider` (`TelemetryContext` / `useScenarioTelemetry()`): 秒間 30〜50 回到着する `scenario:telemetry` を分離し、購読ペインのみを再描画。
    - `RegistersProvider` (`RegistersContext` / `useRegisters()`): 5Hz 更新の `registers` 受信および Time-Travel 時の `effectiveRegisters` 合成を分離（`main.jsx` で `window.FBB.useRegisters` としても公開）。
+5. **高頻度テレメトリ連動描画の単一フレーム同期規約 (`queueMicrotask` 回避の禁止)**:
+   - `useScenarioTelemetry()` を購読する Canvas / SVG / 操作ペインにおいて、React 19 ESLint の `react-hooks/set-state-in-effect` を回避する目的で `useEffect` 内から `queueMicrotask(() => setState(...))` や `setTimeout(0)` を呼ぶことを禁止する（1 パケットで 2 段階描画が発生し、カメラ追従やアニメーションにカクつきを生じるため）。
+   - 追従オフセットや表示状態は `useMemo` 等による同期派生計算で算出し、Canvas 描画バッファ（`canvas.width` / `canvas.height`）はサイズまたは `dpr` の変化時のみ更新すること。
 
 ## 3.10 ペインレジストリ・エイリアス対称性と対症療法禁止規約 (Pane Registry Alias Symmetry & Anti-Patch Protocol)
 

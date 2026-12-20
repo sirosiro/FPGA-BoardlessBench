@@ -30,23 +30,22 @@ export default function Ros2PoseMap2DPane() {
   const [zoom, setZoom] = useState(250);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isFollowing, setIsFollowing] = useState(true);
-  const isFollowingRef = useRef(true);
+  const effectivePan = useMemo(
+    () => (isFollowing ? { x: -pose.x * zoom, y: pose.y * zoom } : pan),
+    [isFollowing, pose.x, pose.y, zoom, pan]
+  );
   const zoomRef = useRef(zoom);
-  const panRef = useRef(pan);
+  const panRef = useRef(effectivePan);
   const isPanningRef = useRef(false);
   const lastMouseRef = useRef({ x: 0, y: 0 });
-
-  useEffect(() => {
-    isFollowingRef.current = isFollowing;
-  }, [isFollowing]);
 
   useEffect(() => {
     zoomRef.current = zoom;
   }, [zoom]);
 
   useEffect(() => {
-    panRef.current = pan;
-  }, [pan]);
+    panRef.current = effectivePan;
+  }, [effectivePan]);
 
   // Fetch robot manifest for chassis dimensions
   useEffect(() => {
@@ -57,33 +56,6 @@ export default function Ros2PoseMap2DPane() {
       })
       .catch((err) => console.warn('[PoseMap2D] Manifest fetch error:', err));
   }, []);
-
-  // Unified telemetry listener (Time-Travel compatible via TelemetryContext)
-  useEffect(() => {
-    const data = telemetry;
-    if (!data || !data.pose) return;
-    const p = data.pose;
-
-    // Auto-follow robot if enabled
-    if (isFollowingRef.current) {
-      queueMicrotask(() => {
-        setPan({
-          x: -p.x * zoomRef.current,
-          y: p.y * zoomRef.current
-        });
-      });
-    }
-
-    // Append to trail
-    const trail = trailRef.current;
-    const last = trail[trail.length - 1];
-    if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 0.005) {
-      trail.push({ x: p.x, y: p.y, theta: p.theta });
-      if (trail.length > MAX_TRAIL_LENGTH) {
-        trail.shift();
-      }
-    }
-  }, [telemetry]);
 
   // Center on robot and engage auto-follow
   const handleCenterRobot = useCallback(() => {
@@ -147,7 +119,10 @@ export default function Ros2PoseMap2DPane() {
   const handleMouseDown = (e) => {
     if (e.button === 0) {
       isPanningRef.current = true;
-      setIsFollowing(false); // Manual dragging disengages auto-follow
+      if (isFollowing) {
+        setPan(effectivePan);
+        setIsFollowing(false); // Manual dragging disengages auto-follow
+      }
       lastMouseRef.current = { x: e.clientX, y: e.clientY };
     }
   };
@@ -173,17 +148,34 @@ export default function Ros2PoseMap2DPane() {
     const width = containerRef.current.clientWidth;
     const height = containerRef.current.clientHeight;
 
+    // Append latest pose to trail before drawing so robot & trail share the same frame
+    if (telemetry && telemetry.pose) {
+      const p = telemetry.pose;
+      const trail = trailRef.current;
+      const last = trail[trail.length - 1];
+      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 0.005) {
+        trail.push({ x: p.x, y: p.y, theta: p.theta });
+        if (trail.length > MAX_TRAIL_LENGTH) {
+          trail.shift();
+        }
+      }
+    }
+
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
-    ctx.scale(dpr, dpr);
+    const targetW = Math.max(1, Math.round(width * dpr));
+    const targetH = Math.max(1, Math.round(height * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Dark background matching F-BB
     ctx.fillStyle = '#0a0e14';
     ctx.fillRect(0, 0, width, height);
 
-    const originX = width / 2 + pan.x;
-    const originY = height / 2 + pan.y;
+    const originX = width / 2 + effectivePan.x;
+    const originY = height / 2 + effectivePan.y;
 
     const toScreen = (wx, wy) => ({
       x: originX + wx * zoom,
@@ -336,7 +328,7 @@ export default function Ros2PoseMap2DPane() {
     ctx.fill();
 
     ctx.restore();
-  }, [pose, pan, zoom, manifest]);
+  }, [telemetry, pose, effectivePan, zoom, manifest]);
 
   const thetaDeg = ((pose.theta * 180) / Math.PI).toFixed(1);
 

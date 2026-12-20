@@ -67,7 +67,7 @@ cleanup() {
         fi
         rm -f /tmp/fbb_app.pid 2>/dev/null
     fi
-    pkill -f "node dashboard/server.js" 2>/dev/null
+    pkill -f "node (.*/)?dashboard/server\.js" 2>/dev/null
     pkill -f "vlogic_controller.py" 2>/dev/null
     pkill -x test_bin 2>/dev/null
     
@@ -117,7 +117,7 @@ rm -f /tmp/fbb_memory_violation 2>/dev/null
 rm -f /tmp/vring0 /tmp/vfpga_reg /tmp/fbb_compatible /tmp/fbb_model 2>/dev/null
 rm -f /tmp/hdmi_output.bmp 2>/dev/null
 rm -rf /tmp/fbb 2>/dev/null
-pkill -f "node dashboard/server.js" 2>/dev/null
+pkill -f "node (.*/)?dashboard/server\.js" 2>/dev/null
 if [ -d "build" ]; then rm -rf build/* build/.[!.]* 2>/dev/null; fi
 sync
 sleep 1
@@ -178,14 +178,20 @@ echo "$SIM_PID" > /tmp/fbb_sim.pid
 node dashboard/server.js > ${LOG_DIR}/dashboard.log 2>&1 &
 DASHBOARD_PID=$!
 
-# バックエンドの準備を待機（最大5秒）
-# 生成されたヘッダファイルからSHMファイル名を取得する
+# バックエンドの準備完了を待機（SHM 作成 + Python コントローラーの初期化完了、最大5秒）
+# ※ vfpga_sim が先に SHM を作成しても、vlogic_controller.py の古い vfpga_uart_* 削除完了を待つことで起動レースを防ぐ
 SHM_FILE_EXPECTED=$(grep -oP '#define SHM_FILE "\\K[^"]+' src/include/vfpga_system_config.h 2>/dev/null || echo "/tmp/vfpga_reg")
 
-MAX_RETRIES=5
+MAX_RETRIES=50
 RETRY_COUNT=0
-while [ ! -f "$SHM_FILE_EXPECTED" ] && [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
-    sleep 1
+while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
+    if [ -f "$SHM_FILE_EXPECTED" ] && grep -q "Backend is ready." "${LOG_DIR}/controller.log" 2>/dev/null; then
+        break
+    fi
+    if ! kill -0 "$CONTROLLER_PID" 2>/dev/null; then
+        break
+    fi
+    sleep 0.1
     RETRY_COUNT=$((RETRY_COUNT+1))
 done
 

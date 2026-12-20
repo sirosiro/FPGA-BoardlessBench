@@ -22,7 +22,14 @@ export default function Ros2TeleopConsolePane() {
   const [angularCmd, setAngularCmd] = useState(0.0);
   const [maxLinear, setMaxLinear] = useState(0.5);
   const [maxAngular, setMaxAngular] = useState(2.0);
-  const [isEstop, setIsEstop] = useState(false);
+  const [estopOverride, setEstopOverride] = useState(null);
+  const reportedEstop = telemetry?.safety
+    ? Boolean(telemetry.safety.estop ?? telemetry.safety.estop_active ?? false)
+    : null;
+  const isEstop =
+    estopOverride && estopOverride.baseTelemetry === telemetry
+      ? estopOverride.value
+      : (reportedEstop ?? estopOverride?.value ?? false);
 
   // Joystick pad refs
   const joystickRef = useRef(null);
@@ -57,14 +64,6 @@ export default function Ros2TeleopConsolePane() {
       })
       .catch((err) => console.warn('[Teleop] Manifest fetch error:', err));
   }, []);
-
-  // Unified telemetry listener for safety & status (Time-Travel compatible)
-  useEffect(() => {
-    if (telemetry?.safety) {
-      const next = Boolean(telemetry.safety.estop ?? telemetry.safety.estop_active ?? false);
-      queueMicrotask(() => setIsEstop(next));
-    }
-  }, [telemetry]);
 
   // Command transmission
   const sendCommand = useCallback(
@@ -102,7 +101,7 @@ export default function Ros2TeleopConsolePane() {
       presetTimerRef.current = null;
     }
     const nextState = !isEstop;
-    setIsEstop(nextState);
+    setEstopOverride({ value: nextState, baseTelemetry: telemetry });
     if (socket) {
       socket.emit('amr:estop', { active: nextState });
     }
