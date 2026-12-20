@@ -3,30 +3,30 @@
 画像データやネットワークパケットなど、メガバイト単位の大きなデータをCPUが1バイトずつ `for` ループでコピーしていると、CPUがそれだけで手一杯になって他の処理が止まってしまいます。
 
 そこで登場するのが **「DMA（Direct Memory Access: 直接メモリアクセス）」** です。
-CPUが「ここからここまでコピーしておいて！」と専用のハードウェア（DMAコントローラ）に頼むだけで、CPUは別の仕事をしている間にハードウェアが超高速でメモリ間コピーを完了してくれます。
+CPUが「ここからここまでコピーしておいて！」と専用のハードウェア（DMAコントローラ）に頼むだけで、CPUは別の仕事をしている間にハードウェアがメモリ間コピーを完了してくれます。
 
-このシナリオでは、Zynq等のSoCで標準的に使われる **「Xilinx AXI CDMA」** の制御を体験します。
+このシナリオでは、Zynq等のSoCで標準的に使われる **「Xilinx AXI CDMA（PG034 Simple-Mode）」** のレジスタ制御・エラー検知・完了割り込み（IRQ）を体験します。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) AXI CDMA Dashboard](assets/dashboard.gif)
 
 ---
 
 ## このシナリオのゴール
-**「AXI CDMAレジスタに転送元・転送先・サイズを設定し、CPU負荷ゼロでメモリ間高速転送を実行する」**
+**「AXI CDMA のレジスタに転送元・転送先・サイズを設定し、ハードウェア（`sim_main.cpp`）側の自動転送と完了割り込み（IRQ）でメモリ間転送を実行する」**
 
 ---
 
 ## 直感イメージ：CPUとFPGAのやり取り
-CPUは指示書（レジスタ設定）を書くだけ。実際の重労働（データの運搬）はDMAハードウェアが代行します。
+FW 側では `memcpy` も `CDMASR` ステータス直書きも行いません。CPUはレジスタ（`CDMACR` / `SA` / `DA` / `BTT`）を設定して起動するだけで、データ転送と `CDMASR` 更新・割り込み通知はハードウェア側が代行します。
 
 ```mermaid
 flowchart LR
     subgraph CPU ["CPU (C言語: main.c)"]
-        Order["指示を出す\n① 転送元: 0x40000000\n② 転送先: 0x40003000\n③ サイズ: 1024バイト\n④ スタート！"]
+        Order["レジスタ設定\n① Soft Reset (CDMACR bit 2)\n② SA: 0x40000000\n③ DA: 0x40003000\n④ BTT: 1024 (起動)"]
     end
 
-    subgraph DMA ["AXI CDMA ハードウェア"]
-        Engine["DMA転送エンジン\n(超高速でデータを吸い上げて吐き出す)"]
+    subgraph DMA ["AXI CDMA ハードウェア (sim_main.cpp)"]
+        Engine["Simple-Mode DMA 転送エンジン\n(アドレス・アライメント検証 / 転送 / IRQ)"]
     end
 
     subgraph Memory ["メモリ空間"]
@@ -34,28 +34,30 @@ flowchart LR
         DST["転送先バッファ (DST)"]
     end
 
-    CPU -->|"指示書を書く"| DMA
-    DMA -->|"超高速コピー"| SRC
-    SRC -->|"一瞬で完了！"| DST
+    CPU -->|"MMIO 書込み"| DMA
+    DMA -->|"自動コピー"| SRC
+    SRC -->|"完了後に CDMASR / IRQ 更新"| DST
 ```
 
 ---
 
-## 3つの基本ステップ（コードの読み方）
+## PG034 準拠レジスタと基本ステップ（コードの読み方）
 
-[main.c](main.c) の Test 1〜4 では `execute_cdma_transfer()`（[50-89行目](main.c#L50-L89)）で実機 AXI CDMA のレジスタ設定モデルに沿ってアライメント検証・`memcpy`・`CDMASR` 更新・`CDMA_BTT_OFFSET` 書込みを同期検証しており、さらに **Test 5 (`test_hw_cdma_auto_transfer_and_irq()`, [238-293行目](main.c#L238-L293)) では FW 側の `memcpy` を一切使わず、`BTT = 512` 書込みトリガーで Verilator シミュレータ（`sim_main.cpp`）側の Simple-mode ハードウェア自動 DMA 転送と `/dev/uio0` 完了 IRQ（`poll()` / `read()`）・`CDMASR` bit 12 W1C クリアを検証**しています。
+[main.c](main.c) の Test 1〜5 はすべて、Verilator シミュレータ（[generator_rtl.py](../../../scripts/vfpga/generator_rtl.py) の `process_simple_cdma()`）によるハードウェア自動転送を使用します。
 
-Test 1〜4（`execute_cdma_transfer()`）の基本ステップ：
+1. **Soft Reset（`CDMACR` bit 2）**: 転送前に `CDMACR = (1u << 2)` を書き込み、HW 側がリセット完了（bit 2 クリア・`CDMASR.Idle = 1`）するまで待機します。
+2. **転送パラメータ設定（`CDMACR`, `SA`, `DA`）**: 必要に応じて `IOC_IrqEn`（`CDMACR` bit 12）を設定し、`SA`（`0x18`）・`DA`（`0x20`）へ物理アドレスを書込みます。
+3. **起動と完了待機（`BTT`, `CDMASR`, IRQ）**: `BTT`（`0x28`）への書込みをトリガーに HW 転送が開始され、FW は `CDMASR`（`0x04`）ポーリングまたは `/dev/uio0` の `poll()` / `read()` で完了を受け取ります。
 
-1. **転送パラメータ設定とアライメント検査 (`CDMASR`, `SA`, `DA`)**
-   - `cdma[CDMA_SR_OFFSET / 4] = CDMASR_IDLE;`、`cdma[CDMA_SA_OFFSET / 4] = sa;`（`0x40000000`）、`cdma[CDMA_DA_OFFSET / 4] = da;`（`0x40003000`）を設定します（[52-54行目](main.c#L52-L54)）。
-   - `sa` または `da` が 4 バイト境界にない場合は `cdma[CDMA_SR_OFFSET / 4] = CDMASR_DMADEC_ERR;` をセットし、`CDMA_BTT_OFFSET` を書き込まずにリターンします（[57-60行目](main.c#L57-L60)）。
-2. **キャッシュ保守・データコピーと `CDMASR` 更新**
-   - `flush_dcache_range()` 実行後、`btt > alloc_size` の場合は `alloc_size` バイトで切り捨てコピーして `CDMASR_IDLE | CDMASR_OVERRUN_ERR` をセットし、それ以外は `btt` バイトを `memcpy(dst_buf, src_buf, ...)` でコピーして `CDMASR_IDLE` をセットします（[67-78行目](main.c#L67-L78)）。続いて `invalidate_dcache_range()` を実行します（[85行目](main.c#L85)）。
-3. **転送バイト数 (`BTT`) の記録と結果検証**
-   - 最後に `cdma[CDMA_BTT_OFFSET / 4] = btt;`（[88行目](main.c#L88)）を書き込んでレジスタ状態を更新し、各テスト関数で `CDMASR` と転送先バッファの内容を検証します。
-
-Test 5（`test_hw_cdma_auto_transfer_and_irq()`）では `/dev/uio0` を開いて IRQ をアンマスク後、`CDMACR` bit 12 (`IOC_IrqEn`)・`SA`・`DA`・`BTT = 512` を書き込み、`poll()` と `read()` で完了割り込みを受信してから転送結果と `CDMASR` bit 12 の W1C クリアを検証します（[238-293行目](main.c#L238-L293)）。
+### 検証される `CDMASR` ビット（PG034 準拠）
+| ビット | 名称 | 種別 | 意味 |
+| :--- | :--- | :---: | :--- |
+| bit 1 | `Idle` | RO | `1` = 転送完了・待機中 |
+| bit 4 | `DMAIntErr` | RO | 内部エラー（本環境では 4 バイト非アライメントアドレスを検知） |
+| bit 5 | `DMASlvErr` | RO | スレーブエラー（定義定数のみ） |
+| bit 6 | `DMADecErr` | RO | デコードエラー（未マップ／範囲外アドレスを検知） |
+| bit 12 | `IOC_Irq` | W1C | 転送完了割り込みフラグ（`1` 書込みでクリア） |
+| bit 14 | `Err_Irq` | W1C | エラー割り込みフラグ（`CDMACR.Err_IrqEn` 有効時に発火） |
 
 ---
 
@@ -68,64 +70,30 @@ Test 5（`test_hw_cdma_auto_transfer_and_irq()`）では `/dev/uio0` を開い�
 ```
 
 **期待される出力例（バッチ回帰モード `./test_bin --batch`）：**
-```text
-======================================================================
- F-BB Scenario 20: Zynq AXI CDMA Emulation Test (Batch Regression Mode)
-======================================================================
-
-----------------------------------------------------------------------
-[REPORT] Test 1: Normal AXI CDMA Memory Transfer
-----------------------------------------------------------------------
-  Result:        [PASS]
-  Registers:
-    CDMACR:      0x00000000
-    CDMASR:      0x00000002 (Idle)
-    SA:          0x40000000
-    DA:          0x40003000
-    BTT:         0x00000400 (1024 bytes)
-  Memory Map Inspection:
-    SRC[0..3]:   0xDEADBEEF 0xDEADBEF0 0xDEADBEF1 0xDEADBEF2
-    DST[0..3]:   0xDEADBEEF 0xDEADBEF0 0xDEADBEF1 0xDEADBEF2 (Data Matched)
-----------------------------------------------------------------------
-
-[REPORT] Test 2: Alignment Error Test (Unaligned SA 0x40000003) -> [PASS] (CDMASR: 0x00000040)
-[REPORT] Test 3: Buffer Underrun Test (256 B requested in 1024 B buffer) -> [PASS] (CDMASR: 0x00000002)
-[REPORT] Test 4: Buffer Overrun Test (2048 B requested for 1024 B buffer) -> [PASS] (CDMASR: 0x00000022)
-----------------------------------------------------------------------
-[REPORT] Test 5: Hardware Auto-DMA (BTT Trigger + Completion IRQ)
-----------------------------------------------------------------------
-  Result:        [PASS]
-  IRQ Count:     1, SR(before W1C)=0x00001002, SR(after W1C)=0x00000002
-----------------------------------------------------------------------
-
->>> ALL SCENARIO 20 DMA TESTS PASSED SUCCESSFULLY! <<<
-```
+- **Test 1**: Normal AXI CDMA Hardware Transfer (`1024 B`, `CDMASR: 0x00000002`) → `[PASS]`
+- **Test 2**: Decode Error (Unmapped SA `0xDEADC000` → `DMADecErr` bit 6, `CDMASR: 0x00000042`) → `[PASS]`
+- **Test 3**: Partial Transfer (`256 B` into `1024 B` buffer, residual data preserved) → `[PASS]`
+- **Test 4**: Alignment Error (Unaligned SA `0x40000003` → `DMAIntErr` bit 4, `CDMASR: 0x00000012`) → `[PASS]`
+- **Test 5**: Hardware Auto-DMA (`BTT=512` + Completion IRQ via `/dev/uio0` + `CDMASR.IOC_Irq` W1C clear) → `[PASS]`
 
 > **Webダッシュボードで対話モード（GPIOトリガー）を使ってみよう！**  
-> `./start_lab.sh tests/scenarios/20_dma_cdma/` を実行すると [run.sh](run.sh#L5-L6) により `VFPGA_INTERACTIVE=1` で起動し、ブラウザ（http://localhost:8080）の **UART: serial** パネルへメニューが表示され、**GPIO / Pin Array**（`gpio0`）の Pin 0〜3 を HIGH に切り替えることで Test 1〜4 を個別にトリガーできます（[main.c](main.c#L91-L103), [L360-L383](main.c#L360-L383)）：
-> - **Pin 0 (HIGH)**: Test 1 - 正常メモリ間転送 (`test_normal_transfer`)
-> - **Pin 1 (HIGH)**: Test 2 - アライメントエラー (`test_alignment_error`: `DMADecErr`)
-> - **Pin 2 (HIGH)**: Test 3 - バッファアンダーラン (`test_underrun_stale_data`: 古いデータの残存確認)
-> - **Pin 3 (HIGH)**: Test 4 - バッファオーバーラン (`test_overrun_truncation`: 1024B 切り捨て & `OVERRUN_ERR`)
+> `./start_lab.sh tests/scenarios/20_dma_cdma/` を実行すると、ブラウザ（http://localhost:8080）の **GPIO / Pin Array**（`gpio0`）の Pin 0〜4 を HIGH に切り替えることで **Test 1〜5 すべて** を個別にトリガーできます：
+> - **Pin 0 (HIGH)**: Test 1 - 正常ハードウェア転送 (`1024 B`)
+> - **Pin 1 (HIGH)**: Test 2 - デコードエラー (`SA=0xDEADC000` → `DMADecErr`)
+> - **Pin 2 (HIGH)**: Test 3 - 部分転送 (`256 B` 転送・残領域保持)
+> - **Pin 3 (HIGH)**: Test 4 - アライメントエラー (`SA=0x40000003` → `DMAIntErr`)
+> - **Pin 4 (HIGH)**: Test 5 - ハードウェア転送＋完了 IRQ・W1C クリア (`512 B`)
+
+*(補足: 実機 Linux ユーザー空間でキャッシュ付きメモリと DMA を行う場合は、本サンプルの `O_SYNC` による非キャッシュマッピングのほか、カーネルの DMA API や `dma-buf` 等の正式なキャッシュ同期機構を使用してください。)*
 
 ---
 
 ## 2. ちょこっと改造チャレンジ！
 
-理解を深めるために、`test_normal_transfer()`（[main.c](main.c#L106-L138)）の転送バイト数 `btt` を変えて挙動の違いを確認してみましょう。現在の `test_normal_transfer()` では `alloc_size` と `memcmp` の比較長が `1024` バイトに固定されています（[112行目](main.c#L112), [120行目](main.c#L120)）。
-
-- **実験1（オーバーラン検知の確認）:** [main.c](main.c#L112) の第4引数 `btt` のみを `1024` から `2048` に変更して `./run.sh` を実行すると、`btt > alloc_size` となり `CDMASR_OVERRUN_ERR`（Bit 5）がセットされて 1024 バイトで切り捨てコピーされます（[70-73行目](main.c#L70-L73)）。
-- **実験2（部分コピー時の不一致確認）:** 同じく `btt` のみを `512` に変更して実行すると、後半の `dst_mem[128..255]` が `0x0` のまま残るため、[120行目](main.c#L120) の 1024 バイト `memcmp` が不一致となり `[FAIL]` になることを確認できます（512 バイト転送として PASS させるには `memcmp` の比較長も `512` に合わせます）。
+`test_normal_transfer()`（[main.c](main.c)）で `cdma_kick_and_poll()` の `btt` を `1024` から `512` や `0x2000`（バッファ範囲外）に変更して `./run.sh` を実行し、部分コピーや `DMADecErr`（bit 6）の挙動を確認してみてください。
 
 ---
 
 ## 次のステップへ
-これで「DMAによる超高速データ転送」の基本が身につきました！
-
-- **次のシナリオ [21_can_socketcan_ecu](../21_can_socketcan_ecu/README.md)**:  
-  Stage 3の締めくくりとして、自動車や産業ロボットの命綱である**「車載CAN通信 & OBD-II診断」**に進みましょう。
-
----
-
-## さらに詳しく知りたい方へ
-アライメントエラー (`DMADecErr`) やバッファオーバーラン検知ロジックの詳細は、**[ADVANCED.md](ADVANCED.md)** を参照してください。
+- **次のシナリオ [21_can_socketcan_ecu](../21_can_socketcan_ecu/README.md)**: 車載CAN通信 & OBD-II診断へ進みます。
+- **関連**: Mコアから CDMA を駆動する構成は [20b_mcore_cdma](../20b_mcore_cdma/README.md) を参照してください。

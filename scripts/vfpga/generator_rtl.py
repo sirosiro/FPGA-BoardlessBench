@@ -807,11 +807,14 @@ static void process_simple_cdma(volatile uint32_t* shm, uint32_t* old_shm) {
             dma_init[d] = true;
         }
 
-        // AXI CDMA W1C handling for IOC_Irq (bit 12) when FW writes 0x1000
+        // AXI CDMA W1C handling for IOC_Irq (bit 12), Dly_Irq (bit 13), Err_Irq (bit 14)
         uint32_t cur_sr = shm[c.sr_off];
-        if (cur_sr != last_sr[d] && (last_sr[d] & 0x1000u) && cur_sr == 0x1000u) {
-            cur_sr = (last_sr[d] & ~0x1000u) | 0x02u;
-            shm[c.sr_off] = cur_sr;
+        if (cur_sr != last_sr[d]) {
+            uint32_t w1c_mask = cur_sr & 0x7000u;
+            if ((last_sr[d] & w1c_mask) != 0 && (cur_sr & ~0x7000u) == 0) {
+                cur_sr = (last_sr[d] & ~w1c_mask) | 0x02u;
+                shm[c.sr_off] = cur_sr;
+            }
         }
         last_sr[d] = cur_sr;
 
@@ -837,8 +840,15 @@ static void process_simple_cdma(volatile uint32_t* shm, uint32_t* old_shm) {
             uint32_t cr = shm[c.cr_off];
             uint32_t sr = shm[c.sr_off];
 
-            if ((sa & 3u) != 0 || (da & 3u) != 0 || !is_valid_dma_range(sa, btt) || !is_valid_dma_range(da, btt)) {
-                uint32_t err_sr = (sr & 0xFFFF0000u) | 0x42u; // IDLE | DMADecErr
+            bool unaligned = ((sa & 3u) != 0 || (da & 3u) != 0);
+            bool bad_range = (!is_valid_dma_range(sa, btt) || !is_valid_dma_range(da, btt));
+            if (unaligned || bad_range) {
+                uint32_t err_bit = unaligned ? (1u << 4) : (1u << 6); // DMAIntErr (bit 4) vs DMADecErr (bit 6)
+                uint32_t err_sr = (sr & 0xFFFF0000u) | 0x02u | err_bit;
+                if (cr & (1u << 14)) {
+                    err_sr |= (1u << 14); // CDMASR_ERR_IRQ
+                    notify_uio_irq(c.route_idx);
+                }
                 shm[c.sr_off] = err_sr;
                 last_sr[d] = err_sr;
             } else {
@@ -846,7 +856,7 @@ static void process_simple_cdma(volatile uint32_t* shm, uint32_t* old_shm) {
                 const uint8_t* src_ptr = (const uint8_t*)shm + (sa - SHM_BASE_ADDR);
                 memmove(dst_ptr, src_ptr, btt);
 
-                uint32_t next_sr = (sr & ~0x40u) | 0x02u; // IDLE, clear DMADecErr
+                uint32_t next_sr = (sr & ~(0x70u)) | 0x02u; // IDLE, clear error bits (4..6)
                 if (cr & (1u << 12)) {
                     next_sr |= (1u << 12); // CDMASR_IOC_IRQ
                     notify_uio_irq(c.route_idx);
