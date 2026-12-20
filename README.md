@@ -639,9 +639,33 @@ python3 tests/ui_smoke/check_dashboard.py \
   --url http://localhost:8080 \
   --watch-frames-ms 1500 \
   --screenshot logs/ui_smoke.png
+
+# シナリオの既存 fbb_layout.json から期待ペイン・待機ファイル・禁止文言を自動導出して検証
+python3 tests/ui_smoke/check_dashboard.py \
+  --scenario tests/scenarios/P01_frdmIMX \
+  --url http://localhost:8080 \
+  --strict
 ```
 
-`check_dashboard.py` は、`Dashboard Render Exception`・`[DPPA Plugin Error]`・未処理 `pageerror`・`console.error` が 0 件であることを検証します（`--watch-frames-ms` 指定時は可視 `<canvas>` 内容の変化も確認）。
+`check_dashboard.py` は、`Dashboard Render Exception`・`[DPPA Plugin Error]`・未処理 `pageerror`・`console.error` が 0 件であることを検証します（`--watch-frames-ms` 指定時は可視 `<canvas>` 内容の変化も確認）。  
+`--scenario` 指定時は、シナリオ配下の `fbb_layout.json` から以下を自動導出して検証します（追加設定ファイルは不要）。
+- `● LIVE` 接続状態およびヘッダーのボード名表示（`Loading...` 残留禁止）
+- `fbb_layout.json` に定義された各タブの表示
+- `hdmiOutput` がアクティブな場合: `/tmp/hdmi_output.bmp` 生成待機、`NO HDMI SIGNAL` 禁止、および HDMI 画像要素の描画確認
+- `<canvas>` を持つペリフェラルペインがアクティブな場合: 対象 `/dev/shm/<shm_name>` の待機および非単色（描画済み）確認
+
+対話入力や追加待機が必要な例外シナリオに限り、該当シナリオの `README.md` 内に HTML コメント形式で最小差分を記述できます（GitHub 上では非表示）。
+```markdown
+<!-- fbb-ui-expect
+{
+  "uart_send": "2",
+  "uart_port": 3000,
+  "watch_frames_ms": 3000,
+  "expect_text": ["Enter choice"]
+}
+-->
+```
+また、`regression_test.py` 側からも `--ui-scenario <dir>` を併用して同じ検証を呼び出せます。
 
 ### 4. CI/CD 構築時の注意点
 - **環境セットアップ**: 依存インストール後に `python3 -m playwright install --with-deps chromium` を実行してください（`~/.cache/ms-playwright` をキャッシュすると実行時間を短縮できます）。

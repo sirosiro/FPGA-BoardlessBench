@@ -77,7 +77,7 @@ def is_port_open(host, port, timeout=0.5):
         return False
 
 
-def run_ui_smoke(ui_url, ui_strict=False):
+def run_ui_smoke(ui_url, ui_strict=False, ui_scenario=None):
     smoke_script = os.path.join("tests", "ui_smoke", "check_dashboard.py")
     if not os.path.exists(smoke_script):
         print(f"[UI Smoke] Error: {smoke_script} not found.")
@@ -117,6 +117,8 @@ def run_ui_smoke(ui_url, ui_strict=False):
         cmd = [sys.executable, smoke_script, "--url", ui_url]
         if ui_strict:
             cmd.append("--strict")
+        if ui_scenario:
+            cmd.extend(["--scenario", ui_scenario])
         print(f"\n[UI Smoke] >>> Running: {' '.join(cmd)} <<<")
         proc = subprocess.run(cmd)
         return proc.returncode == 0
@@ -161,10 +163,15 @@ def main():
         default="http://localhost:8080",
         help="Dashboard URL for UI smoke test (default: http://localhost:8080)",
     )
+    parser.add_argument(
+        "--ui-scenario",
+        default=None,
+        help="Optional scenario directory passed as --scenario to check_dashboard.py",
+    )
     args = parser.parse_args()
 
     if args.ui_only:
-        ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict)
+        ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict, ui_scenario=args.ui_scenario)
         sys.exit(0 if ok else 1)
 
     scenarios_dir = "tests/scenarios"
@@ -346,7 +353,7 @@ def main():
 
     ui_failed = False
     if args.ui:
-        ui_ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict)
+        ui_ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict, ui_scenario=args.ui_scenario)
         print(f"  {'[UI Smoke] Dashboard check':<40}: {'PASSED/SKIPPED' if ui_ok else 'FAILED'}")
         if not ui_ok:
             ui_failed = True

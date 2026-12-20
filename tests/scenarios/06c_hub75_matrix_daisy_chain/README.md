@@ -52,3 +52,12 @@ hub75_daisy_chain: matrix@e0005000 {
 ```bash
 ./start_lab.sh tests/scenarios/06c_hub75_matrix_daisy_chain/
 ```
+
+<!-- fbb-ui-expect
+{
+  "uart_send": "2",
+  "uart_port": 3000,
+  "watch_frames_ms": 3000,
+  "expect_text": ["Enter choice"]
+}
+-->
