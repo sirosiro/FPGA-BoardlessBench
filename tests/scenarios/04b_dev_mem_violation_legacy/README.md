@@ -93,3 +93,28 @@ CMAKE_ARGS="-DFBB_ENABLE_ASAN=ON" ./start_lab.sh tests/scenarios/04b_dev_mem_vio
 ```bash
 ./tests/run_tests.sh --clean --cleanall
 ```
+
+<!-- fbb-ui-expect
+{
+  "cases": [
+    {
+      "name": "guard_page_modal",
+      "uart_send": "1\n",
+      "uart_port": 3000,
+      "uart_delay_ms": 1500,
+      "wait_files_after_uart": ["/tmp/fbb_memory_violation"],
+      "expect_text": ["Out-Of-Bounds Memory Access Detected"]
+    },
+    {
+      "name": "asan_heap_overflow",
+      "env": {
+        "CMAKE_ARGS": "-DFBB_ENABLE_ASAN=ON"
+      },
+      "uart_send": "2\n",
+      "uart_port": 3000,
+      "uart_delay_ms": 2000,
+      "expect_text": ["AddressSanitizer", "heap-buffer-overflow"]
+    }
+  ]
+}
+-->

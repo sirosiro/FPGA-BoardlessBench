@@ -134,6 +134,115 @@ def run_ui_smoke(ui_url, ui_strict=False, ui_scenario=None):
                     pass
 
 
+def run_ui_lab(target_dirs, ui_url="http://localhost:8080", ui_strict=False):
+    """
+    Opt-in interactive lab UI verification runner.
+    Starts start_lab.sh per scenario (and per README fbb-ui-expect case, if defined),
+    runs tests/ui_smoke/check_dashboard.py --scenario <dir> [--case <name>], and cleans up.
+    """
+    smoke_dir = os.path.join("tests", "ui_smoke")
+    smoke_script = os.path.join(smoke_dir, "check_dashboard.py")
+    if not os.path.exists(smoke_script):
+        print(f"[UI Lab] Error: {smoke_script} not found.")
+        return False
+
+    if smoke_dir not in sys.path:
+        sys.path.insert(0, smoke_dir)
+    import check_dashboard as cd
+
+    parsed = urlparse(ui_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    all_ok = True
+    for s_dir in target_dirs:
+        try:
+            cases = cd.list_readme_cases(s_dir)
+        except Exception as exc:
+            print(f"[UI Lab] FAIL: {s_dir} (invalid fbb-ui-expect: {exc})")
+            all_ok = False
+            continue
+        if not cases:
+            cases = [{"name": "default"}]
+
+        for case in cases:
+            cname = case.get("name", "default")
+            case_env = os.environ.copy()
+            for ek, ev in (case.get("env") or {}).items():
+                case_env[ek] = ev
+
+            print(f"\n[UI Lab] >>> Starting lab for {s_dir} (case: {cname}) <<<")
+            os.makedirs("logs", exist_ok=True)
+            for log_name in ("controller.log", "dashboard.log", "sim.log"):
+                lp = os.path.join("logs", log_name)
+                if os.path.exists(lp):
+                    os.remove(lp)
+
+            lab_log_path = os.path.join("logs", f"ui_lab_{os.path.basename(os.path.normpath(s_dir))}_{cname}.log")
+            start_ts = time.time()
+            lab_proc = None
+            with open(lab_log_path, "w") as lf:
+                lab_proc = subprocess.Popen(
+                    ["./start_lab.sh", s_dir],
+                    stdin=subprocess.DEVNULL,
+                    stdout=lf,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    env=case_env,
+                )
+            try:
+                ctrl_log = os.path.join("logs", "controller.log")
+                ready = False
+                deadline = time.monotonic() + 120.0
+                while time.monotonic() < deadline:
+                    if lab_proc.poll() is not None:
+                        print(f"[UI Lab] start_lab.sh exited early (rc={lab_proc.returncode}). Log: {lab_log_path}")
+                        break
+                    if is_port_open(host, port) and os.path.exists(ctrl_log):
+                        try:
+                            if os.path.getmtime(ctrl_log) >= start_ts:
+                                if "Backend is ready." in open(ctrl_log, errors="replace").read():
+                                    ready = True
+                                    break
+                        except OSError:
+                            pass
+                    time.sleep(0.4)
+
+                if not ready:
+                    print(f"[UI Lab] FAIL: {s_dir} ({cname}) did not become ready. Log: {lab_log_path}")
+                    all_ok = False
+                    continue
+
+                cmd = [sys.executable, smoke_script, "--url", ui_url, "--scenario", s_dir]
+                if cname != "default" or any(c.get("name") != "default" for c in cases):
+                    cmd.extend(["--case", cname])
+                if ui_strict:
+                    cmd.append("--strict")
+                print(f"[UI Lab] >>> Running: {' '.join(cmd)} <<<")
+                chk = subprocess.run(cmd)
+                if chk.returncode != 0:
+                    print(f"[UI Lab] FAIL: {s_dir} ({cname}) check_dashboard rc={chk.returncode}. Log: {lab_log_path}")
+                    all_ok = False
+                else:
+                    print(f"[UI Lab] PASS: {s_dir} ({cname})")
+            finally:
+                if lab_proc is not None and lab_proc.poll() is None:
+                    try:
+                        os.killpg(os.getpgid(lab_proc.pid), signal.SIGTERM)
+                        lab_proc.wait(timeout=5)
+                    except Exception:
+                        try:
+                            os.killpg(os.getpgid(lab_proc.pid), signal.SIGKILL)
+                        except Exception:
+                            pass
+                for _ in range(30):
+                    if not is_port_open(host, port):
+                        break
+                    time.sleep(0.1)
+
+    return all_ok
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="F-BB Regression Test Harness (with optional Playwright UI smoke check)"
@@ -168,10 +277,28 @@ def main():
         default=None,
         help="Optional scenario directory passed as --scenario to check_dashboard.py",
     )
+    parser.add_argument(
+        "--ui-lab",
+        action="store_true",
+        help="Opt-in: start start_lab.sh per scenario and run check_dashboard.py --scenario (including README fbb-ui-expect cases)",
+    )
     args = parser.parse_args()
 
     if args.ui_only:
-        ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict, ui_scenario=args.ui_scenario)
+        if args.ui_lab:
+            lab_targets = []
+            if args.ui_scenario:
+                lab_targets.append(args.ui_scenario)
+            else:
+                for name in args.scenarios:
+                    cand = os.path.join("tests", "scenarios", name)
+                    lab_targets.append(cand if os.path.isdir(cand) else name)
+            if not lab_targets:
+                print("[UI Lab] Error: specify scenario name(s) or --ui-scenario <dir> with --ui-lab --ui-only.")
+                sys.exit(1)
+            ok = run_ui_lab(lab_targets, ui_url=args.ui_url, ui_strict=args.ui_strict)
+        else:
+            ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict, ui_scenario=args.ui_scenario)
         sys.exit(0 if ok else 1)
 
     scenarios_dir = "tests/scenarios"
@@ -352,7 +479,13 @@ def main():
     print("=" * 60)
 
     ui_failed = False
-    if args.ui:
+    if args.ui_lab:
+        lab_targets = [args.ui_scenario] if args.ui_scenario else [os.path.join(scenarios_dir, s) for s in scenarios]
+        lab_ok = run_ui_lab(lab_targets, ui_url=args.ui_url, ui_strict=args.ui_strict)
+        print(f"  {'[UI Lab] Interactive lab UI check':<40}: {'PASSED/SKIPPED' if lab_ok else 'FAILED'}")
+        if not lab_ok:
+            ui_failed = True
+    elif args.ui:
         ui_ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict, ui_scenario=args.ui_scenario)
         print(f"  {'[UI Smoke] Dashboard check':<40}: {'PASSED/SKIPPED' if ui_ok else 'FAILED'}")
         if not ui_ok:

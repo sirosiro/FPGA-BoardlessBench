@@ -665,7 +665,12 @@ python3 tests/ui_smoke/check_dashboard.py \
 }
 -->
 ```
-また、`regression_test.py` 側からも `--ui-scenario <dir>` を併用して同じ検証を呼び出せます。
+また、`regression_test.py` 側からも `--ui-scenario <dir>` を併用して同じ検証を呼び出せます。  
+さらに、通常回帰の速度を維持したまま対話モード・ビルドオプション別ケース（例: `04b` のガードページ警告モーダルと ASan 検出画面）を検証したい場合は、オプトインの `--ui-lab` を使用できます（`README.md` の `<!-- fbb-ui-expect {"cases": [...]} -->` を自動実行します）。
+```bash
+# 対象シナリオのみ start_lab.sh を自動起動・検証・停止（全ケース実行）
+python3 tests/regression_test.py --ui-lab --ui-only --ui-strict 04b_dev_mem_violation_legacy
+```
 
 ### 4. CI/CD 構築時の注意点
 - **環境セットアップ**: 依存インストール後に `python3 -m playwright install --with-deps chromium` を実行してください（`~/.cache/ms-playwright` をキャッシュすると実行時間を短縮できます）。

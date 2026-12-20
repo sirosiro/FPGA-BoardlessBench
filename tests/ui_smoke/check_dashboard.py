@@ -24,6 +24,7 @@ SAFE_SHM_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 README_EXPECT_RE = re.compile(r"<!--\s*fbb-ui-expect\s*(\{.*?\})\s*-->", re.DOTALL)
 ALLOWED_DIRECTIVE_KEYS = {
     "wait_files",
+    "wait_files_after_uart",
     "expect_text",
     "forbid_text",
     "expect_tabs",
@@ -35,7 +36,10 @@ ALLOWED_DIRECTIVE_KEYS = {
     "settle_ms",
     "require_non_blank_canvas",
     "require_live",
+    "cases",
 }
+ALLOWED_CASE_KEYS = (ALLOWED_DIRECTIVE_KEYS - {"cases"}) | {"name", "env"}
+ALLOWED_ENV_KEYS = {"CMAKE_ARGS", "FBB_ENABLE_ASAN", "VFPGA_INTERACTIVE"}
 CANVAS_CONTROL_KEYWORDS = ("canvas", "matrix", "oled")
 ALLOWED_WAIT_PREFIXES = ("/tmp/", "/dev/shm/")
 
@@ -99,6 +103,7 @@ def derive_expectations_from_layout(layout_data: dict) -> dict:
     """
     expect: dict = {
         "wait_files": [],
+        "wait_files_after_uart": [],
         "expect_text": [],
         "forbid_text": ["○ DISCONNECTED"],
         "expect_tabs": [],
@@ -166,9 +171,50 @@ def derive_expectations_from_layout(layout_data: dict) -> dict:
     return expect
 
 
+def _validate_directive_fields(data: dict, readme_path: str, allowed_keys: set[str]) -> dict:
+    unknown = sorted(set(data.keys()) - allowed_keys)
+    if unknown:
+        raise ValueError(
+            f"Unknown key(s) in {readme_path} fbb-ui-expect block: {', '.join(unknown)}"
+        )
+
+    for wkey in ("wait_files", "wait_files_after_uart"):
+        if wkey in data:
+            if not isinstance(data[wkey], list):
+                raise ValueError(f"fbb-ui-expect '{wkey}' must be a list of paths")
+            data[wkey] = [validate_wait_file(p) for p in data[wkey]]
+
+    for key in ("expect_text", "forbid_text", "expect_tabs"):
+        if key in data and not isinstance(data[key], list):
+            raise ValueError(f"fbb-ui-expect '{key}' must be a list")
+
+    if "uart_host" in data and data["uart_host"] not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError(
+            f"Rejected non-local uart_host in fbb-ui-expect: {data['uart_host']!r}"
+        )
+    if "uart_port" in data:
+        port = data["uart_port"]
+        if not isinstance(port, int) or not (1 <= port <= 65535):
+            raise ValueError(f"Invalid uart_port in fbb-ui-expect: {port!r}")
+
+    if "env" in data:
+        env_map = data["env"]
+        if not isinstance(env_map, dict):
+            raise ValueError("fbb-ui-expect 'env' must be a JSON object")
+        for ek, ev in env_map.items():
+            if ek not in ALLOWED_ENV_KEYS:
+                raise ValueError(
+                    f"Rejected disallowed env key in fbb-ui-expect: {ek!r} (allowed: {sorted(ALLOWED_ENV_KEYS)})"
+                )
+            if not isinstance(ev, str):
+                raise ValueError(f"fbb-ui-expect env value for {ek!r} must be a string")
+    return data
+
+
 def parse_readme_ui_expect(scenario_dir: str) -> dict:
     """
     Plan C: parse optional <!-- fbb-ui-expect {...} --> directive embedded in README.md.
+    Supports either a single directive object or {"cases": [{...}, ...]}.
     """
     readme_path = os.path.join(scenario_dir, "README.md")
     if not os.path.isfile(readme_path):
@@ -186,33 +232,39 @@ def parse_readme_ui_expect(scenario_dir: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"fbb-ui-expect block in {readme_path} must be a JSON object")
 
-    unknown = sorted(set(data.keys()) - ALLOWED_DIRECTIVE_KEYS)
-    if unknown:
-        raise ValueError(
-            f"Unknown key(s) in {readme_path} fbb-ui-expect block: {', '.join(unknown)}"
-        )
-
-    if "wait_files" in data:
-        if not isinstance(data["wait_files"], list):
-            raise ValueError("fbb-ui-expect 'wait_files' must be a list of paths")
-        data["wait_files"] = [validate_wait_file(p) for p in data["wait_files"]]
-
-    for key in ("expect_text", "forbid_text", "expect_tabs"):
-        if key in data and not isinstance(data[key], list):
-            raise ValueError(f"fbb-ui-expect '{key}' must be a list")
-
-    if "uart_host" in data and data["uart_host"] not in ("127.0.0.1", "localhost", "::1"):
-        raise ValueError(
-            f"Rejected non-local uart_host in fbb-ui-expect: {data['uart_host']!r}"
-        )
-    if "uart_port" in data:
-        port = data["uart_port"]
-        if not isinstance(port, int) or not (1 <= port <= 65535):
-            raise ValueError(f"Invalid uart_port in fbb-ui-expect: {port!r}")
+    _validate_directive_fields(data, readme_path, ALLOWED_DIRECTIVE_KEYS)
+    if "cases" in data:
+        cases = data["cases"]
+        if not isinstance(cases, list) or not cases:
+            raise ValueError("fbb-ui-expect 'cases' must be a non-empty list")
+        seen_names: set[str] = set()
+        for idx, case in enumerate(cases):
+            if not isinstance(case, dict):
+                raise ValueError(f"fbb-ui-expect cases[{idx}] must be a JSON object")
+            _validate_directive_fields(case, readme_path, ALLOWED_CASE_KEYS)
+            cname = case.get("name") or f"case_{idx + 1}"
+            if not isinstance(cname, str) or not cname.strip():
+                raise ValueError(f"fbb-ui-expect cases[{idx}] 'name' must be a non-empty string")
+            if cname in seen_names:
+                raise ValueError(f"Duplicate case name in fbb-ui-expect: {cname!r}")
+            seen_names.add(cname)
+            case["name"] = cname
     return data
 
 
-def load_scenario_expectations(scenario_dir: str) -> tuple[dict, bool, bool]:
+def list_readme_cases(scenario_dir: str) -> list[dict]:
+    """Return normalized list of README fbb-ui-expect case dicts (empty if none)."""
+    directive = parse_readme_ui_expect(scenario_dir)
+    if not directive:
+        return []
+    if "cases" in directive:
+        return list(directive["cases"])
+    single = dict(directive)
+    single.setdefault("name", "default")
+    return [single]
+
+
+def load_scenario_expectations(scenario_dir: str, case_name: str | None = None) -> tuple[dict, bool, bool]:
     """Return (expectations, has_layout, has_readme_directive)."""
     layout_path = os.path.join(scenario_dir, "fbb_layout.json")
     has_layout = False
@@ -224,6 +276,7 @@ def load_scenario_expectations(scenario_dir: str) -> tuple[dict, bool, bool]:
     else:
         expect = {
             "wait_files": [],
+            "wait_files_after_uart": [],
             "expect_text": [],
             "forbid_text": ["○ DISCONNECTED"],
             "expect_tabs": [],
@@ -241,20 +294,42 @@ def load_scenario_expectations(scenario_dir: str) -> tuple[dict, bool, bool]:
     directive = parse_readme_ui_expect(scenario_dir)
     has_directive = bool(directive)
     if directive:
-        if "wait_files" in directive:
+        selected = directive
+        if "cases" in directive:
+            cases = directive["cases"]
+            if case_name:
+                matches = [c for c in cases if c.get("name") == case_name]
+                if not matches:
+                    available = ", ".join(c.get("name", "") for c in cases)
+                    raise ValueError(
+                        f"Case {case_name!r} not found in {scenario_dir}/README.md (available: {available})"
+                    )
+                selected = matches[0]
+            else:
+                selected = cases[0]
+        elif case_name and case_name != "default":
+            raise ValueError(
+                f"Case {case_name!r} requested, but {scenario_dir}/README.md defines a single directive"
+            )
+
+        if "wait_files" in selected:
             expect["wait_files"] = list(
-                dict.fromkeys(expect["wait_files"] + directive["wait_files"])
+                dict.fromkeys(expect["wait_files"] + selected["wait_files"])
             )
-        if "expect_text" in directive:
+        if "wait_files_after_uart" in selected:
+            expect["wait_files_after_uart"] = list(
+                dict.fromkeys(expect["wait_files_after_uart"] + selected["wait_files_after_uart"])
+            )
+        if "expect_text" in selected:
             expect["expect_text"] = list(
-                dict.fromkeys(expect["expect_text"] + [str(s) for s in directive["expect_text"]])
+                dict.fromkeys(expect["expect_text"] + [str(s) for s in selected["expect_text"]])
             )
-        if "forbid_text" in directive:
+        if "forbid_text" in selected:
             expect["forbid_text"] = list(
-                dict.fromkeys(expect["forbid_text"] + [str(s) for s in directive["forbid_text"]])
+                dict.fromkeys(expect["forbid_text"] + [str(s) for s in selected["forbid_text"]])
             )
-        if "expect_tabs" in directive:
-            for t in directive["expect_tabs"]:
+        if "expect_tabs" in selected:
+            for t in selected["expect_tabs"]:
                 expect["expect_tabs"].append({"id": str(t), "component": "", "title": str(t)})
         for key in (
             "uart_send",
@@ -266,8 +341,8 @@ def load_scenario_expectations(scenario_dir: str) -> tuple[dict, bool, bool]:
             "require_non_blank_canvas",
             "require_live",
         ):
-            if key in directive:
-                expect[key] = directive[key]
+            if key in selected:
+                expect[key] = selected[key]
 
     return expect, has_layout, has_directive
 
@@ -425,6 +500,11 @@ def main() -> int:
         help="Optional scenario directory path to auto-derive checks from fbb_layout.json (Plan A) and README.md <!-- fbb-ui-expect {...} --> (Plan C)",
     )
     parser.add_argument(
+        "--case",
+        default=None,
+        help="Optional named case to select when README.md <!-- fbb-ui-expect --> defines 'cases'",
+    )
+    parser.add_argument(
         "--timeout",
         type=float,
         default=15.0,
@@ -466,13 +546,14 @@ def main() -> int:
             print(f"[UI Smoke] ERROR: Scenario directory not found: {args.scenario}", file=sys.stderr)
             return 1
         try:
-            expect, has_layout, has_directive = load_scenario_expectations(args.scenario)
+            expect, has_layout, has_directive = load_scenario_expectations(args.scenario, case_name=args.case)
         except Exception as exc:
             print(f"[UI Smoke] ERROR: Failed to load scenario expectations: {exc}", file=sys.stderr)
             return 1
+        case_suffix = f", case={args.case}" if args.case else ""
         print(
             f"[UI Smoke] Scenario '{args.scenario}' "
-            f"(layout={'yes' if has_layout else 'no'}, readme_expect={'yes' if has_directive else 'no'})"
+            f"(layout={'yes' if has_layout else 'no'}, readme_expect={'yes' if has_directive else 'no'}{case_suffix})"
         )
 
     try:
@@ -557,6 +638,15 @@ def main() -> int:
                     page.wait_for_timeout(int(expect.get("uart_delay_ms", 300)))
                 except Exception as exc:
                     failures.append(str(exc))
+
+            if expect and expect.get("wait_files_after_uart"):
+                print(
+                    f"[UI Smoke] Waiting for post-UART file(s): {', '.join(expect['wait_files_after_uart'])}"
+                )
+                missing_post = wait_for_files(expect["wait_files_after_uart"], args.wait_timeout)
+                if missing_post:
+                    for mf in missing_post:
+                        failures.append(f"Timed out waiting for post-UART file: {mf}")
 
             # If HDMI image is expected, give browser briefly to decode incoming WebSocket frame
             if expect and expect.get("check_hdmi_img"):
