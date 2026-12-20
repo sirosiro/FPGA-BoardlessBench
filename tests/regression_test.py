@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
+"""
+@file tests/regression_test.py
+@intent:responsibility
+    全テストシナリオを自動検出してビルド・実行検証を行う回帰テストランナー。
+    任意の --ui 指定時は、オプショナルな Playwright UI スモークテスト
+    （tests/ui_smoke/check_dashboard.py）を連携実行する（未導入環境では自動スキップ）。
+"""
+import argparse
 import os
+import socket
 import subprocess
 import sys
 import signal
 import time
+from urllib.parse import urlparse
 
 def probe_host_environment():
     """
@@ -59,12 +69,109 @@ def probe_host_environment():
     a_to = int(os.environ.get("FBB_TEST_TIMEOUT", default_app_timeout))
     return b_to, a_to, env_desc
 
+def is_port_open(host, port, timeout=0.5):
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def run_ui_smoke(ui_url, ui_strict=False):
+    smoke_script = os.path.join("tests", "ui_smoke", "check_dashboard.py")
+    if not os.path.exists(smoke_script):
+        print(f"[UI Smoke] Error: {smoke_script} not found.")
+        return False
+
+    parsed = urlparse(ui_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    server_proc = None
+    started_server = False
+    try:
+        if host in ("localhost", "127.0.0.1", "::1") and not is_port_open(host, port):
+            print(f"\n[UI Smoke] Starting temporary dashboard/server.js for {ui_url} ...")
+            os.makedirs("logs", exist_ok=True)
+            log_fh = open(os.path.join("logs", "dashboard_ui_smoke.log"), "w")
+            try:
+                server_proc = subprocess.Popen(
+                    ["node", os.path.join("dashboard", "server.js")],
+                    stdout=log_fh,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            finally:
+                log_fh.close()
+            started_server = True
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline and not is_port_open(host, port):
+                if server_proc.poll() is not None:
+                    print(f"[UI Smoke] Temporary dashboard/server.js exited early (rc={server_proc.returncode}).")
+                    return False
+                time.sleep(0.2)
+            if not is_port_open(host, port):
+                print(f"[UI Smoke] Timed out waiting for {ui_url}.")
+                return False
+
+        cmd = [sys.executable, smoke_script, "--url", ui_url]
+        if ui_strict:
+            cmd.append("--strict")
+        print(f"\n[UI Smoke] >>> Running: {' '.join(cmd)} <<<")
+        proc = subprocess.run(cmd)
+        return proc.returncode == 0
+    finally:
+        if started_server and server_proc is not None and server_proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(server_proc.pid), signal.SIGTERM)
+                server_proc.wait(timeout=3)
+            except Exception:
+                try:
+                    os.killpg(os.getpgid(server_proc.pid), signal.SIGKILL)
+                except Exception:
+                    pass
+
+
 def main():
+    parser = argparse.ArgumentParser(
+        description="F-BB Regression Test Harness (with optional Playwright UI smoke check)"
+    )
+    parser.add_argument(
+        "scenarios",
+        nargs="*",
+        help="Optional scenario directory names to test (defaults to all scenarios)",
+    )
+    parser.add_argument(
+        "--ui",
+        action="store_true",
+        help="Run optional Playwright dashboard UI smoke test after scenario tests (auto-skips if not installed)",
+    )
+    parser.add_argument(
+        "--ui-only",
+        action="store_true",
+        help="Run only the optional Playwright dashboard UI smoke test",
+    )
+    parser.add_argument(
+        "--ui-strict",
+        action="store_true",
+        help="Fail instead of skipping when Playwright/Chromium is unavailable (for CI/CD)",
+    )
+    parser.add_argument(
+        "--ui-url",
+        default="http://localhost:8080",
+        help="Dashboard URL for UI smoke test (default: http://localhost:8080)",
+    )
+    args = parser.parse_args()
+
+    if args.ui_only:
+        ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict)
+        sys.exit(0 if ok else 1)
+
     scenarios_dir = "tests/scenarios"
     if not os.path.exists(scenarios_dir):
         print(f"Error: {scenarios_dir} does not exist.")
         sys.exit(1)
-        
+
     scenarios = []
     for item in sorted(os.listdir(scenarios_dir)):
         path = os.path.join(scenarios_dir, item)
@@ -74,9 +181,9 @@ def main():
             config_dts = os.path.join(path, "config.dts")
             if os.path.exists(run_sh) and (os.path.exists(config_gtr) or os.path.exists(config_dts)):
                 scenarios.append(item)
-                
-    if len(sys.argv) > 1:
-        targets = set(sys.argv[1:])
+
+    if args.scenarios:
+        targets = set(args.scenarios)
         scenarios = [s for s in scenarios if s in targets]
 
     build_timeout, app_timeout, env_desc = probe_host_environment()
@@ -236,8 +343,15 @@ def main():
     print("-" * 60)
     print(f"Total: {len(results)} | Passed: {passed_count} | Failed: {failed_count}")
     print("=" * 60)
-    
-    if failed_count > 0:
+
+    ui_failed = False
+    if args.ui:
+        ui_ok = run_ui_smoke(args.ui_url, ui_strict=args.ui_strict)
+        print(f"  {'[UI Smoke] Dashboard check':<40}: {'PASSED/SKIPPED' if ui_ok else 'FAILED'}")
+        if not ui_ok:
+            ui_failed = True
+
+    if failed_count > 0 or ui_failed:
         sys.exit(1)
     else:
         sys.exit(0)

@@ -595,6 +595,63 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 
 新しい機能をテストしたい場合は、`fbb new <scenario_name>`（または `tests/scenarios/` 内にディレクトリを作成）を実行し、`config.dts`、`config.gtr`、`CMakeLists.txt`、`run.sh`、`main.c`（必要に応じて `vfpga_top.v` / `rtl.f`）を配置してください。`fbb test` を実行すると全38シナリオ（`01`〜`23`, `P01`, `P02`, `S01`）が自動的に検出・実行されます（※`./tests/run_tests.sh` は `[0-9]*` シナリオを対象とします）。
 
+## 自動回帰テスト・GUI スモークテスト・CI/CD ガイド
+
+F-BB は、通常利用の軽量さ（`dashboard/` や `.devcontainer/Dockerfile` にブラウザ依存を含めない方針）を維持したまま、必要な開発者・CI/CD 環境でのみヘッドレス Chromium（Playwright）による GUI スモークテストを追加実行できます。
+
+### 1. 通常の回帰テスト（ブラウザ不要）
+```bash
+# 全シナリオ一括回帰テスト
+python3 tests/regression_test.py
+
+# 特定シナリオのみ実行
+python3 tests/regression_test.py 01_standard_uio 02d_oled_i2c
+
+# Python コード生成器・パーサー等の単体テスト
+python3 -m unittest discover -s scripts/tests -v
+
+# F-BB コアのプラグイン隔離検証
+./scripts/verify_plugin_isolation.sh
+```
+
+### 2. オプショナル GUI スモークテストの導入（初回 1 回のみ）
+Playwright は `tests/ui_smoke/requirements-ui.txt` に分離されており、未導入環境では自動スキップされます。また、Docker コンテナ内で一時的にヘッドレス実行するだけのため、**ホスト側（macOS 等）の Chrome から `fbb lab`（`http://localhost:8080`）を開く通常操作には一切影響しません。**
+
+```bash
+# Python パッケージと Chromium のインストール（任意・初回のみ）
+pip install -r tests/ui_smoke/requirements-ui.txt
+python3 -m playwright install chromium
+
+# Linux / CI サーバーで不足ライブラリも同時に入れる場合
+python3 -m playwright install --with-deps chromium
+```
+
+### 3. GUI スモークテストの実行方法
+```bash
+# 回帰テスト後にダッシュボード描画チェックも実施（未導入時は自動スキップ）
+python3 tests/regression_test.py --ui
+
+# 起動済みまたは一時起動したダッシュボードの描画確認のみ実施
+python3 tests/regression_test.py --ui-only
+
+# 単体スクリプトを直接実行（Canvas 更新監視・スクリーンショット保存付き）
+python3 tests/ui_smoke/check_dashboard.py \
+  --url http://localhost:8080 \
+  --watch-frames-ms 1500 \
+  --screenshot logs/ui_smoke.png
+```
+
+`check_dashboard.py` は、`Dashboard Render Exception`・`[DPPA Plugin Error]`・未処理 `pageerror`・`console.error` が 0 件であることを検証します（`--watch-frames-ms` 指定時は可視 `<canvas>` 内容の変化も確認）。
+
+### 4. CI/CD 構築時の注意点
+- **環境セットアップ**: 依存インストール後に `python3 -m playwright install --with-deps chromium` を実行してください（`~/.cache/ms-playwright` をキャッシュすると実行時間を短縮できます）。
+- **`--ui-strict` を必ず指定**: 既定では Playwright / Chromium 未導入時に自動スキップ（終了コード `0`）となるため、CI/CD で検証漏れを防ぐには `python3 tests/regression_test.py --ui --ui-strict` または `check_dashboard.py --strict`（未導入時に終了コード `2`）を使用してください。
+- **共有メモリ（`/dev/shm`）確保**: Docker 上で実行する場合は `--shm-size=512m` 等の十分な共有メモリを確保してください（`.devcontainer/devcontainer.json` は設定済み）。`check_dashboard.py` 側でも `--disable-dev-shm-usage` を付与しています。
+- **ARM64（`aarch64`）環境**: `google-chrome` ではなく Playwright 管理の `chromium` を使用してください。
+- **GPU なし環境での WebGL**: ソフトウェアレンダリング（SwiftShader）用フラグは `check_dashboard.py` に組み込み済みです。
+- **失敗時の切り分け**: `--screenshot` で保存した PNG や `logs/dashboard_ui_smoke.log` を CI アーティファクトとしてアップロードすると、表示崩れや初期化エラーの調査が容易になります。
+- **外部 ESM ペインの静的検証併用**: 動的ロードされる外部ペイン（`panes/*/index.js`）を変更した際は、`node --check` に加えて ESLint `no-undef` 検証を併用してください。
+
 ## F-BBにおけるデバイスツリー（config.dts）とGTR（config.gtr）の立ち位置と仕様
 
 ### Linux標準DTSの完全維持と仮想レジスタ定義GTRの分離
