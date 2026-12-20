@@ -59,6 +59,7 @@ static void set_stdin_nonblocking() {
     if (tcgetattr(STDIN_FILENO, &tt) == 0) {
         tt.c_lflag &= ~(ICANON | ECHO);
         tcsetattr(STDIN_FILENO, TCSANOW, &tt);
+        tcflush(STDIN_FILENO, TCIFLUSH);
     }
     int flags = fcntl(STDIN_FILENO, F_GETFL, 0);
     fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK);
@@ -157,8 +158,8 @@ int main() {
         dup2(uart_fd, STDERR_FILENO);
     }
 
-    print_help_menu();
     set_stdin_nonblocking();
+    print_help_menu();
 
     uint32_t prev_gpio = 0;
     if (gpio_regs && gpio_regs != MAP_FAILED) {
