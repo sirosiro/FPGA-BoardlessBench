@@ -4,7 +4,7 @@
 
 **Software-only FPGA Firmware Testing & System Co-Simulation / 物理ボード不要のFPGA×組み込みFW協調開発・テスト環境**
 
-FPGA-BoardlessBench (F-BB)は、FPGAを搭載した実機や評価ボードが無い環境でも、FPGA上に実装された周辺回路（IPデバイス）を操作する**ファームウェア（C/C++、Linux UIO/ドライバ、RTOS、制御アプリ）を先行開発・自動テストするためのソフトウェア完結型テスト環境**（Software-only FPGA testing environment）です。Linuxのシステムコールをインターセプトし、エミュレートしたFPGAのデバイスへリダイレクトすることで、あたかも物理的なFPGAを操作しているかのような開発体験ができます。標準プロダクション・リファレンスアーキテクチャとして Zynq 7000 / UltraScale+ (AXI CDMA, XPS GPIO, RemoteProc AMP 等) をフルサポートしており、DTS駆動の汎用32/64bit SoCエミュレーション環境として100%実機透過なファームウェアテストを提供します。
+FPGA-BoardlessBench (F-BB)は、FPGAを搭載した実機や評価ボードが無い環境でも、FPGA上に実装された周辺回路（IPデバイス）を操作する**ファームウェア（C/C++、Linux UIO/ドライバ、RTOS、制御アプリ）を先行開発・自動テストするためのソフトウェア完結型テスト環境**（Software-only FPGA testing environment）です。Linuxのシステムコールをインターセプトし、エミュレートしたFPGAのデバイスへリダイレクトすることで、あたかも物理的なFPGAを操作しているかのような開発体験ができます。リファレンス構成として Zynq 7000 / UltraScale+ の主要機能（AXI CDMA Simple-Mode、XPS GPIO、RemoteProc AMP 等）に対応しており、DTS 駆動の汎用 32/64bit SoC エミュレーション環境としてソースコード無改変でのファームウェアテストを支援します。
 
 もし上記の紹介文を読んで、**「SystemVerilogのUVMもRenodeも知らず、AXIバスの複雑さを無視したハリボテ（おもちゃ）だ」** と直感した方は、正しい見解の持ち主です。[こちら](https://github.com/search?q=%22awesome-opensource-hardware%22%20OR%20%22awesome-fpga%22&type=repositories)へどうぞ。
 
@@ -21,6 +21,12 @@ F-BBは、FPGA開発のすべてを代替する万能ツールではありませ
   「配線遅延でクロック制約（Slack）が守れず、熱や電圧変動で実機だけ落ちる」といったVivado/QuartusのXDC制約や配置配線・STAの世界は、F-BBのスコープ外です。  
   **結論:** Vivadoでタイミングクロージャを達成したいハードウェア専業の物理設計者には筋違いであり、完全に無力です。
 
+#### 検証対象とスコープ外（保証範囲の目安）
+| 区分 | 内容 |
+| :--- | :--- |
+| **再現・検証対象** | ソースコード無改変の MMIO / UIO / I2C / SPI / UART / SocketCAN 主要 API / AXI CDMA Simple-Mode（IRQ・W1C 含む）/ RemoteProc AMP / シード値再現型カオス障害注入 / 論理レベルの RTL 動作 |
+| **対象外（実機検証が必要）** | キャッシュコヒーレンシ、CPU メモリ順序（ARM/RISC-V の弱順序）、実時間のバス競合・割り込み遅延、AXI フルプロトコル検証、XDC 制約・配置配線・STA・アナログ電気特性 |
+
 #### F-BBが「唯一無二の特効薬」になる領域（システム結合・論理・生きた信号の流れ）
 一方で、多くの初心者が **「Lチカをやってみたがそれで何？と的を射ない」「複雑な回路になると迷宮に迷い込む」** 等、挫折する根本原因は、実機ボードの退屈で閉じた世界で回路を書かされるからです。F-BBはここを劇的に救います。
 
@@ -31,12 +37,12 @@ F-BBは、FPGA開発のすべてを代替する万能ツールではありませ
 - **重いEDAツール不要の超高速波形検証**  
   重いVivadoを起動することなく、C++ネイティブコンパイルによる超高速シミュレーション、GTKWave（VCD出力）、およびWebダッシュボードにより、信号の立ち上がりやFSMの遷移を一瞬で可視化できます。  
 - **実機ボード完成前のファームウェア先行開発（FW/ドライバ開発）**  
-  実機の到着やハードウェア完成を待つことなく、PC1台でDTS定義と仮想ロジックを相手に、Linux UIOドライバ、RTOSタスク、ハードウェア制御ロジックを100%先行開発・自動テストできます。
+  実機の到着やハードウェア完成を待つことなく、PC1台でDTS定義と仮想ロジックを相手に、Linux UIOドライバ、RTOSタスク、ハードウェア制御ロジックを先行開発・自動テストできます。
 
 ---
 
 **企業・技術研修での活用提案（F-BBのCore Value）**  
-評価ボード・オシロスコープ・JTAG機器なしで、実機Linux/RTOS/FPGA協調設計の製品レベル開発技術を修得できる **[組み込み・FPGA技術研修ソリューション提案書](./docs/architecture/AddInfo_Technical_Training_Proposal.md)** を公開しています。
+評価ボード・オシロスコープ・JTAG機器なしで、実機Linux/RTOS/FPGA協調設計の実務水準の開発技術を修得できる **[組み込み・FPGA技術研修ソリューション提案書](./docs/architecture/AddInfo_Technical_Training_Proposal.md)** を公開しています。
 
 **初学者向けステップアップ学習ロードマップ**  
 「まずはレジスタを動かしてみる」から「周辺機器通信」「高速DMA」「マルチコア・RTOS」まで、全38本のテストシナリオを通して無理なく段階的に学べる **[ステップアップ学習プラン](./docs/architecture/AddInfo_Learning_Roadmap.md)** を用意しています。
@@ -68,7 +74,7 @@ FPGA開発において、実機検証（Physical Board）やベンダー純正�
 | **初期コスト** | 数万〜数十万円 / 台 (台数制限) | $0 (無料ライセンス) | $0〜数十万 (Editionによる) | **$0 (完全OSS)** |
 | **環境構築時間** | 配線・OS書き込み (数日) | **3〜5日** (100GB+ DL, OS厳格要件, 32GB RAM推奨) | 巨大IDE構築 (数日〜1週間) | **数分 (Docker / Git clone)** |
 | **PL回路の追従性** | 配置配線・ビットストリーム生成 (数十分) | **✕ 追従不可** (PSのみ。C言語スタブ作成が必要) | △ 追従可能だが環境維持が極めて難解 | **◎ 完全自動・即時追従 (Verilator直接C++化)** |
-| **コード実機透過性** | 100% (実機そのもの) | **✕ 不可** (`#ifdef QEMU` 等のダミー偽装コードが必須) | 100% (シミュレータ経由) | **100% 完全透過 (同一ソース)** |
+| **コード実機透過性** | 100% (実機そのもの) | **✕ 不可** (`#ifdef QEMU` 等のダミー偽装コードが必須) | 100% (シミュレータ経由) | **ソースコード透過 (同一ソース / 物理層は対象外)** |
 | **シミュレーション速度**| 実時間 (最速) | 高速 (PSのみのエミュレーション) | 極めて低速 (実時間の数万分の一) | **高速 (C++ネイティブコンパイル実行)** |
 | **ハードウェア観測性**| オシロ/ロジアナ必須 (ピン制限) | ✕ ソフトウェアログのみ (PL信号観測不可) | ◎ 波形観測可能 (ただし動作が重い) | **◎ 瞬時に全信号VCD波形出力 & Webダッシュボード** |
 | **CI/CD自動テスト** | 物理デバイス・治具が必要で困難 | △ PS単体のみ可能 (PL回路連動テストは不可) | ✕ ライセンス・実行時間の壁で困難 | **◎ GitHub Actions 等で完全自動実行可能** |
@@ -85,7 +91,7 @@ FPGA開発において、実機検証（Physical Board）やベンダー純正�
 ### 2. 「不毛な待ち時間」を「考察の時間」へ
 
 実機で動かないとき、たとえ原因がソフトウェア（FW）側のバグであっても、「回路がどう応答しているか内部を覗くためだけ」にVivadoでロジックアナライザ（ILA）を回路に埋め込んで再合成（1回30分〜1時間以上）を繰り返す……という事態が頻繁に起きます。  
-F-BB はPC上で実機と同一のFWコードと回路を丸ごと結合テストでき、全内部信号が最初から可視化されているため、「バグ調査のためだけの余計な論理合成」をゼロにできます。浮いた時間を「なぜこの設計が必要なのか」「エッジケースで破綻しないか」という設計の深掘りに充てることができます。
+F-BB はPC上で実機と同一のFWコードと回路を丸ごと結合テストでき、全内部信号が最初から可視化されているため、「バグ調査のためだけの余計な論理合成」を大幅に削減できます。浮いた時間を「なぜこの設計が必要なのか」「エッジケースで破綻しないか」という設計の深掘りに充てることができます。
 
 ### 3. FWとFPGAの「責任境界線」の明確化
 
@@ -109,7 +115,7 @@ graph TD
     F --> G["7. 実機でのピンアサイン・タイミングデバッグ開始"]
 ```
 
-F-BB上で論理バグ（アドレス指定ミスや状態遷移エラー）を上流で100%排除した状態で実機検証へ臨むことで、実機デバッグの課題を「物理層（タイミング、ピンアサイン、ハンダ付けなど）」に完全特定し、試行錯誤と手戻りを最小化します。
+F-BB上で論理バグ（アドレス指定ミスや状態遷移エラー）を上流で可能な限り早期検出した状態で実機検証へ臨むことで、実機デバッグの課題を「物理層（タイミング、ピンアサイン、ハンダ付けなど）」に絞り込み、試行錯誤と手戻りを最小化します。
 
 ### アーキテクチャ境界：上流汎用基盤と下流ボード別プロジェクトの分離方針
 
@@ -143,7 +149,7 @@ Linuxカーネルにおける Device Tree (DTS) は、ハードウェアの接�
 
 ```mermaid
 graph TD
-    DTS["標準 Device Tree : config.dts\n(Linuxカーネル完全準拠 / 本番実機と100%共有)"]
+    DTS["標準 Device Tree : config.dts\n(標準 DT 構文準拠 / 独自契約は config.gtr へ分離)"]
     GTR["仮想レジスタ契約 : config.gtr\n(/include/ 'config.dts' + 仮想レジスタマッピング)"]
     SIM["F-BB シミュレータ / C-Shim / GDB"]
     PROD["本番 Linux カーネル / 実機ボード"]
@@ -212,20 +218,20 @@ my_timer: timer@40001000 {
 
 ---
 
-### 2. コード無改変でのホスト開発（実機との完全互換性）
+### 2. コード無改変でのホスト開発（ソースコード・レジスタアクセス互換性）
 
 ホストPC上で動作するFWアプリケーションは、実機上で動かすコードと **1行も書き換える必要がありません**。
 
 * **Aコア（Linux）アプリケーション**:
   [LD_PRELOAD](./docs/architecture/AddInfo_LD_PRELOAD.md) により、`/dev/mem` や UIO への `open`/`mmap`/`munmap`/`read`/`write`/`ioctl` や `poll`/`select`/`epoll`・`O_NONBLOCK` 待機、`/sys/class/uio/*` の動的検出、`/dev/gpiochip*`（`linux/gpio.h` v1/v2 同期 `ioctl`）、I2C/SPI 標準 `read`/`write`（`I2C_SLAVE` / 半二重 SPI）、シリアル通信（`tcsetattr`）、SDカード（`mount`/`umount`）を自動インターセプト。仮想FPGAレジスタやI2C、UART、SPI、CANバスへ透過的にルーティングします。型安全な状態管理機構（`FbbDeviceContext`）により、`dup*` 複製やOSのファイル記述子（FD）リサイクル時にも競合を起こさず自動クリーンアップします。
 * **Mコア（ベアメタル/RTOS）アプリケーション**:
-  起動時に `libfpgashim.so` のコンストラクタが介入し、[MAP_FIXED_NOREPLACE](./docs/architecture/AddInfo_MAP_FIXED_NOREPLACE.md) を使用して共有メモリを **実機と同一の物理アドレス（例: `0x40001000`）へ強制マッピング**。実機コードで多用されるポインタ直叩き（`*(volatile uint32_t*)(0x40001000) = value`）を、ホストPC上でセグフォを起こさず100%透過実行します（詳細は [RTOS/ベアメタルFWエミュレーション](./docs/architecture/AddInfo_RTOS.md) を参照）。
-* **100% の実機可搬性を担保するヘッダー分離設計 (Host-Environment-Independent Portability)**:
-  F-BB環境の構成ヘッダーは、シミュレーション内部パラメータを司る `vfpga_system_config.h` (F-BBインフラ用) と、論理デバイスパスを定義する `vfpga_device_config.h` (ファームウェア用) に完全に分離されています。さらに、ビルドマシンの絶対パスなどのホスト環境依存情報はすべてヘッダーから排除され、CMakeのコンパイル定義 `-DPROJECT_ROOT` として動的に注入されます。これにより、F-BB上で開発・デバッグしたファームウェアコードはホスト側の環境汚染から完全に隔離されており、ソースコードを一切変更せずそのまま実機（Yocto/PetaLinux等）のクロスコンパイラに投入し、実機バイナリとして透過的にビルド・動作させることができます。
+  起動時に `libfpgashim.so` のコンストラクタが介入し、[MAP_FIXED_NOREPLACE](./docs/architecture/AddInfo_MAP_FIXED_NOREPLACE.md) を使用して共有メモリを **実機と同じ数値のアドレス（例: `0x40001000`）へホスト仮想空間上で固定マッピング**。実機コードで多用されるポインタ直叩き（`*(volatile uint32_t*)(0x40001000) = value`）を、ホストPC上でセグフォを起こさず透過実行します（詳細は [RTOS/ベアメタルFWエミュレーション](./docs/architecture/AddInfo_RTOS.md) を参照）。
+* **高い実機可搬性を担保するヘッダー分離設計 (Host-Environment-Independent Portability)**:
+  F-BB環境の構成ヘッダーは、シミュレーション内部パラメータを司る `vfpga_system_config.h` (F-BBインフラ用) と、論理デバイスパスを定義する `vfpga_device_config.h` (ファームウェア用) に分離されています。さらに、ビルドマシンの絶対パスなどのホスト環境依存情報はすべてヘッダーから排除され、CMakeのコンパイル定義 `-DPROJECT_ROOT` として動的に注入されます。これにより、F-BB上で開発・デバッグしたファームウェアコードはホスト側の環境汚染から隔離されており、ソースコードを一切変更せずそのまま実機（Yocto/PetaLinux等）のクロスコンパイラに投入し、実機バイナリとして透過的にビルド・動作させることができます。
 
 > [!NOTE]
 > **【設計ノート：実機透過性と Transaction Logger トラッキングの仕様について】**  
-> 生のポインタ直叩き（`volatile uint32_t*`）は「実機透過性100%」を最優先し、シミュレータ専用関数を介さずオーバーヘッドゼロでそのまま透過実行されます。一方、Webダッシュボードの **Transaction Logger**（Transaction & Violation Inspector）ペインでミリ秒単位のアクセス履歴追跡および Read-Only レジスタへの不正書き込み等のアサーション警告（`[PROTOCOL_VIOLATION]`）を行いたい場合は、C-Shim トラッカー関数（`fbb_write_reg` / `fbb_read_reg`）または HAL API を介してアクセスします。開発者は用途に応じて「完全実機透過コード」と「デバッグアクセス解析コード」を自由に選択・併用可能です。
+> 生のポインタ直叩き（`volatile uint32_t*`）は「ソースコード透過性」を最優先し、シミュレータ専用関数を介さずオーバーヘッドゼロでそのまま透過実行されます。一方、Webダッシュボードの **Transaction Logger**（Transaction & Violation Inspector）ペインでミリ秒単位のアクセス履歴追跡および Read-Only レジスタへの不正書き込み等のアサーション警告（`[PROTOCOL_VIOLATION]`）を行いたい場合は、C-Shim トラッカー関数（`fbb_write_reg` / `fbb_read_reg`）または HAL API を介してアクセスします。開発者は用途に応じて「実機向けソースコード」と「デバッグアクセス解析コード」を自由に選択・併用可能です。
 
 ### 3. 異言語・異環境マルチコア（AMP）の机上協調デバッグ
 
@@ -570,7 +576,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 | [19_acore_sd](tests/scenarios/19_acore_sd/) | Aコア（Linux環境）アプリケーションにおける仮想SDカードマウント・読み書き検証 | システムコールフックエミュレーション, `mount`/`umount` フック, 対話型UARTメニュー, 512MB仮想容量, Text/HEXプレビューア |
 | [20_dma_cdma](tests/scenarios/20_dma_cdma/) | Zynq AXI CDMA IP (`xlnx,axi-cdma-1.00.a`) による Simple モード自動 DMA 転送・完了 IRQ 通知および境界チェックの検証 | AXI CDMA, 自動転送 (`BTT`), 完了 IRQ, アライメント判定 (`DMADecErr`), アンダーラン, オーバーラン |
 | [20b_mcore_cdma](tests/scenarios/20b_mcore_cdma/) | AMP Mコア (Cortex-M / ベアメタル) による AXI CDMA オフロード制御 & リアルタイム DMA エミュレーションの検証 | AMP, Mコアベアメタル, AXI CDMA オフロード, ゼロコピー DRAM 共有, `remoteproc` 連携 |
-| [21_can_socketcan_ecu](tests/scenarios/21_can_socketcan_ecu/) | Linux SocketCAN (`AF_CAN`) API の完全透過エミュレーション、車載 ECU テレメトリ配信、および OBD-II 診断プロトコル (PID 0D / 0C) 応答検証 | SocketCAN, 車載 ECU ゲートウェイ, OBD-II / UDS 診断, `0x7DF`/`0x7E8`, CAN Bus Analyzer ペイン |
+| [21_can_socketcan_ecu](tests/scenarios/21_can_socketcan_ecu/) | Linux SocketCAN (`AF_CAN`) 主要 API の透過エミュレーション、車載 ECU テレメトリ配信、および OBD-II 診断プロトコル (PID 0D / 0C) 応答検証 | SocketCAN, 車載 ECU ゲートウェイ, OBD-II / UDS 診断, `0x7DF`/`0x7E8`, CAN Bus Analyzer ペイン |
 | [22_ros2_control_minimal](tests/scenarios/22_ros2_control_minimal/) | ロボット制御フレームワーク `ros2_control` の UIO ハードウェア境界および決定論的 1kHz リアルタイム制御ループ（ジッター計測、差動二輪対称閉ループ、E-STOP 即時遮断、プロトコル違反検知、32-bit ラップアラウンド耐性）のゼロインストール検証 | ros2_control, `SystemInterface`, UIO MMIO, 1kHz タイマ割込待機, 双輪エンコーダ, ハードウェア E-STOP, プロトコル・アサーション |
 | [23_amp_mcore_sfs](tests/scenarios/23_amp_mcore_sfs/) | Mコア側で協調型スケジューラ SFS 全 5 コンポーネント（SFS / FRCC / FIFO / Matrix / Ring Buffer）を RTL ハードウェアタイマー割り込み（`mcore_irq_out` → `SIGUSR1`）駆動で実行し、Aコア UART 対話コンソールおよび Time-Travel 波形と連動させる検証 | SFS, FRCC, FIFO, Matrix SM, Ring Buffer, RTL ハードウェアタイマー IRQ, AMP 共有メモリ, UART 対話コンソール |
 
@@ -685,7 +691,7 @@ python3 tests/regression_test.py --ui-lab --ui-only --ui-strict 04b_dev_mem_viol
 
 ### Linux標準DTSの完全維持と仮想レジスタ定義GTRの分離
 F-BBでは、ハードウェアトポロジーを定義する `config.dts` と、仮想ハードウェア・シミュレータ設定を定義する `config.gtr` を明確に二層分離（ADR #015）しています。
-- **`config.dts` は本物の Linux カーネル標準に 100% 準拠**: 独自拡張プロパティを一切含まず、実機（Yocto / PetaLinux / Vivado）へ無改造でそのまま投入・共有できます。
+- **`config.dts` は標準 Device Tree 構文に準拠**: 独自拡張プロパティを含まず（仮想レジスタ契約は `config.gtr` へ分離）、実機（Yocto / PetaLinux / Vivado）向け DTS との共有・差分管理が容易です。
 - **`config.gtr` でシミュレータに必要な仮想レジスタ契約を定義**: `/include/ "config.dts"` およびノード参照構文（`&label { registers = ...; };`）を用いて、DTS と同一の文法（Overlay セマンティクス）のままレジスタマップ仕様を結合します。
 - 独自DTSをやめてGTRを採用したアーキテクチャ上の必然性や、SystemRDL等の既存業界標準規格とのドメイン比較・トレードオフの詳細については、**[なぜ F-BB は GTR を採用したのか (AddInfo_WhyGTR.md)](./docs/architecture/AddInfo_WhyGTR.md)** を参照してください。
 
@@ -925,7 +931,7 @@ export default function CustomMonitorPane() {
 
 #### ③ 動作確認
 ブラウザでダッシュボード（`http://localhost:8080`）を開いてリロードするだけで、「+ Add Pane」メニューの `Add-ons & Robotics` カテゴリに `Custom Monitor Pane` が自動出現します。
-※ Dockview のマルチ画面ポップアウト（`createPortal`）や別モニタへの子ウィンドウ切り離しも 100% 自動でサポートされます。
+※ Dockview のマルチ画面ポップアウト（`createPortal`）や別モニタへの子ウィンドウ切り離しも自動でサポートされます。
 
 ---
 
@@ -1037,7 +1043,7 @@ F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プ
 - **[アーキテクチャ・マニフェスト](ARCHITECTURE_MANIFEST.md)**: プロジェクトの設計原則、主要な決定事項（ADR）、および構造的トレードオフ・非対象スコープ（Wall-clock time拘束、ARMメモリバリア規約、カーネル空間の除外等）の公式記録。
 - **[なぜ Zynq をリファレンスアーキテクチャに選んだのか](./docs/architecture/AddInfo_WhyZynq.md)**: 認知的アンカーとしての Zynq 選定理由と、NXP 等の他社 SoC・オリジナル仮想 SoC への汎用性解説。
 - **[なぜ F-BB は GTR を採用したのか](./docs/architecture/AddInfo_WhyGTR.md)**: 独自DTSの廃止理由、SystemRDL等の既存業界標準規格とのドメイン比較、およびDTS文法準拠による教育的純度・プロトタイピング速度のトレードオフ解説。
-- **[組み込み・FPGA技術研修ソリューション提案書](./docs/architecture/AddInfo_Technical_Training_Proposal.md)**: 実機基板なしで製品レベルの組み込みLinux・RTOS・FPGA協調設計技術を修得できる技術研修提案ソリューション。
+- **[組み込み・FPGA技術研修ソリューション提案書](./docs/architecture/AddInfo_Technical_Training_Proposal.md)**: 実機基板なしで実務水準の組み込みLinux・RTOS・FPGA協調設計技術を修得できる技術研修提案ソリューション。
 - **[F-BBにおけるGDBデバッグ活用ガイド](./docs/architecture/AddInfo_GDB.md)**: 物理JTAG機器なしでAコアLinux・MコアRTOS・VerilatorシミュレーションをGDB/VS Codeでデバッグする活用ガイド。
 
 ## ライセンス
