@@ -27,6 +27,14 @@ F-BBは、FPGA開発のすべてを代替する万能ツールではありませ
 | **再現・検証対象** | ソースコード無改変の MMIO / UIO / I2C / SPI / UART / SocketCAN 主要 API / AXI CDMA Simple-Mode（IRQ・W1C 含む）/ RemoteProc AMP / シード値再現型カオス障害注入 / 論理レベルの RTL 動作 |
 | **対象外（実機検証が必要）** | キャッシュコヒーレンシ、CPU メモリ順序（ARM/RISC-V の弱順序）、実時間のバス競合・割り込み遅延、AXI フルプロトコル検証、XDC 制約・配置配線・STA・アナログ電気特性 |
 
+#### 現在の実装成熟度（サマリ）
+| 領域 | 現状と補足 |
+| :--- | :--- |
+| **DTS / GTR 分離** | **実装済み**: 標準 DT 構文の `config.dts` と独自仮想レジスタ契約の `config.gtr` を分離し、`gen_vfpga.py` から C-Shim / RTL / Rust PAC を生成します。 |
+| **AXI CDMA** | **`20_dma_cdma`**: PG034 Simple-Mode の HW 自動転送・`DMAIntErr (bit 4)` / `DMADecErr (bit 6)` 区別・完了/エラー IRQ・W1C に対応（SG モードは対象外）。**`20b_mcore_cdma`**: FW 側 `memcpy` を用いる簡易モデル。 |
+| **回帰テスト / UI 検証 / 隔離** | **実装済み**: `tests/regression_test.py`（バッチ回帰・`--ui`・`--ui-lab`）、`tests/ui_smoke/check_dashboard.py`（`fbb_layout.json` 自動導出＋`README.md` 埋め込み `<!-- fbb-ui-expect -->`）、`scripts/verify_plugin_isolation.sh`（プラグイン隔離リンター）。 |
+| **実機比較エビデンス** | **今後の課題**: 現在はホスト上の論理・回帰検証が中心で、同一 FW を実機ボードと F-BB で比較した継続的ベンチマーク／ログ比較データは未整備です。 |
+
 #### F-BBが「唯一無二の特効薬」になる領域（システム結合・論理・生きた信号の流れ）
 一方で、多くの初心者が **「Lチカをやってみたがそれで何？と的を射ない」「複雑な回路になると迷宮に迷い込む」** 等、挫折する根本原因は、実機ボードの退屈で閉じた世界で回路を書かされるからです。F-BBはここを劇的に救います。
 
@@ -574,8 +582,8 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 | [17_amp_mcore_Rust_embassy](tests/scenarios/17_amp_mcore_Rust_embassy/) | Rust を用いた Embassy 非同期駆動型OSエミュレーションと RTL タイマーポーリングの検証 | Embassy, Rust, `async/await`, RTLタイマー |
 | [18_amp_mcore_Rust_rtic](tests/scenarios/18_amp_mcore_Rust_rtic/) | Rust を用いた RTIC リアルタイム割り込み駆動タスクディスパッチの検証（対称設計） | RTIC, Rust, 仮想割り込み (SIGUSR1), 対称設計 |
 | [19_acore_sd](tests/scenarios/19_acore_sd/) | Aコア（Linux環境）アプリケーションにおける仮想SDカードマウント・読み書き検証 | システムコールフックエミュレーション, `mount`/`umount` フック, 対話型UARTメニュー, 512MB仮想容量, Text/HEXプレビューア |
-| [20_dma_cdma](tests/scenarios/20_dma_cdma/) | Zynq AXI CDMA IP (`xlnx,axi-cdma-1.00.a`) による Simple モード自動 DMA 転送・完了 IRQ 通知および境界チェックの検証 | AXI CDMA, 自動転送 (`BTT`), 完了 IRQ, アライメント判定 (`DMADecErr`), アンダーラン, オーバーラン |
-| [20b_mcore_cdma](tests/scenarios/20b_mcore_cdma/) | AMP Mコア (Cortex-M / ベアメタル) による AXI CDMA オフロード制御 & リアルタイム DMA エミュレーションの検証 | AMP, Mコアベアメタル, AXI CDMA オフロード, ゼロコピー DRAM 共有, `remoteproc` 連携 |
+| [20_dma_cdma](tests/scenarios/20_dma_cdma/) | Xilinx AXI CDMA IP (`xlnx,axi-cdma-1.00.a`, PG034 Simple-Mode) による HW 自動転送・エラー検知・完了 IRQ・W1C クリアの検証（FW `memcpy` 不使用） | AXI CDMA, Simple-Mode, 自動転送 (`BTT`), 完了 IRQ/W1C, `DMADecErr`/`DMAIntErr`, 部分転送 |
+| [20b_mcore_cdma](tests/scenarios/20b_mcore_cdma/) | AMP Mコア (Cortex-M / ベアメタル) から AXI CDMA レジスタ構成を扱う簡易モデル（FW 側 `memcpy` 使用）と `remoteproc` 連携の検証 | AMP, Mコアベアメタル, AXI CDMA 簡易モデル, ゼロコピー DRAM 共有, `remoteproc` 連携 |
 | [21_can_socketcan_ecu](tests/scenarios/21_can_socketcan_ecu/) | Linux SocketCAN (`AF_CAN`) 主要 API の透過エミュレーション、車載 ECU テレメトリ配信、および OBD-II 診断プロトコル (PID 0D / 0C) 応答検証 | SocketCAN, 車載 ECU ゲートウェイ, OBD-II / UDS 診断, `0x7DF`/`0x7E8`, CAN Bus Analyzer ペイン |
 | [22_ros2_control_minimal](tests/scenarios/22_ros2_control_minimal/) | ロボット制御フレームワーク `ros2_control` の UIO ハードウェア境界および決定論的 1kHz リアルタイム制御ループ（ジッター計測、差動二輪対称閉ループ、E-STOP 即時遮断、プロトコル違反検知、32-bit ラップアラウンド耐性）のゼロインストール検証 | ros2_control, `SystemInterface`, UIO MMIO, 1kHz タイマ割込待機, 双輪エンコーダ, ハードウェア E-STOP, プロトコル・アサーション |
 | [23_amp_mcore_sfs](tests/scenarios/23_amp_mcore_sfs/) | Mコア側で協調型スケジューラ SFS 全 5 コンポーネント（SFS / FRCC / FIFO / Matrix / Ring Buffer）を RTL ハードウェアタイマー割り込み（`mcore_irq_out` → `SIGUSR1`）駆動で実行し、Aコア UART 対話コンソールおよび Time-Travel 波形と連動させる検証 | SFS, FRCC, FIFO, Matrix SM, Ring Buffer, RTL ハードウェアタイマー IRQ, AMP 共有メモリ, UART 対話コンソール |
