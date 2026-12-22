@@ -5,7 +5,11 @@
 そこで登場するのが **「DMA（Direct Memory Access: 直接メモリアクセス）」** です。
 CPUが「ここからここまでコピーしておいて！」と専用のハードウェア（DMAコントローラ）に頼むだけで、CPUは別の仕事をしている間にハードウェアがメモリ間コピーを完了してくれます。
 
-このシナリオでは、Zynq等のSoCで標準的に使われる **「Xilinx AXI CDMA（PG034 Simple-Mode）」** のレジスタ制御・エラー検知・完了割り込み（IRQ）を体験します。
+このシナリオでは、Zynq AXI CDMA（PG034 Simple-Mode）のレジスタプログラミングモデルを再現した **C++ 機能エミュレーション**（`process_simple_cdma()` / `memmove()` ベース）を通じて、FW からの DMA 制御・メモリ転送・エラー検知・UIO 割り込み処理をボードレスで検証します。
+
+> [!NOTE]
+> **検証範囲（Level 1 と Level 2 の区別）**  
+> 本シナリオは **FW 統合・機能検証（Level 1）** を対象としています。転送本体は Verilator の Verilog AXI4 RTL 回路ではなく C++ シミュレータ側の `process_simple_cdma()` で実装されているため、AXI4 バースト、`VALID`/`READY` ハンドシェイク、バックプレッシャー、サイクル単位のバス競合等の **RTL・バスプロトコル検証（Level 2）** は対象外です。
 
 ![FPGA-BoardlessBench (F-BB) AXI CDMA Dashboard](assets/dashboard.gif)
 
@@ -73,16 +77,18 @@ flowchart LR
 - **Test 1**: Normal AXI CDMA Hardware Transfer (`1024 B`, `CDMASR: 0x00000002`) → `[PASS]`
 - **Test 2**: Decode Error (Unmapped SA `0xDEADC000` → `DMADecErr` bit 6, `CDMASR: 0x00000042`) → `[PASS]`
 - **Test 3**: Partial Transfer (`256 B` into `1024 B` buffer, residual data preserved) → `[PASS]`
-- **Test 4**: Alignment Error (Unaligned SA `0x40000003` → `DMAIntErr` bit 4, `CDMASR: 0x00000012`) → `[PASS]`
-- **Test 5**: Hardware Auto-DMA (`BTT=512` + Completion IRQ via `/dev/uio0` + `CDMASR.IOC_Irq` W1C clear) → `[PASS]`
+- **Test 4**: Alignment Error (Unaligned SA `0x40000003` / DA `0x40003002` → `DMAIntErr` bit 4, `CDMASR: 0x00000012`) → `[PASS]`
+- **Test 5**: Functional Auto-DMA (`BTT=512` + Completion IRQ via `/dev/uio0` + `CDMASR.IOC_Irq` W1C clear) → `[PASS]`
+- **Test 6**: Decode Error Interrupt (`Err_IrqEn` + unmapped SA → `DMADecErr | Err_Irq` + `/dev/uio0` IRQ + W1C clear) → `[PASS]`
 
 > **Webダッシュボードで対話モード（GPIOトリガー）を使ってみよう！**  
-> `./start_lab.sh tests/scenarios/20_dma_cdma/` を実行すると、ブラウザ（http://localhost:8080）の **GPIO / Pin Array**（`gpio0`）の Pin 0〜4 を HIGH に切り替えることで **Test 1〜5 すべて** を個別にトリガーできます：
-> - **Pin 0 (HIGH)**: Test 1 - 正常ハードウェア転送 (`1024 B`)
+> `./start_lab.sh tests/scenarios/20_dma_cdma/` を実行すると、ブラウザ（http://localhost:8080）の **GPIO / Pin Array**（`gpio0`）の Pin 0〜5 を HIGH に切り替えることで **Test 1〜6 すべて** を個別にトリガーできます：
+> - **Pin 0 (HIGH)**: Test 1 - 正常機能エミュレーション転送 (`1024 B`)
 > - **Pin 1 (HIGH)**: Test 2 - デコードエラー (`SA=0xDEADC000` → `DMADecErr`)
 > - **Pin 2 (HIGH)**: Test 3 - 部分転送 (`256 B` 転送・残領域保持)
-> - **Pin 3 (HIGH)**: Test 4 - アライメントエラー (`SA=0x40000003` → `DMAIntErr`)
-> - **Pin 4 (HIGH)**: Test 5 - ハードウェア転送＋完了 IRQ・W1C クリア (`512 B`)
+> - **Pin 3 (HIGH)**: Test 4 - アライメントエラー (`SA/DA` 非アライメント → `DMAIntErr`)
+> - **Pin 4 (HIGH)**: Test 5 - 機能エミュレーション転送＋完了 IRQ・W1C クリア (`512 B`)
+> - **Pin 5 (HIGH)**: Test 6 - デコードエラー＋`Err_Irq`・W1C クリア
 
 *(補足: 実機 Linux ユーザー空間でキャッシュ付きメモリと DMA を行う場合は、本サンプルの `O_SYNC` による非キャッシュマッピングのほか、カーネルの DMA API や `dma-buf` 等の正式なキャッシュ同期機構を使用してください。)*
 

@@ -65,13 +65,16 @@ static int cdma_soft_reset(volatile uint32_t *cdma) {
  *                   FW 側では memcpy も CDMASR のステータス直書きも行わない。
  */
 static uint32_t cdma_kick_and_poll(volatile uint32_t *cdma, uint32_t sa, uint32_t da, uint32_t btt, uint32_t cr_flags) {
-    cdma_soft_reset(cdma);
+    if (cdma_soft_reset(cdma) != 0) {
+        fprintf(stderr, "[REPORT] FAIL: CDMA soft reset timed out\r\n");
+        return 0xFFFFFFFFu;
+    }
     cdma[CDMA_CR_OFFSET / 4] = cr_flags;
     cdma[CDMA_SA_OFFSET / 4] = sa;
     cdma[CDMA_DA_OFFSET / 4] = da;
-    cdma[CDMA_BTT_OFFSET / 4] = btt; /* Trigger HW DMA */
+    cdma[CDMA_BTT_OFFSET / 4] = btt; /* Trigger C++ functional DMA model */
 
-    /* Wait for HW simulator loop to observe BTT and update CDMASR / buffers */
+    /* Wait for simulator loop to observe BTT and update CDMASR / buffers */
     for (int i = 0; i < 50; i++) {
         usleep(2000);
         uint32_t sr = cdma[CDMA_SR_OFFSET / 4];
@@ -91,11 +94,12 @@ static void print_help_menu(void) {
     printf(" [F-BB AXI CDMA Interactive Lab Mode (PG034 Simple-Mode)]\r\n");
     printf("======================================================================\r\n");
     printf(" Test Triggers (Toggle GPIO Pins on Dashboard GpioPanel):\r\n");
-    printf("   - Pin 0 (HIGH): Test 1 - Normal HW DMA Transfer (1024 B)\r\n");
+    printf("   - Pin 0 (HIGH): Test 1 - Normal Functional DMA Transfer (1024 B)\r\n");
     printf("   - Pin 1 (HIGH): Test 2 - Decode Error (Unmapped SA -> DMADecErr)\r\n");
     printf("   - Pin 2 (HIGH): Test 3 - Partial Transfer (256 B into 1024 B Buffer)\r\n");
-    printf("   - Pin 3 (HIGH): Test 4 - Alignment Error (Unaligned SA -> DMAIntErr)\r\n");
-    printf("   - Pin 4 (HIGH): Test 5 - HW DMA + Completion IRQ & W1C (512 B)\r\n");
+    printf("   - Pin 3 (HIGH): Test 4 - Alignment Error (SA/DA Unaligned -> DMAIntErr)\r\n");
+    printf("   - Pin 4 (HIGH): Test 5 - Functional DMA + Completion IRQ & W1C (512 B)\r\n");
+    printf("   - Pin 5 (HIGH): Test 6 - Decode Error + Err_Irq & W1C\r\n");
     printf("======================================================================\r\n\r\n");
     fflush(stdout);
 }
@@ -113,7 +117,7 @@ static int test_normal_transfer(volatile uint32_t *cdma, uint32_t *src_mem, uint
     uint32_t da = cdma[CDMA_DA_OFFSET / 4];
     uint32_t btt = cdma[CDMA_BTT_OFFSET / 4];
 
-    int pass = (sr & CDMASR_IDLE) && !(sr & CDMASR_ERR_MASK) && (memcmp(src_mem, dst_mem, 1024) == 0);
+    int pass = (sr != 0xFFFFFFFFu) && (sr & CDMASR_IDLE) && !(sr & CDMASR_ERR_MASK) && (memcmp(src_mem, dst_mem, 1024) == 0);
 
     printf("----------------------------------------------------------------------\r\n");
     printf("[REPORT] Test 1: Normal AXI CDMA Hardware Transfer (1024 B)\r\n");
@@ -144,7 +148,7 @@ static int test_decode_error(volatile uint32_t *cdma, uint32_t *dst_mem) {
     uint32_t da = cdma[CDMA_DA_OFFSET / 4];
     uint32_t btt = cdma[CDMA_BTT_OFFSET / 4];
 
-    int pass = ((sr & CDMASR_DMADEC_ERR) != 0) && (dst_mem[0] == 0x11223344u);
+    int pass = (sr != 0xFFFFFFFFu) && ((sr & CDMASR_DMADEC_ERR) != 0) && (dst_mem[0] == 0x11223344u);
 
     printf("----------------------------------------------------------------------\r\n");
     printf("[REPORT] Test 2: Decode Error (Unmapped SA 0x%08X -> DMADecErr)\r\n", UNMAPPED_MEM_ADDR);
@@ -177,7 +181,7 @@ static int test_partial_transfer(volatile uint32_t *cdma, uint32_t *src_mem, uin
     uint32_t da = cdma[CDMA_DA_OFFSET / 4];
     uint32_t btt = cdma[CDMA_BTT_OFFSET / 4];
 
-    int pass = (sr & CDMASR_IDLE) && !(sr & CDMASR_ERR_MASK) &&
+    int pass = (sr != 0xFFFFFFFFu) && (sr & CDMASR_IDLE) && !(sr & CDMASR_ERR_MASK) &&
                (dst_mem[0] == 0xAA55AA55u) && (dst_mem[63] == 0xAA55AA55u) &&
                (dst_mem[64] == 0xCCCCCCCCu) && (dst_mem[128] == 0xCCCCCCCCu);
 
@@ -200,30 +204,24 @@ static int test_partial_transfer(volatile uint32_t *cdma, uint32_t *src_mem, uin
     return pass ? 0 : -1;
 }
 
-/* Test 4: Unaligned Source Address (PG034 DMAIntErr, bit 4) */
+/* Test 4: Unaligned Source & Destination Addresses (PG034 DMAIntErr, bit 4) */
 static int test_alignment_error(volatile uint32_t *cdma, uint32_t *dst_mem) {
     dst_mem[0] = 0x55667788u;
 
-    uint32_t sr = cdma_kick_and_poll(cdma, SRC_MEM_ADDR + 3u, DST_MEM_ADDR, 256, 0);
-    uint32_t cr = cdma[CDMA_CR_OFFSET / 4];
-    uint32_t sa = cdma[CDMA_SA_OFFSET / 4];
-    uint32_t da = cdma[CDMA_DA_OFFSET / 4];
-    uint32_t btt = cdma[CDMA_BTT_OFFSET / 4];
+    uint32_t sr_sa = cdma_kick_and_poll(cdma, SRC_MEM_ADDR + 3u, DST_MEM_ADDR, 256, 0);
+    int sa_ok = (sr_sa != 0xFFFFFFFFu) && ((sr_sa & CDMASR_DMAINT_ERR) != 0) && (dst_mem[0] == 0x55667788u);
 
-    int pass = ((sr & CDMASR_DMAINT_ERR) != 0) && (dst_mem[0] == 0x55667788u);
+    uint32_t sr_da = cdma_kick_and_poll(cdma, SRC_MEM_ADDR, DST_MEM_ADDR + 2u, 256, 0);
+    int da_ok = (sr_da != 0xFFFFFFFFu) && ((sr_da & CDMASR_DMAINT_ERR) != 0) && (dst_mem[0] == 0x55667788u);
+
+    int pass = sa_ok && da_ok;
 
     printf("----------------------------------------------------------------------\r\n");
-    printf("[REPORT] Test 4: Alignment Error (Unaligned SA 0x%08X -> DMAIntErr)\r\n", SRC_MEM_ADDR + 3u);
+    printf("[REPORT] Test 4: Alignment Error (Unaligned SA/DA -> DMAIntErr)\r\n");
     printf("----------------------------------------------------------------------\r\n");
     printf("  Result:        [%s]\r\n", pass ? "PASS" : "FAIL");
-    printf("  Registers:\r\n");
-    printf("    CDMACR:      0x%08X\r\n", cr);
-    printf("    CDMASR:      0x%08X (DMAIntErr - Bit 4 SET)\r\n", sr);
-    printf("    SA:          0x%08X (Unaligned)\r\n", sa);
-    printf("    DA:          0x%08X\r\n", da);
-    printf("    BTT:         0x%08X (%u bytes)\r\n", btt, btt);
-    printf("  Memory Map Inspection:\r\n");
-    printf("    DST[0]:      0x%08X (Transfer Rejected, Memory Untouched)\r\n", dst_mem[0]);
+    printf("  CDMASR (SA+3): 0x%08X | CDMASR (DA+2): 0x%08X (DMAIntErr - Bit 4 SET)\r\n", sr_sa, sr_da);
+    printf("  DST[0]:        0x%08X (Transfer Rejected, Memory Untouched)\r\n", dst_mem[0]);
     printf("----------------------------------------------------------------------\r\n\r\n");
     fflush(stdout);
 
@@ -250,7 +248,11 @@ static int test_hw_cdma_auto_transfer_and_irq(volatile uint32_t *cdma, uint32_t 
     }
 
     /* Soft reset, enable IOC_IrqEn (bit 12), set SA/DA, and kick transfer via BTT=512 */
-    cdma_soft_reset(cdma);
+    if (cdma_soft_reset(cdma) != 0) {
+        fprintf(stderr, "[REPORT] FAIL: CDMA soft reset timed out in Test 5\r\n");
+        close(uio_fd);
+        return -1;
+    }
     cdma[CDMA_CR_OFFSET / 4] = CDMACR_IOC_IRQ_EN;
     cdma[CDMA_SA_OFFSET / 4] = SRC_MEM_ADDR;
     cdma[CDMA_DA_OFFSET / 4] = DST_MEM_ADDR;
@@ -285,6 +287,60 @@ static int test_hw_cdma_auto_transfer_and_irq(volatile uint32_t *cdma, uint32_t 
 
     close(uio_fd);
     return (data_ok && sr_ok && w1c_ok) ? 0 : -1;
+}
+
+/* Test 6: Decode Error Interrupt (Err_IrqEn / DMADecErr / Err_Irq W1C) */
+static int test_error_irq_and_w1c(volatile uint32_t *cdma, uint32_t *dst_mem) {
+    int uio_fd = open("/dev/uio0", O_RDWR);
+    if (uio_fd < 0) {
+        perror("open /dev/uio0 failed");
+        return -1;
+    }
+    uint32_t unmask = 1;
+    if (write(uio_fd, &unmask, sizeof(unmask)) != sizeof(unmask)) {
+        perror("uio unmask failed");
+        close(uio_fd);
+        return -1;
+    }
+
+    dst_mem[0] = 0x99887766u;
+    if (cdma_soft_reset(cdma) != 0) {
+        fprintf(stderr, "[REPORT] FAIL: CDMA soft reset timed out in Test 6\r\n");
+        close(uio_fd);
+        return -1;
+    }
+    cdma[CDMA_CR_OFFSET / 4] = CDMACR_ERR_IRQ_EN;
+    cdma[CDMA_SA_OFFSET / 4] = UNMAPPED_MEM_ADDR;
+    cdma[CDMA_DA_OFFSET / 4] = DST_MEM_ADDR;
+    cdma[CDMA_BTT_OFFSET / 4] = 256;
+
+    struct pollfd pfd = { .fd = uio_fd, .events = POLLIN, .revents = 0 };
+    int pret = poll(&pfd, 1, 2000);
+    uint32_t irq_cnt = 0;
+    if (pret <= 0 || !(pfd.revents & POLLIN) || read(uio_fd, &irq_cnt, sizeof(irq_cnt)) != sizeof(irq_cnt)) {
+        fprintf(stderr, "[REPORT] FAIL: Hardware CDMA error IRQ timed out (pret=%d)\r\n", pret);
+        close(uio_fd);
+        return -1;
+    }
+
+    uint32_t sr = cdma[CDMA_SR_OFFSET / 4];
+    int sr_ok = (sr & CDMASR_DMADEC_ERR) && (sr & CDMASR_ERR_IRQ) && (dst_mem[0] == 0x99887766u);
+
+    cdma[CDMA_SR_OFFSET / 4] = CDMASR_ERR_IRQ;
+    usleep(5000);
+    uint32_t sr_cleared = cdma[CDMA_SR_OFFSET / 4];
+    int w1c_ok = ((sr_cleared & CDMASR_ERR_IRQ) == 0);
+
+    printf("----------------------------------------------------------------------\r\n");
+    printf("[REPORT] Test 6: Decode Error Interrupt (Err_IrqEn + Err_Irq W1C)\r\n");
+    printf("----------------------------------------------------------------------\r\n");
+    printf("  Result:        [%s]\r\n", (sr_ok && w1c_ok) ? "PASS" : "FAIL");
+    printf("  IRQ Count:     %u, SR(before W1C)=0x%08X, SR(after W1C)=0x%08X\r\n", irq_cnt, sr, sr_cleared);
+    printf("----------------------------------------------------------------------\r\n\r\n");
+    fflush(stdout);
+
+    close(uio_fd);
+    return (sr_ok && w1c_ok) ? 0 : -1;
 }
 
 int main(int argc, char **argv) {
@@ -349,6 +405,7 @@ int main(int argc, char **argv) {
         if (test_partial_transfer(cdma, src_mem, dst_mem) != 0) return 1;
         if (test_alignment_error(cdma, dst_mem) != 0) return 1;
         if (test_hw_cdma_auto_transfer_and_irq(cdma, src_mem, dst_mem) != 0) return 1;
+        if (test_error_irq_and_w1c(cdma, dst_mem) != 0) return 1;
         printf(">>> ALL SCENARIO 20 DMA TESTS PASSED SUCCESSFULLY! <<<\r\n");
         return 0;
     } else {
@@ -373,6 +430,8 @@ int main(int argc, char **argv) {
                     test_alignment_error(cdma, dst_mem);
                 } else if ((diff & 0x10) && (gpio_val & 0x10)) {
                     test_hw_cdma_auto_transfer_and_irq(cdma, src_mem, dst_mem);
+                } else if ((diff & 0x20) && (gpio_val & 0x20)) {
+                    test_error_irq_and_w1c(cdma, dst_mem);
                 }
             }
             usleep(100000); // 100ms polling
