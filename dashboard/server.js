@@ -1811,6 +1811,29 @@ io.on('connection', (socket) => {
 
 const lastShmBuffers = {};
 let peripheralShmInFlight = false;
+
+function getManifestControlShmFiles() {
+    const names = new Set();
+    const scanNode = (node) => {
+        if (!node || typeof node !== 'object') return;
+        const ctrls = node.ui_widget?.controls;
+        if (Array.isArray(ctrls)) {
+            for (const c of ctrls) {
+                const sf = c?.shm_file;
+                if (typeof sf === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(sf) && sf !== '.' && sf !== '..') {
+                    names.add(sf);
+                }
+            }
+        }
+        if (Array.isArray(node.i2c_slaves)) node.i2c_slaves.forEach(scanNode);
+        if (Array.isArray(node.spi_slaves)) node.spi_slaves.forEach(scanNode);
+    };
+    if (Array.isArray(manifest?.devices)) {
+        manifest.devices.forEach(scanNode);
+    }
+    return names;
+}
+
 async function updatePeripheralShm() {
     if (peripheralShmInFlight || io.engine.clientsCount === 0) return;
     peripheralShmInFlight = true;
@@ -1821,7 +1844,10 @@ async function updatePeripheralShm() {
         } catch (_) {
             return;
         }
-        const files = entries.filter(f => f.startsWith('fbb_') && !f.startsWith('fbb_can_ring'));
+        const extraShmFiles = getManifestControlShmFiles();
+        const files = entries.filter(f =>
+            (f.startsWith('fbb_') && !f.startsWith('fbb_can_ring')) || extraShmFiles.has(f)
+        );
         for (const file of files) {
             const filePath = path.join('/dev/shm', file);
             try {

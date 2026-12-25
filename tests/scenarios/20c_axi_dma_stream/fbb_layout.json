@@ -1,0 +1,208 @@
+{
+    "grid": {
+        "root": {
+            "type": "branch",
+            "data": [
+                {
+                    "type": "branch",
+                    "data": [
+                        {
+                            "type": "leaf",
+                            "data": {
+                                "views": [
+                                    "gpioPanel"
+                                ],
+                                "activeView": "gpioPanel",
+                                "id": "3"
+                            },
+                            "size": 228
+                        },
+                        {
+                            "type": "leaf",
+                            "data": {
+                                "views": [
+                                    "registerMonitor",
+                                    "dtsVisualizer"
+                                ],
+                                "activeView": "registerMonitor",
+                                "id": "2"
+                            },
+                            "size": 1101
+                        }
+                    ],
+                    "size": 412
+                },
+                {
+                    "type": "branch",
+                    "data": [
+                        {
+                            "type": "branch",
+                            "data": [
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "hdmiOutput"
+                                        ],
+                                        "activeView": "hdmiOutput",
+                                        "id": "5"
+                                    },
+                                    "size": 1417
+                                },
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "spiAdcPanel"
+                                        ],
+                                        "activeView": "spiAdcPanel",
+                                        "id": "7"
+                                    },
+                                    "size": 571
+                                }
+                            ],
+                            "size": 628
+                        },
+                        {
+                            "type": "branch",
+                            "data": [
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "registerTracer"
+                                        ],
+                                        "activeView": "registerTracer",
+                                        "id": "1"
+                                    },
+                                    "size": 994
+                                },
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "uartTerminal_uart0",
+                                            "chaosEngine"
+                                        ],
+                                        "activeView": "uartTerminal_uart0",
+                                        "id": "4"
+                                    },
+                                    "size": 994
+                                }
+                            ],
+                            "size": 701
+                        }
+                    ],
+                    "size": 1988
+                }
+            ],
+            "size": 1329
+        },
+        "width": 2400,
+        "height": 1329,
+        "orientation": "HORIZONTAL"
+    },
+    "panels": {
+        "gpioPanel": {
+            "id": "gpioPanel",
+            "contentComponent": "gpioPanel",
+            "params": {
+                "_componentName": "gpioPanel"
+            },
+            "title": "GPIO / Pin Array"
+        },
+        "registerMonitor": {
+            "id": "registerMonitor",
+            "contentComponent": "registerMonitor",
+            "params": {
+                "_componentName": "registerMonitor"
+            },
+            "title": "Registers"
+        },
+        "dtsVisualizer": {
+            "id": "dtsVisualizer",
+            "contentComponent": "dtsVisualizer",
+            "params": {
+                "_componentName": "dtsVisualizer"
+            },
+            "title": "DTS Visualizer & AI"
+        },
+        "hdmiOutput": {
+            "id": "hdmiOutput",
+            "contentComponent": "hdmiOutput",
+            "params": {
+                "_componentName": "hdmiOutput"
+            },
+            "title": "HDMI Output (Before / After)"
+        },
+        "spiAdcPanel": {
+            "id": "spiAdcPanel",
+            "contentComponent": "genericPeripheralPane",
+            "params": {
+                "pluginId": "microchip,mcp3208",
+                "_componentName": "genericPeripheralPane"
+            },
+            "title": "Microchip MCP3208 8-Ch SPI ADC (12-bit)"
+        },
+        "registerTracer": {
+            "id": "registerTracer",
+            "contentComponent": "registerTracer",
+            "params": {
+                "_componentName": "registerTracer"
+            },
+            "title": "Tracer"
+        },
+        "uartTerminal_uart0": {
+            "id": "uartTerminal_uart0",
+            "contentComponent": "uartTerminal",
+            "params": {
+                "deviceName": "uart0",
+                "_componentName": "uartTerminal"
+            },
+            "title": "UART: uart0"
+        },
+        "chaosEngine": {
+            "id": "chaosEngine",
+            "contentComponent": "chaosEngine",
+            "params": {
+                "_componentName": "chaosEngine"
+            },
+            "title": "Chaos & Fault Injection"
+        }
+    },
+    "activeGroup": "4",
+    "_fbb_pane_state": {
+        "tracer": {
+            "selectedGroup": "ALL",
+            "mode": "zero_center",
+            "timebaseSpan": "all"
+        },
+        "monitor": {
+            "expandedDevices": {},
+            "expandedGroups": {}
+        },
+        "hiddenTraceKeys": {},
+        "panes": {},
+        "chaos": {
+            "enabled": false,
+            "mode": "off",
+            "seed": "420542740346025",
+            "rate": 0.2,
+            "stall_min": 8,
+            "stall_max": 32,
+            "plant_sync_mode": "realtime",
+            "targets": {
+                "i2c": true,
+                "spi": true,
+                "uio": true,
+                "can": true,
+                "cdma": true,
+                "axi_stall": true,
+                "plant_bitflip": true
+            }
+        },
+        "hdmi": {
+            "fps": 20
+        }
+    }
+}

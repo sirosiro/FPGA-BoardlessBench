@@ -31,7 +31,7 @@ F-BBは、FPGA開発のすべてを代替する万能ツールではありませ
 | 領域 | 現状と補足 |
 | :--- | :--- |
 | **DTS / GTR 分離** | **実装済み**: 標準 DT 構文の `config.dts` と独自仮想レジスタ契約の `config.gtr` を分離し、`gen_vfpga.py` から C-Shim / RTL / Rust PAC を生成します。 |
-| **AXI CDMA** | **`20_dma_cdma`**: PG034 Simple-Mode のレジスタ制御を再現する C++ 機能エミュレーション（`process_simple_cdma()` / `memmove()` ベース。`DMAIntErr`/`DMADecErr` 区別・完了/エラー IRQ・W1C に対応。AXI4 RTL・SG モードは対象外）。**`20b_mcore_cdma`**: FW 側 `memcpy` を用いる簡易モデル。 |
+| **AXI DMA / CDMA** | **`20_dma_cdma`**: PG034 Simple-Mode のレジスタ制御を再現する C++ 機能エミュレーション（`process_simple_cdma()` / `memmove()` ベース。`DMAIntErr`/`DMADecErr` 区別・完了/エラー IRQ・W1C に対応。AXI4 RTL・SG モードは対象外）。**`20b_mcore_cdma`**: FW 側 `memcpy` を用いる簡易モデル。**`20c_axi_dma_stream`**: PG021 AXI DMA Simple-Mode 機能モデルと Verilator 上の AXI4-Stream RTL（RGB・回転・歪み補正・台形補正・シャープネス・モザイク、周期的バックプレッシャー付き）を接続した画像検証。 |
 | **回帰テスト / UI 検証 / 隔離** | **実装済み**: `tests/regression_test.py`（バッチ回帰・`--ui`・`--ui-lab`）、`tests/ui_smoke/check_dashboard.py`（`fbb_layout.json` 自動導出＋`README.md` 埋め込み `<!-- fbb-ui-expect -->`）、`scripts/verify_plugin_isolation.sh`（プラグイン隔離リンター）。 |
 | **実機比較エビデンス** | **今後の課題**: 現在はホスト上の論理・回帰検証が中心で、同一 FW を実機ボードと F-BB で比較した継続的ベンチマーク／ログ比較データは未整備です。 |
 
@@ -53,7 +53,7 @@ F-BBは、FPGA開発のすべてを代替する万能ツールではありませ
 評価ボード・オシロスコープ・JTAG機器なしで、実機Linux/RTOS/FPGA協調設計の実務水準の開発技術を修得できる **[組み込み・FPGA技術研修ソリューション提案書](./docs/architecture/AddInfo_Technical_Training_Proposal.md)** を公開しています。
 
 **初学者向けステップアップ学習ロードマップ**  
-「まずはレジスタを動かしてみる」から「周辺機器通信」「高速DMA」「マルチコア・RTOS」まで、全38本のテストシナリオを通して無理なく段階的に学べる **[ステップアップ学習プラン](./docs/architecture/AddInfo_Learning_Roadmap.md)** を用意しています。
+「まずはレジスタを動かしてみる」から「周辺機器通信」「高速DMA」「マルチコア・RTOS」まで、全39本のテストシナリオを通して無理なく段階的に学べる **[ステップアップ学習プラン](./docs/architecture/AddInfo_Learning_Roadmap.md)** を用意しています。
 
 ---
 [Scenario S01: C++ LFSR シーケンサー・ショーケース](tests/scenarios/S01_cpp_lfsr_sequencer/)
@@ -301,7 +301,7 @@ my_timer: timer@40001000 {
 F-BB では、テスト実行、DTS アドレスマップ検査、新規シナリオの雛形生成、サードパーティ製 PPA アドオンペリフェラルのコマンド1つでのインストールを単一コマンド `fbb` に集約しています。環境起動時にパスおよび Tab キー補完機能が自動有効化されます。
 
 ```bash
-# 1. 全自動テストスイートの実行 (全38シナリオの合否一括判定)
+# 1. 全自動テストスイートの実行 (全39シナリオの合否一括判定)
 fbb test
 
 # 2. 特定シナリオ・複数シナリオのテスト実行 (あいまいプレフィックス 01, 02 対応)
@@ -416,7 +416,7 @@ fbb test
   ./start_lab.sh tests/scenarios/S01_cpp_lfsr_sequencer/
   ```
 
-> **全38シナリオの一覧・技術対応表**  
+> **全39シナリオの一覧・技術対応表**  
 > Aコア/Mコア AMP 協調動作、車載 SocketCAN、AXI CDMA 高速転送、HUB75 LED パネルなど、すべての検証シナリオの概要と対応表は、後述の **[提供されているテストシナリオ一覧](#提供されているテストシナリオ一覧)** を参照してください。各シナリオディレクトリ内には図解入りの詳細な `README.md` が用意されています。
 
 ### 3. 対話モードとダッシュボードの利用
@@ -585,6 +585,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 | [19_acore_sd](tests/scenarios/19_acore_sd/) | Aコア（Linux環境）アプリケーションにおける仮想SDカードマウント・読み書き検証 | システムコールフックエミュレーション, `mount`/`umount` フック, 対話型UARTメニュー, 512MB仮想容量, Text/HEXプレビューア |
 | [20_dma_cdma](tests/scenarios/20_dma_cdma/) | Xilinx AXI CDMA IP (`xlnx,axi-cdma-1.00.a`, PG034 Simple-Mode) のレジスタ動作を再現する C++ 機能エミュレーション・エラー検知・完了/エラー IRQ・W1C クリアの検証（FW `memcpy` 不使用） | AXI CDMA, Simple-Mode, C++機能モデル, 自動転送 (`BTT`), 完了/エラー IRQ/W1C, `DMADecErr`/`DMAIntErr`, 部分転送 |
 | [20b_mcore_cdma](tests/scenarios/20b_mcore_cdma/) | AMP Mコア (Cortex-M / ベアメタル) から AXI CDMA レジスタ構成を扱う簡易モデル（FW 側 `memcpy` 使用）と `remoteproc` 連携の検証 | AMP, Mコアベアメタル, AXI CDMA 簡易モデル, ゼロコピー DRAM 共有, `remoteproc` 連携 |
+| [20c_axi_dma_stream](tests/scenarios/20c_axi_dma_stream/) | PG021 AXI DMA Simple-Mode 機能モデルと Verilator AXI4-Stream RTL（RGB・回転・歪み補正・台形補正・シャープネス・モザイク、周期的バックプレッシャー付き）を接続し、MCP3208 全8chスライダーリアルタイム連動・IRQ・エラー検知・HDMI Before/After 表示を検証 | AXI DMA (PG021), AXI4-Stream RTL, バックプレッシャー, 幾何変換・フィルタ RTL, MCP3208 8ch 連動, UIO 完了 IRQ, HDMI Output |
 | [21_can_socketcan_ecu](tests/scenarios/21_can_socketcan_ecu/) | Linux SocketCAN (`AF_CAN`) 主要 API の透過エミュレーション、車載 ECU テレメトリ配信、および OBD-II 診断プロトコル (PID 0D / 0C) 応答検証 | SocketCAN, 車載 ECU ゲートウェイ, OBD-II / UDS 診断, `0x7DF`/`0x7E8`, CAN Bus Analyzer ペイン |
 | [22_ros2_control_minimal](tests/scenarios/22_ros2_control_minimal/) | ロボット制御フレームワーク `ros2_control` の UIO ハードウェア境界および決定論的 1kHz リアルタイム制御ループ（ジッター計測、差動二輪対称閉ループ、E-STOP 即時遮断、プロトコル違反検知、32-bit ラップアラウンド耐性）のゼロインストール検証 | ros2_control, `SystemInterface`, UIO MMIO, 1kHz タイマ割込待機, 双輪エンコーダ, ハードウェア E-STOP, プロトコル・アサーション |
 | [23_amp_mcore_sfs](tests/scenarios/23_amp_mcore_sfs/) | Mコア側で協調型スケジューラ SFS 全 5 コンポーネント（SFS / FRCC / FIFO / Matrix / Ring Buffer）を RTL ハードウェアタイマー割り込み（`mcore_irq_out` → `SIGUSR1`）駆動で実行し、Aコア UART 対話コンソールおよび Time-Travel 波形と連動させる検証 | SFS, FRCC, FIFO, Matrix SM, Ring Buffer, RTL ハードウェアタイマー IRQ, AMP 共有メモリ, UART 対話コンソール |
@@ -608,7 +609,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 
 基本的な考え方や各ファイルの役割については、[tests/README.md](tests/README.md) を参照してください。
 
-新しい機能をテストしたい場合は、`fbb new <scenario_name>`（または `tests/scenarios/` 内にディレクトリを作成）を実行し、`config.dts`、`config.gtr`、`CMakeLists.txt`、`run.sh`、`main.c`（必要に応じて `vfpga_top.v` / `rtl.f`）を配置してください。`fbb test` を実行すると全38シナリオ（`01`〜`23`, `P01`, `P02`, `S01`）が自動的に検出・実行されます（※`./tests/run_tests.sh` は `[0-9]*` シナリオを対象とします）。
+新しい機能をテストしたい場合は、`fbb new <scenario_name>`（または `tests/scenarios/` 内にディレクトリを作成）を実行し、`config.dts`、`config.gtr`、`CMakeLists.txt`、`run.sh`、`main.c`（必要に応じて `vfpga_top.v` / `rtl.f`）を配置してください。`fbb test` を実行すると全39シナリオ（`01`〜`23`, `P01`, `P02`, `S01`）が自動的に検出・実行されます（※`./tests/run_tests.sh` は `[0-9]*` シナリオを対象とします）。
 
 ## 自動回帰テスト・GUI スモークテスト・CI/CD ガイド
 
@@ -975,27 +976,27 @@ F-BBは、ハードウェア記述言語（RTL）から、低レイヤーのシ�
 
 ビルド成果物（`build`, `dist`, `obj_dir`）、外部パッケージ（`node_modules`）、および一時ファイルを除外し、`./tests/run_tests.sh --clean --cleanall` によって動的取得される外部 RTOS・スケジューラ（FreeRTOS, ThreadX, CMSIS_5, simple-functions-scheduler 等）を除外したリポジトリ全体の静的ソースコードを `cloc` (Count Lines of Code v1.90) にて計測した結果です。
 
-F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 60,688 行 (約 60.7k LOC)**、総行数 **76,081 行**（全 444 ファイル）で構成されています。
+F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 64,216 行 (約 64.2k LOC)**、総行数 **80,285 行**（全 452 ファイル）で構成されています。
 
 > **Project Scale Summary (`cloc` 計測値):**
-> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **60,688 Lines of Code** *(総行数 76,081行 / 444ファイル / コメント 5,082行 / 空行 10,311行)*
-> - **主要言語構成:** *(Markdown/Doc: ~14.9k LOC, C/C++: ~15.5k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~9.1k LOC, JSON: ~7.7k LOC, Python: ~6.0k LOC, JavaScript: ~3.3k LOC)*
+> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **64,216 Lines of Code** *(総行数 80,285行 / 452ファイル / コメント 5,391行 / 空行 10,678行)*
+> - **主要言語構成:** *(Markdown/Doc: ~15.2k LOC, C/C++: ~16.8k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~9.1k LOC, JSON: ~7.9k LOC, Python: ~7.0k LOC, JavaScript: ~3.5k LOC)*
 
 | 言語分類 (cloc) | 拡張子 | ファイル数 | 空行 (Blank) | コメント (Comment) | 実コード (Pure LOC) | 総行数 (Total Lines) | 主な構成要素と役割 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Markdown** | `.md` | 139 | 5,302 | 0 | **14,911行** | **20,213行** | システム仕様書、ADR、初学者学習ロードマップ、全38シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
-| **JSX** | `.jsx` | 22 | 718 | 243 | **9,098行** | **10,059行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン） |
-| **JSON / Manifest** | `.json` | 36 | 0 | 0 | **7,661行** | **7,661行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
-| **C** | `.c` | 39 | 1,025 | 794 | **7,148行** | **8,967行** | システムコール横取り Shim、エミュレータデーモン、カオス障害注入エンジン、全シナリオ FW（SFS 連携 M コア含む） |
-| **C++** | `.cpp` | 25 | 1,038 | 993 | **6,842行** | **8,873行** | Verilator シミュレーションコア、PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
-| **Python** | `.py` / CLI | 23 | 1,019 | 1,960 | **5,976行** | **8,955行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成、GDB 拡張自動生成、PPA プラグイン自動起動、ローカル LLM 連携 (`fbb_ollama.py`) |
-| **JavaScript** | `.js` / `.mjs` | 5 | 328 | 126 | **3,347行** | **3,801行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO書き込み・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API、Ollama MCP ブリッジ (`scripts/ollama_chat_mcp.mjs`) |
-| **C/C++ Header** | `.h` / `.hpp` | 42 | 229 | 335 | **1,476行** | **2,040行** | 統一 CLI パーサー (`cli_helper.hpp`)、デバイス共通ヘッダー、レジスタ定義、SFINAE特性 (`sim_traits.h`)、Shimマクロ、Mコア BSP、hardware_interface 互換層 |
-| **Verilog** | `.v` | 22 | 134 | 235 | **1,198行** | **1,567行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, PWM/QEI/E-STOP回路含む) |
-| **Bourne Shell** | `.sh` | 43 | 219 | 208 | **1,182行** | **1,609行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
+| **Markdown** | `.md` | 140 | 5,371 | 0 | **15,192行** | **20,563行** | システム仕様書、ADR、初学者学習ロードマップ、全39シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
+| **JSX** | `.jsx` | 22 | 718 | 299 | **9,107行** | **10,124行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン） |
+| **C** | `.c` | 40 | 1,138 | 808 | **8,144行** | **10,090行** | システムコール横取り Shim、エミュレータデーモン、カオス障害注入エンジン、全シナリオ FW（SFS 連携 M コア・`20c` 含む） |
+| **JSON / Manifest** | `.json` | 37 | 0 | 0 | **7,870行** | **7,870行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
+| **C++** | `.cpp` | 25 | 1,049 | 1,000 | **7,077行** | **9,126行** | Verilator シミュレーションコア、PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
+| **Python** | `.py` / CLI | 25 | 1,138 | 2,148 | **7,034行** | **10,320行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成、GDB 拡張自動生成、PPA プラグイン自動起動、ローカル LLM 連携 (`fbb_ollama.py`)、Playwright UI 検証 |
+| **JavaScript** | `.js` / `.mjs` | 5 | 336 | 137 | **3,471行** | **3,944行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO書き込み・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API、Ollama MCP ブリッジ (`scripts/ollama_chat_mcp.mjs`) |
+| **C/C++ Header** | `.h` / `.hpp` | 43 | 238 | 344 | **1,587行** | **2,169行** | 統一 CLI パーサー (`cli_helper.hpp`)、デバイス共通ヘッダー、レジスタ定義、SFINAE特性 (`sim_traits.h`)、Shimマクロ、Mコア BSP、hardware_interface 互換層 |
+| **Verilog** | `.v` / `.sv` | 24 | 167 | 257 | **1,564行** | **1,988行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, AXI4-Stream 画像フィルタ/幾何変換IP, PWM/QEI/E-STOP回路含む) |
+| **Bourne Shell** | `.sh` | 43 | 222 | 210 | **1,245行** | **1,677行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
 | **CMake** | `CMakeLists.txt` / `.cmake` | 26 | 135 | 70 | **906行** | **1,111行** | マルチターゲットビルド設定（シナリオ・PPA・カーネル・ハードウェア抽象化層） |
-| **Other / Rust** | `.rs` / `.css` / 他 | 22 | 164 | 118 | **943行** | **1,225行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
-| **合計 (SUM Total)** | **-** | **444** | **10,311** | **5,082** | **60,688行** | **76,081行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
+| **Other / Rust** | `.rs` / `.css` / 他 | 22 | 166 | 118 | **1,019行** | **1,303行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
+| **合計 (SUM Total)** | **-** | **452** | **10,678** | **5,391** | **64,216行** | **80,285行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
 
 
 > **コード生成エンジンによる動的コード**

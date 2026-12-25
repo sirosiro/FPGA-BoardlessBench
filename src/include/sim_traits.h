@@ -103,6 +103,31 @@ template <typename T> struct has_m_axi_bvalid<T, std::void_t<decltype(std::declv
 
 template <typename T, typename = void> struct has_m_axi_bready : std::false_type {};
 template <typename T> struct has_m_axi_bready<T, std::void_t<decltype(std::declval<T>().m_axi_bready)>> : std::true_type {};
+
+// AXI4-Stream Handshake Ports (PG021 AXI DMA Simple-Mode RTL Bridge)
+template <typename T, typename = void> struct has_s_axis_tdata : std::false_type {};
+template <typename T> struct has_s_axis_tdata<T, std::void_t<decltype(std::declval<T>().s_axis_tdata)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_s_axis_tvalid : std::false_type {};
+template <typename T> struct has_s_axis_tvalid<T, std::void_t<decltype(std::declval<T>().s_axis_tvalid)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_s_axis_tready : std::false_type {};
+template <typename T> struct has_s_axis_tready<T, std::void_t<decltype(std::declval<T>().s_axis_tready)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_s_axis_tlast : std::false_type {};
+template <typename T> struct has_s_axis_tlast<T, std::void_t<decltype(std::declval<T>().s_axis_tlast)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_m_axis_tdata : std::false_type {};
+template <typename T> struct has_m_axis_tdata<T, std::void_t<decltype(std::declval<T>().m_axis_tdata)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_m_axis_tvalid : std::false_type {};
+template <typename T> struct has_m_axis_tvalid<T, std::void_t<decltype(std::declval<T>().m_axis_tvalid)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_m_axis_tready : std::false_type {};
+template <typename T> struct has_m_axis_tready<T, std::void_t<decltype(std::declval<T>().m_axis_tready)>> : std::true_type {};
+
+template <typename T, typename = void> struct has_m_axis_tlast : std::false_type {};
+template <typename T> struct has_m_axis_tlast<T, std::void_t<decltype(std::declval<T>().m_axis_tlast)>> : std::true_type {};
 #else
 // Verilator internal parser: Dummy definitions to prevent parsing overhead
 template <typename T> struct has_clk : std::false_type {};
@@ -135,6 +160,14 @@ template <typename T> struct has_m_axi_wvalid : std::false_type {};
 template <typename T> struct has_m_axi_wready : std::false_type {};
 template <typename T> struct has_m_axi_bvalid : std::false_type {};
 template <typename T> struct has_m_axi_bready : std::false_type {};
+template <typename T> struct has_s_axis_tdata : std::false_type {};
+template <typename T> struct has_s_axis_tvalid : std::false_type {};
+template <typename T> struct has_s_axis_tready : std::false_type {};
+template <typename T> struct has_s_axis_tlast : std::false_type {};
+template <typename T> struct has_m_axis_tdata : std::false_type {};
+template <typename T> struct has_m_axis_tvalid : std::false_type {};
+template <typename T> struct has_m_axis_tready : std::false_type {};
+template <typename T> struct has_m_axis_tlast : std::false_type {};
 #endif
 
 #endif

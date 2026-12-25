@@ -18,7 +18,7 @@
 | **I2C** | 2ポート | **対応済** | `ioctl(I2C_RDWR)` 横取り・UNIX ソケット中継（AT24C02C, SSD1306, HT16K33 等） | - |
 | **SPI** | 2ポート | **対応済** | `ioctl(SPI_IOC_MESSAGE)` マルチスレーブ（W25Q128 Flash / MCP3208 ADC）、PL 物理ピン同期ブリッジ（`PlSpiBridge`） | - |
 | **SD/SDIO** | 2ポート | **一部対応 (1ポート)** | `mount()`/`umount()` フックによる **`/dev/mmcblk0`（`mmcblk0p*`）のローカルディレクトリ透過マウントのみ対応済**。第 2 ポート（`/dev/mmcblk1*`）および SDHCI レジスタ/ブロック DMA は未対応 | 低 |
-| **CDMA / DMA** | 1チャネル (AXI CDMA) | **一部対応 (Simpleモード対応済)** | `SA` / `DA` / `BTT (0x28)` 書込みをトリガーとしたシミュレータ側の自動 `memmove` 転送（4バイトアライメント・アドレス境界検証、`DMADecErr` 設定、`IOC_IrqEn` 有効時の UIO `eventfd` 完了割り込み・W1C クリアを含む）および `DMADecErr` カオス障害注入に対応済。Scatter-Gather（記述子チェーン）およびサイクル精度ストール連動は未実装 | 中 |
+| **CDMA / DMA** | AXI CDMA / AXI DMA (Simple モード) | **一部対応 (Simple モード対応済)** | **AXI CDMA (`20_dma_cdma`)**: PG034 Simple-Mode のレジスタ制御を再現する C++ 機能エミュレーション（`SA`/`DA`/`BTT (0x28)` による `memmove` 転送、`DMAIntErr` bit 4 / `DMADecErr` bit 6 区別、完了 IRQ・`Err_Irq` bit 14・W1C クリア）。**AXI DMA (`20c_axi_dma_stream`)**: PG021 Simple-Mode（`MM2S`/`S2MM`）機能モデルと Verilator 上の AXI4-Stream RTL（`s_axis_*`/`m_axis_*` ハンドシェイク、周期的バックプレッシャー、RGB・回転・歪み・台形・シャープネス・モザイク）の結合検証に対応済。Scatter-Gather（記述子チェーン）、AXI4-MM フルプロトコル／バースト、PS 側キャッシュコヒーレンシ、およびサイクル精度ストール連動は未実装 | 中 |
 | **CAN** | 2ポート | **対応済** | Linux 標準 SocketCAN (`AF_CAN`) 透過エミュレーション（`can0`/`can1`、フィルタ、共有メモリリング監視） | - |
 | **QSPI Flash** | 1ポート | **未対応** | `mmap` による仮想 ROM イメージの高速読み出しと実行（XIP: Execute-in-Place） | 高 |
 | **Ethernet (GEM)** | 2ポート | **未対応** | ホスト Linux の TAP/TUN デバイスと直結し、仮想 FPGA を LAN 内の独立した IP ノードとして透過通信 | 中 |

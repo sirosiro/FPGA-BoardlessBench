@@ -1,7 +1,7 @@
 /**
  * @intent:responsibility PPA 共通ペリフェラルビュー：サニタイズ済み board.svg 描画、OLED/7seg/Canvas/スライダー操作、スタンバイ表示
  */
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { useDashboard } from './DashboardContext';
 
@@ -504,6 +504,80 @@ function GenericPeripheralPane(props) {
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [controlValues, setControlValues] = useState({});
 
+  // Sync slider values from backend SHM frames (Single Source of Truth across reloads)
+  useEffect(() => {
+    if (!peripheralFrames || controls.length === 0) return;
+    const sliderCtrls = controls.filter(c => c.type === 'slider' || c.type === 'input_slider');
+    if (sliderCtrls.length === 0) return;
+
+    const updates = {};
+    let hasUpdate = false;
+    for (const ctrl of sliderCtrls) {
+      const shmName = ctrl.shm_file || slaveData?.shm_name;
+      if (!shmName) continue;
+      const b64 = peripheralFrames[shmName];
+      if (!b64 || typeof b64 !== 'string') continue;
+
+      let bytes;
+      try {
+        const bin = atob(b64);
+        bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      } catch (_) {
+        continue;
+      }
+
+      const off = Number.isInteger(ctrl.shm_offset) ? ctrl.shm_offset : 0;
+      const fmt = ctrl.format || 'uint16_le';
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let rawVal;
+      if (fmt === 'uint8' && off + 1 <= bytes.length) rawVal = dv.getUint8(off);
+      else if (fmt === 'uint16_le' && off + 2 <= bytes.length) rawVal = dv.getUint16(off, true);
+      else if (fmt === 'uint16_be' && off + 2 <= bytes.length) rawVal = dv.getUint16(off, false);
+      else if (fmt === 'int16_le' && off + 2 <= bytes.length) rawVal = dv.getInt16(off, true);
+      else if (fmt === 'uint32_le' && off + 4 <= bytes.length) rawVal = dv.getUint32(off, true);
+      else if (fmt === 'float32_le' && off + 4 <= bytes.length) rawVal = dv.getFloat32(off, true);
+      else continue;
+
+      const minVal = ctrl.min !== undefined ? Number(ctrl.min) : 0;
+      const maxVal = ctrl.max !== undefined ? Number(ctrl.max) : 3.3;
+      const rawMin = ctrl.raw_min !== undefined ? Number(ctrl.raw_min) : 0;
+      const rawMax = ctrl.raw_max !== undefined ? Number(ctrl.raw_max) : 4095;
+      let uiVal = rawVal;
+      if (fmt !== 'float32_le' && rawMax > rawMin) {
+        const ratio = Math.min(1, Math.max(0, (rawVal - rawMin) / (rawMax - rawMin)));
+        uiVal = minVal + ratio * (maxVal - minVal);
+      }
+      const step = ctrl.step !== undefined ? Number(ctrl.step) : 0.01;
+      const decimals = step < 1 ? Math.min(4, (String(step).split('.')[1] || '').length) : 0;
+      const rounded = Number(uiVal.toFixed(decimals));
+      updates[ctrl.name] = rounded;
+      hasUpdate = true;
+    }
+
+    if (hasUpdate) {
+      setControlValues(prev => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(updates)) {
+          if (prev[k] !== v) {
+            next[k] = v;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [peripheralFrames, slaveData?.shm_name]);
+
+  const handleResetControls = () => {
+    const sliderCtrls = controls.filter(c => c.type === 'slider' || c.type === 'input_slider');
+    for (const ctrl of sliderCtrls) {
+      const defVal = ctrl.default !== undefined ? ctrl.default : (ctrl.min !== undefined ? ctrl.min : 0);
+      handleControlChange(ctrl, defVal);
+    }
+  };
+
   const handleMouseDown = (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
     setIsDragging(true);
@@ -635,6 +709,27 @@ function GenericPeripheralPane(props) {
               </button>
             </div>
           )}
+          {controls.some(c => c.type === 'slider' || c.type === 'input_slider') && (
+            <button
+              type="button"
+              onClick={handleResetControls}
+              title="Reset all sliders to default values (writes to SHM)"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '3px 8px',
+                fontSize: '11px',
+                color: '#cbd5e1',
+                backgroundColor: '#1e293b',
+                border: '1px solid #334155',
+                borderRadius: '4px',
+                cursor: 'pointer'
+              }}
+            >
+              <RotateCcw size={11} /> Reset
+            </button>
+          )}
           <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 'normal' }}>PPA 5.0 Standard</span>
         </div>
       </div>
@@ -651,7 +746,7 @@ function GenericPeripheralPane(props) {
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          justifyContent: 'center',
+          justifyContent: (!hasDisplayWidget && !slaveData?.ui_widget?.board_svg_content && controls.length > 0) ? 'flex-start' : 'center',
           overflow: 'hidden',
           position: 'relative',
           cursor: isDragging ? 'grabbing' : (zoom > 100 ? 'grab' : 'default'),
@@ -662,7 +757,7 @@ function GenericPeripheralPane(props) {
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          justifyContent: 'center',
+          justifyContent: (!hasDisplayWidget && !slaveData?.ui_widget?.board_svg_content && controls.length > 0) ? 'flex-start' : 'center',
           width: '100%',
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom / 100})`,
           transformOrigin: 'center center',

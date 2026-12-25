@@ -129,21 +129,40 @@ class SimulatorGenerator(BaseGenerator):
             mem_ranges = ["    { 0u, 0u }"]
 
         dma_ctrl_defs = []
+        axis_dma_ctrl_defs = []
         for route_idx, dev in enumerate(devs):
             if dev.type != "dma":
                 continue
+            compat = str(getattr(dev, "extra_props", {}).get("compatible", "")).lower()
             reg_map = {r.name.upper(): int(r.offset, 0) for r in dev.registers}
-            cr_off = (dev.base_addr - min_base + reg_map.get("CDMACR", reg_map.get("CR", 0x00))) // 4
-            sr_off = (dev.base_addr - min_base + reg_map.get("CDMASR", reg_map.get("SR", 0x04))) // 4
-            sa_off = (dev.base_addr - min_base + reg_map.get("SA", 0x18)) // 4
-            da_off = (dev.base_addr - min_base + reg_map.get("DA", 0x20)) // 4
-            btt_off = (dev.base_addr - min_base + reg_map.get("BTT", 0x28)) // 4
-            dma_ctrl_defs.append(
-                "    { %d, %d, %d, %d, %d, %d }" % (route_idx, cr_off, sr_off, sa_off, da_off, btt_off)
-            )
+            if "axi-dma" in compat and "axi-cdma" not in compat:
+                mm2s_cr = (dev.base_addr - min_base + reg_map.get("MM2S_DMACR", 0x00)) // 4
+                mm2s_sr = (dev.base_addr - min_base + reg_map.get("MM2S_DMASR", 0x04)) // 4
+                mm2s_sa = (dev.base_addr - min_base + reg_map.get("MM2S_SA", 0x18)) // 4
+                mm2s_len = (dev.base_addr - min_base + reg_map.get("MM2S_LENGTH", 0x28)) // 4
+                s2mm_cr = (dev.base_addr - min_base + reg_map.get("S2MM_DMACR", 0x30)) // 4
+                s2mm_sr = (dev.base_addr - min_base + reg_map.get("S2MM_DMASR", 0x34)) // 4
+                s2mm_da = (dev.base_addr - min_base + reg_map.get("S2MM_DA", 0x48)) // 4
+                s2mm_len = (dev.base_addr - min_base + reg_map.get("S2MM_LENGTH", 0x58)) // 4
+                axis_dma_ctrl_defs.append(
+                    "    { %d, %d, %d, %d, %d, %d, %d, %d, %d }"
+                    % (route_idx, mm2s_cr, mm2s_sr, mm2s_sa, mm2s_len, s2mm_cr, s2mm_sr, s2mm_da, s2mm_len)
+                )
+            else:
+                cr_off = (dev.base_addr - min_base + reg_map.get("CDMACR", reg_map.get("CR", 0x00))) // 4
+                sr_off = (dev.base_addr - min_base + reg_map.get("CDMASR", reg_map.get("SR", 0x04))) // 4
+                sa_off = (dev.base_addr - min_base + reg_map.get("SA", 0x18)) // 4
+                da_off = (dev.base_addr - min_base + reg_map.get("DA", 0x20)) // 4
+                btt_off = (dev.base_addr - min_base + reg_map.get("BTT", 0x28)) // 4
+                dma_ctrl_defs.append(
+                    "    { %d, %d, %d, %d, %d, %d }" % (route_idx, cr_off, sr_off, sa_off, da_off, btt_off)
+                )
         num_dma_ctrls = len(dma_ctrl_defs)
         if not dma_ctrl_defs:
             dma_ctrl_defs = ["    { -1, 0, 0, 0, 0, 0 }"]
+        num_axis_dma_ctrls = len(axis_dma_ctrl_defs)
+        if not axis_dma_ctrl_defs:
+            axis_dma_ctrl_defs = ["    { -1, 0, 0, 0, 0, 0, 0, 0, 0 }"]
 
         return """
 #include <stdio.h>
@@ -755,6 +774,22 @@ static SimpleDmaCtrl dma_ctrls[] = {
 %s
 };
 
+struct SimpleAxisDmaCtrl {
+    int route_idx;
+    uint32_t mm2s_cr_off;
+    uint32_t mm2s_sr_off;
+    uint32_t mm2s_sa_off;
+    uint32_t mm2s_len_off;
+    uint32_t s2mm_cr_off;
+    uint32_t s2mm_sr_off;
+    uint32_t s2mm_da_off;
+    uint32_t s2mm_len_off;
+};
+#define FBB_NUM_AXIS_DMA_CTRLS %d
+static SimpleAxisDmaCtrl axis_dma_ctrls[] = {
+%s
+};
+
 static void notify_uio_irq(int route_idx) {
     if (route_idx < 0) return;
     int irq_sock = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -870,6 +905,221 @@ static void process_simple_cdma(volatile uint32_t* shm, uint32_t* old_shm) {
     (void)shm;
 #endif
     (void)old_shm;
+}
+
+template <typename T>
+static void process_simple_axi_dma_stream(T* top, volatile uint32_t* shm, VerilatedVcdC* m_trace, uint64_t& vtime) {
+#if FBB_NUM_AXIS_DMA_CTRLS > 0
+    if constexpr (has_s_axis_tdata<T>::value && has_s_axis_tvalid<T>::value &&
+                  has_s_axis_tready<T>::value && has_s_axis_tlast<T>::value &&
+                  has_m_axis_tdata<T>::value && has_m_axis_tvalid<T>::value &&
+                  has_m_axis_tready<T>::value && has_m_axis_tlast<T>::value) {
+        static bool init_done[FBB_NUM_AXIS_DMA_CTRLS] = {false};
+        static uint32_t last_mm2s_len[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static uint32_t last_s2mm_len[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static uint32_t last_mm2s_sr[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static uint32_t last_s2mm_sr[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static bool mm2s_active[FBB_NUM_AXIS_DMA_CTRLS] = {false};
+        static bool s2mm_active[FBB_NUM_AXIS_DMA_CTRLS] = {false};
+        static uint32_t mm2s_sa_latched[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static uint32_t mm2s_words[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static uint32_t mm2s_idx[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static uint32_t s2mm_da_latched[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static uint32_t s2mm_words[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        static uint32_t s2mm_idx[FBB_NUM_AXIS_DMA_CTRLS] = {0};
+        const uint32_t max_words = SHM_SIZE / 4;
+
+        for (int d = 0; d < FBB_NUM_AXIS_DMA_CTRLS; d++) {
+            const SimpleAxisDmaCtrl& c = axis_dma_ctrls[d];
+            if (c.mm2s_cr_off >= max_words || c.mm2s_sr_off >= max_words ||
+                c.mm2s_sa_off >= max_words || c.mm2s_len_off >= max_words ||
+                c.s2mm_cr_off >= max_words || c.s2mm_sr_off >= max_words ||
+                c.s2mm_da_off >= max_words || c.s2mm_len_off >= max_words) {
+                continue;
+            }
+            if (!init_done[d]) {
+                if (shm[c.mm2s_sr_off] == 0) shm[c.mm2s_sr_off] = 0x02u; // Idle
+                if (shm[c.s2mm_sr_off] == 0) shm[c.s2mm_sr_off] = 0x02u; // Idle
+                last_mm2s_sr[d] = shm[c.mm2s_sr_off];
+                last_s2mm_sr[d] = shm[c.s2mm_sr_off];
+                top->s_axis_tvalid = 0;
+                top->s_axis_tlast = 0;
+                top->s_axis_tdata = 0;
+                top->m_axis_tready = 0;
+                init_done[d] = true;
+            }
+
+            // W1C handling for IOC_Irq (12), Dly_Irq (13), Err_Irq (14)
+            auto handle_w1c = [&](uint32_t sr_off, uint32_t& last_sr) {
+                uint32_t cur_sr = shm[sr_off];
+                if (cur_sr != last_sr) {
+                    uint32_t w1c_mask = cur_sr & 0x7000u;
+                    if ((last_sr & w1c_mask) != 0 && (cur_sr & ~0x7000u) == 0) {
+                        cur_sr = (last_sr & ~w1c_mask) | 0x02u;
+                        shm[sr_off] = cur_sr;
+                    }
+                }
+                last_sr = cur_sr;
+            };
+            handle_w1c(c.mm2s_sr_off, last_mm2s_sr[d]);
+            handle_w1c(c.s2mm_sr_off, last_s2mm_sr[d]);
+
+            // Soft reset (DMACR bit 2) on either channel resets the AXI DMA controller
+            if ((shm[c.mm2s_cr_off] & 0x04u) || (shm[c.s2mm_cr_off] & 0x04u)) {
+                shm[c.mm2s_cr_off] &= ~0x04u;
+                shm[c.s2mm_cr_off] &= ~0x04u;
+                shm[c.mm2s_sr_off] = 0x02u;
+                shm[c.s2mm_sr_off] = 0x02u;
+                shm[c.mm2s_len_off] = 0;
+                shm[c.s2mm_len_off] = 0;
+                last_mm2s_sr[d] = 0x02u;
+                last_s2mm_sr[d] = 0x02u;
+                last_mm2s_len[d] = 0;
+                last_s2mm_len[d] = 0;
+                mm2s_active[d] = false;
+                s2mm_active[d] = false;
+                mm2s_idx[d] = 0;
+                s2mm_idx[d] = 0;
+                top->s_axis_tvalid = 0;
+                top->s_axis_tlast = 0;
+                top->m_axis_tready = 0;
+                continue;
+            }
+
+            // Arm S2MM channel when S2MM_LENGTH changes to non-zero (RS bit 0 must be set)
+            uint32_t s2mm_len = shm[c.s2mm_len_off];
+            if (s2mm_len == 0) {
+                last_s2mm_len[d] = 0;
+            } else if (s2mm_len != last_s2mm_len[d] && (shm[c.s2mm_cr_off] & 0x01u)) {
+                last_s2mm_len[d] = s2mm_len;
+                uint32_t da = shm[c.s2mm_da_off];
+                uint32_t cr = shm[c.s2mm_cr_off];
+                bool unaligned = ((da & 3u) != 0) || ((s2mm_len & 3u) != 0);
+                bool bad_range = !is_valid_dma_range(da, s2mm_len);
+                if (unaligned || bad_range) {
+                    uint32_t err_bit = unaligned ? (1u << 4) : (1u << 6);
+                    uint32_t err_sr = 0x02u | err_bit;
+                    if (cr & (1u << 14)) {
+                        err_sr |= (1u << 14);
+                        notify_uio_irq(c.route_idx);
+                    }
+                    shm[c.s2mm_sr_off] = err_sr;
+                    last_s2mm_sr[d] = err_sr;
+                } else {
+                    s2mm_da_latched[d] = da;
+                    s2mm_words[d] = s2mm_len / 4u;
+                    s2mm_idx[d] = 0;
+                    s2mm_active[d] = true;
+                    shm[c.s2mm_sr_off] = 0x00u; // Running
+                    last_s2mm_sr[d] = 0x00u;
+                }
+            }
+
+            // Arm MM2S channel when MM2S_LENGTH changes to non-zero (RS bit 0 must be set)
+            uint32_t mm2s_len = shm[c.mm2s_len_off];
+            if (mm2s_len == 0) {
+                last_mm2s_len[d] = 0;
+            } else if (mm2s_len != last_mm2s_len[d] && (shm[c.mm2s_cr_off] & 0x01u)) {
+                last_mm2s_len[d] = mm2s_len;
+                uint32_t sa = shm[c.mm2s_sa_off];
+                uint32_t cr = shm[c.mm2s_cr_off];
+                bool unaligned = ((sa & 3u) != 0) || ((mm2s_len & 3u) != 0);
+                bool bad_range = !is_valid_dma_range(sa, mm2s_len);
+                if (unaligned || bad_range) {
+                    uint32_t err_bit = unaligned ? (1u << 4) : (1u << 6);
+                    uint32_t err_sr = 0x02u | err_bit;
+                    if (cr & (1u << 14)) {
+                        err_sr |= (1u << 14);
+                        notify_uio_irq(c.route_idx);
+                    }
+                    shm[c.mm2s_sr_off] = err_sr;
+                    last_mm2s_sr[d] = err_sr;
+                } else {
+                    mm2s_sa_latched[d] = sa;
+                    mm2s_words[d] = mm2s_len / 4u;
+                    mm2s_idx[d] = 0;
+                    mm2s_active[d] = true;
+                    shm[c.mm2s_sr_off] = 0x00u; // Running
+                    last_mm2s_sr[d] = 0x00u;
+                }
+            }
+
+            // Drive Verilator AXI4-Stream handshake clock-by-clock until active channels complete
+            if (mm2s_active[d] || s2mm_active[d]) {
+                // If only S2MM is armed and pipeline is empty, don't burn thousands of idle cycles waiting for MM2S
+                if (!mm2s_active[d] && s2mm_active[d] && !top->m_axis_tvalid) {
+                    top->m_axis_tready = 1;
+                    top->eval();
+                    continue;
+                }
+                uint32_t max_beats = (mm2s_words[d] > s2mm_words[d]) ? mm2s_words[d] : s2mm_words[d];
+                uint32_t max_cycles = max_beats * 16u + 64u;
+                for (uint32_t cyc = 0; cyc < max_cycles && (mm2s_active[d] || s2mm_active[d]); cyc++) {
+                    if (mm2s_active[d] && mm2s_idx[d] < mm2s_words[d]) {
+                        const uint32_t* src_ptr = (const uint32_t*)((const uint8_t*)shm + (mm2s_sa_latched[d] - SHM_BASE_ADDR));
+                        top->s_axis_tdata = src_ptr[mm2s_idx[d]];
+                        top->s_axis_tvalid = 1;
+                        top->s_axis_tlast = ((mm2s_idx[d] + 1u) == mm2s_words[d]) ? 1 : 0;
+                    } else {
+                        top->s_axis_tdata = 0;
+                        top->s_axis_tvalid = 0;
+                        top->s_axis_tlast = 0;
+                    }
+                    top->m_axis_tready = s2mm_active[d] ? 1 : 0;
+                    top->eval();
+
+                    // Sample handshake before rising clock edge (AXI4-Stream spec)
+                    bool s_fire = mm2s_active[d] && top->s_axis_tvalid && top->s_axis_tready;
+                    bool m_fire = s2mm_active[d] && top->m_axis_tvalid && top->m_axis_tready;
+                    uint32_t m_data = top->m_axis_tdata;
+                    bool m_last = top->m_axis_tlast != 0;
+
+                    if constexpr (has_clk<T>::value) {
+                        top->clk = 1; top->eval();
+                        if (m_trace && vtime < 20000) m_trace->dump(vtime++);
+                        top->clk = 0; top->eval();
+                        if (m_trace && vtime < 20000) m_trace->dump(vtime++);
+                    }
+
+                    if (s_fire) {
+                        mm2s_idx[d]++;
+                        if (mm2s_idx[d] >= mm2s_words[d]) {
+                            mm2s_active[d] = false;
+                            uint32_t next_sr = 0x02u; // Idle
+                            if (shm[c.mm2s_cr_off] & (1u << 12)) {
+                                next_sr |= (1u << 12);
+                                notify_uio_irq(c.route_idx);
+                            }
+                            shm[c.mm2s_sr_off] = next_sr;
+                            last_mm2s_sr[d] = next_sr;
+                        }
+                    }
+                    if (m_fire) {
+                        uint32_t* dst_ptr = (uint32_t*)((uint8_t*)shm + (s2mm_da_latched[d] - SHM_BASE_ADDR));
+                        if (s2mm_idx[d] < s2mm_words[d]) {
+                            dst_ptr[s2mm_idx[d]++] = m_data;
+                        }
+                        if (s2mm_idx[d] >= s2mm_words[d] || m_last) {
+                            s2mm_active[d] = false;
+                            uint32_t next_sr = 0x02u; // Idle
+                            if (shm[c.s2mm_cr_off] & (1u << 12)) {
+                                next_sr |= (1u << 12);
+                                notify_uio_irq(c.route_idx);
+                            }
+                            shm[c.s2mm_sr_off] = next_sr;
+                            last_s2mm_sr[d] = next_sr;
+                        }
+                    }
+                }
+                top->s_axis_tvalid = 0;
+                top->s_axis_tlast = 0;
+                top->m_axis_tready = 0;
+            }
+        }
+    }
+#else
+    (void)top; (void)shm; (void)m_trace; (void)vtime;
+#endif
 }
 
 template <typename T>
@@ -1075,8 +1325,9 @@ void run_sim_loop(T* top, volatile uint32_t* shm, uint32_t* old_shm, VerilatedVc
                 }
                 printf("\\n"); fflush(stdout);
             }
-            // Process Simple-Mode CDMA before syncing SHM registers with RTL
+            // Process Simple-Mode CDMA / AXI DMA Stream before syncing SHM registers with RTL
             process_simple_cdma(shm, old_shm);
+            process_simple_axi_dma_stream(top, shm, m_trace, vtime);
 
             bool sync_triggered = false;
             if (commit_sync) {
@@ -1219,6 +1470,8 @@ int main(int argc, char** argv) {
             ",\n".join(mem_ranges),
             num_dma_ctrls,
             ",\n".join(dma_ctrl_defs),
+            num_axis_dma_ctrls,
+            ",\n".join(axis_dma_ctrl_defs),
         )
 
 
