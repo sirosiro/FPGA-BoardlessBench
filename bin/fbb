@@ -1797,18 +1797,23 @@ def command_plugin_validate(args):
         else:
             print(f"  ✓ Plugin Name: {name}")
 
-        # 3. peripherals
+        # 3. peripherals (optional for DPPA/scenario-only plugins that define panes or commands)
         peripherals = data.get("peripherals")
+        panes = data.get("panes")
+        commands = data.get("commands")
+        has_dppa_or_cmd = (isinstance(panes, list) and len(panes) > 0) or (isinstance(commands, list) and len(commands) > 0)
         if not peripherals:
-            if "compatible" not in data or "binary" not in data:
-                errors.append("Plugin must define 'peripherals' list or top-level 'compatible'/'binary'.")
-            else:
+            if "compatible" in data and "binary" in data:
                 peripherals = [{
                     "bus": data.get("bus_type", "generic"),
                     "compatible": data.get("compatible"),
                     "binary": data.get("binary"),
                     "ui_widget": data.get("ui_widget")
                 }]
+            elif has_dppa_or_cmd:
+                print(f"  ✓ Plugin Type: DPPA / Scenario Plugin (panes={len(panes) if isinstance(panes, list) else 0}, commands={len(commands) if isinstance(commands, list) else 0})")
+            else:
+                errors.append("Plugin must define 'peripherals', top-level 'compatible'/'binary', 'panes', or 'commands'.")
 
         if peripherals and isinstance(peripherals, list):
             print(f"  ✓ Peripherals: {len(peripherals)} defined")

@@ -159,7 +159,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
   - **役割**: Aコアからの `remoteproc` ライフサイクル管理のもと、Mコアファームウェア（`mcore_cdma.c`）が `0x40002000` の CDMA レジスタを直接 MMIO 制御し、共有 DRAM メモリ間の DMA 転送・境界エラー検証（GPIO 対話およびバッチ回帰）を実行する。
 * **`20c_axi_dma_stream`**
   - **意図**: Zynq で代表的な **PL 上の AXI DMA（PG021 Simple-Mode）+ AXI4-Stream 自作回路** の構成を検証する。
-  - **役割**: PG021 レジスタ制御（`MM2S_*` / `S2MM_*`）の C++ 機能モデルと、Verilator 上の Verilog AXI4-Stream RGB フィルタ回路（周期的 `s_axis_tready` バックプレッシャー付き）を接続し、64×64 画像の全ピクセル一致、完了 IRQ と W1C、エラー検知（`DMADecErr` / `DMAIntErr`）、および `/tmp/hdmi_output.bmp` を介した HDMI Before/After 並列表示を検証する。
+  - **役割**: PG021 レジスタ制御（`MM2S_*` / `S2MM_*`）の C++ 機能モデルと、Verilator 上の Verilog AXI4-Stream 画像フィルタ・幾何変換回路（RGB・回転・歪み補正・台形補正・シャープネス・モザイク、入力側 `s_axis_tready` 1/4 周期バックプレッシャー付き）を接続し、64×64 画像の全ピクセル一致、完了 IRQ と W1C、エラー検知（`DMADecErr` / `DMAIntErr`）、MCP3208 8ch スライダー連動、および `/tmp/hdmi_output.bmp` を介した HDMI Before/After 並列表示を検証する。
 * **`21_can_socketcan_ecu`**
   - **意図**: 車載 ECU ゲートウェイおよび Linux 標準 SocketCAN (`AF_CAN`) API の完全透過エミュレーションと OBD-II / UDS 診断応答の検証。
   - **役割**: C-Shim における `socket(AF_CAN, SOCK_RAW, CAN_RAW)`, `bind()`, `setsockopt(CAN_RAW_FILTER)`, `ioctl(SIOCGIFINDEX)` のインターセプト、仲介デーモン不要のマルチキャスト通信、ロックフリー共有メモリリングバッファ、Web ダッシュボード CAN Bus Analyzer ペイン連携、および対話型 UART コンソールメニューと自動回帰テストの両立検証。

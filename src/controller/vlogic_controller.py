@@ -46,6 +46,10 @@ def validate_plugin_manifest(mfile, data):
         errors.append("Missing or invalid 'name' in manifest.")
 
     periphs = data.get("peripherals")
+    panes = data.get("panes")
+    commands = data.get("commands")
+    has_dppa_or_cmd = (isinstance(panes, list) and len(panes) > 0) or (isinstance(commands, list) and len(commands) > 0)
+
     if periphs is not None:
         if not isinstance(periphs, list):
             errors.append("'peripherals' must be a list of objects.")
@@ -58,8 +62,8 @@ def validate_plugin_manifest(mfile, data):
                     errors.append(f"peripherals[{idx}] is missing required field 'compatible'.")
                 if not p.get("bus"):
                     errors.append(f"peripherals[{idx}] is missing required field 'bus'.")
-    elif not data.get("compatible"):
-        errors.append("Manifest missing 'peripherals' list and 'compatible' property.")
+    elif not data.get("compatible") and not has_dppa_or_cmd:
+        errors.append("Manifest must define 'peripherals', 'compatible', 'panes', or 'commands'.")
 
     return len(errors) == 0, errors, schema_ver
 

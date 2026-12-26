@@ -31,7 +31,7 @@ F-BBは、FPGA開発のすべてを代替する万能ツールではありませ
 | 領域 | 現状と補足 |
 | :--- | :--- |
 | **DTS / GTR 分離** | **実装済み**: 標準 DT 構文の `config.dts` と独自仮想レジスタ契約の `config.gtr` を分離し、`gen_vfpga.py` から C-Shim / RTL / Rust PAC を生成します。 |
-| **AXI DMA / CDMA** | **`20_dma_cdma`**: PG034 Simple-Mode のレジスタ制御を再現する C++ 機能エミュレーション（`process_simple_cdma()` / `memmove()` ベース。`DMAIntErr`/`DMADecErr` 区別・完了/エラー IRQ・W1C に対応。AXI4 RTL・SG モードは対象外）。**`20b_mcore_cdma`**: FW 側 `memcpy` を用いる簡易モデル。**`20c_axi_dma_stream`**: PG021 AXI DMA Simple-Mode 機能モデルと Verilator 上の AXI4-Stream RTL（RGB・回転・歪み補正・台形補正・シャープネス・モザイク、周期的バックプレッシャー付き）を接続した画像検証。 |
+| **AXI DMA / CDMA** | **`20_dma_cdma`**: PG034 Simple-Mode のレジスタ制御を再現する C++ 機能エミュレーション（`process_simple_cdma()` / `memmove()` ベース。`DMAIntErr`/`DMADecErr` 区別・完了/エラー IRQ・W1C に対応。AXI4 RTL・SG モードは対象外）。**`20b_mcore_cdma`**: FW 側 `memcpy` を用いる簡易モデル。**`20c_axi_dma_stream`**: PG021 AXI DMA Simple-Mode 機能モデルと Verilator 上の AXI4-Stream RTL（RGB・回転・歪み補正・台形補正・シャープネス・モザイク。RTL 入力側 `s_axis_tready` の 1/4 周期バックプレッシャー付き。S2MM 側 `m_axis_tready` は同期バースト中常時 `1`）を接続した画像検証。 |
 | **回帰テスト / UI 検証 / 隔離** | **実装済み**: `tests/regression_test.py`（バッチ回帰・`--ui`・`--ui-lab`）、`tests/ui_smoke/check_dashboard.py`（`fbb_layout.json` 自動導出＋`README.md` 埋め込み `<!-- fbb-ui-expect -->`）、`scripts/verify_plugin_isolation.sh`（プラグイン隔離リンター）。 |
 | **実機比較エビデンス** | **今後の課題**: 現在はホスト上の論理・回帰検証が中心で、同一 FW を実機ボードと F-BB で比較した継続的ベンチマーク／ログ比較データは未整備です。 |
 
@@ -317,7 +317,7 @@ fbb test 02_multi_i2c --chaos --chaos-targets i2c,spi
 fbb test 01e_axi_contention_audio --chaos --chaos-targets axi_stall --stall-min 8 --stall-max 32 --seed 12345
 
 # 4. Plant-in-the-Loop 厳密ステップ同期モード (--plant-sync realtime|commit|lockstep, --plant-sync-reg, --plant-start-gate)
-fbb test ./plugins/SpaceGuidance-FBB/scenario/01_asteroid_pipeline --plant-sync commit --plant-sync-reg STEP_COMMIT --plant-start-gate write
+fbb test ./plugins/<plugin-name>/scenario/<stage> --plant-sync commit --plant-sync-reg STEP_COMMIT --plant-start-gate write
 
 # 5. フルスタック対話型Webラボ＆シミュレータ環境のワンショット起動 (別名: fbb start, 停止: fbb stop / fbb lab --stop)
 fbb lab 01
@@ -585,7 +585,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 | [19_acore_sd](tests/scenarios/19_acore_sd/) | Aコア（Linux環境）アプリケーションにおける仮想SDカードマウント・読み書き検証 | システムコールフックエミュレーション, `mount`/`umount` フック, 対話型UARTメニュー, 512MB仮想容量, Text/HEXプレビューア |
 | [20_dma_cdma](tests/scenarios/20_dma_cdma/) | Xilinx AXI CDMA IP (`xlnx,axi-cdma-1.00.a`, PG034 Simple-Mode) のレジスタ動作を再現する C++ 機能エミュレーション・エラー検知・完了/エラー IRQ・W1C クリアの検証（FW `memcpy` 不使用） | AXI CDMA, Simple-Mode, C++機能モデル, 自動転送 (`BTT`), 完了/エラー IRQ/W1C, `DMADecErr`/`DMAIntErr`, 部分転送 |
 | [20b_mcore_cdma](tests/scenarios/20b_mcore_cdma/) | AMP Mコア (Cortex-M / ベアメタル) から AXI CDMA レジスタ構成を扱う簡易モデル（FW 側 `memcpy` 使用）と `remoteproc` 連携の検証 | AMP, Mコアベアメタル, AXI CDMA 簡易モデル, ゼロコピー DRAM 共有, `remoteproc` 連携 |
-| [20c_axi_dma_stream](tests/scenarios/20c_axi_dma_stream/) | PG021 AXI DMA Simple-Mode 機能モデルと Verilator AXI4-Stream RTL（RGB・回転・歪み補正・台形補正・シャープネス・モザイク、周期的バックプレッシャー付き）を接続し、MCP3208 全8chスライダーリアルタイム連動・IRQ・エラー検知・HDMI Before/After 表示を検証 | AXI DMA (PG021), AXI4-Stream RTL, バックプレッシャー, 幾何変換・フィルタ RTL, MCP3208 8ch 連動, UIO 完了 IRQ, HDMI Output |
+| [20c_axi_dma_stream](tests/scenarios/20c_axi_dma_stream/) | PG021 AXI DMA Simple-Mode 機能モデルと Verilator AXI4-Stream RTL（RGB・回転・歪み補正・台形補正・シャープネス・モザイク。RTL 入力側 `s_axis_tready` 1/4 周期ストール付き）を接続し、MCP3208 全8chスライダーリアルタイム連動・IRQ・エラー検知・HDMI Before/After 表示を検証 | AXI DMA (PG021), AXI4-Stream RTL, 入力側バックプレッシャー, 幾何変換・フィルタ RTL, MCP3208 8ch 連動, UIO 完了 IRQ, HDMI Output |
 | [21_can_socketcan_ecu](tests/scenarios/21_can_socketcan_ecu/) | Linux SocketCAN (`AF_CAN`) 主要 API の透過エミュレーション、車載 ECU テレメトリ配信、および OBD-II 診断プロトコル (PID 0D / 0C) 応答検証 | SocketCAN, 車載 ECU ゲートウェイ, OBD-II / UDS 診断, `0x7DF`/`0x7E8`, CAN Bus Analyzer ペイン |
 | [22_ros2_control_minimal](tests/scenarios/22_ros2_control_minimal/) | ロボット制御フレームワーク `ros2_control` の UIO ハードウェア境界および決定論的 1kHz リアルタイム制御ループ（ジッター計測、差動二輪対称閉ループ、E-STOP 即時遮断、プロトコル違反検知、32-bit ラップアラウンド耐性）のゼロインストール検証 | ros2_control, `SystemInterface`, UIO MMIO, 1kHz タイマ割込待機, 双輪エンコーダ, ハードウェア E-STOP, プロトコル・アサーション |
 | [23_amp_mcore_sfs](tests/scenarios/23_amp_mcore_sfs/) | Mコア側で協調型スケジューラ SFS 全 5 コンポーネント（SFS / FRCC / FIFO / Matrix / Ring Buffer）を RTL ハードウェアタイマー割り込み（`mcore_irq_out` → `SIGUSR1`）駆動で実行し、Aコア UART 対話コンソールおよび Time-Travel 波形と連動させる検証 | SFS, FRCC, FIFO, Matrix SM, Ring Buffer, RTL ハードウェアタイマー IRQ, AMP 共有メモリ, UART 対話コンソール |
@@ -743,7 +743,7 @@ my_sensor_plugin/
 ```
 
 #### ① マニフェスト (`fbb-plugin.json`) の定義
-マニフェストにはプラグイン情報に加え、PPA 仕様バージョン（`schema_version: 1`）を明記します（コントローラが自動検証し、スキーマ違反や未サポートのバージョンをフェイルファーストに検出します）：
+マニフェストにはプラグイン情報に加え、PPA 仕様バージョン（`schema_version: 1`）を明記します（コントローラが自動検証し、スキーマ違反や未サポートのバージョンをフェイルファーストに検出します。なお、外部 PPA デーモンを持たない **DPPA 専用ペイン／シナリオ型プラグイン** は `peripherals` を省略し、`panes` または `commands` のみを定義する形式にも対応しています）：
 ```json
 {
   "schema_version": 1,

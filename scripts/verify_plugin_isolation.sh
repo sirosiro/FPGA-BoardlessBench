@@ -20,7 +20,7 @@ echo "=========================================================="
 
 # 検出対象の禁止プラグインキーワード（正規表現）
 # サードパーティ固有のバイナリ名、デーモン名、スクリプト名、固有SHM名
-FORBIDDEN_REGEX="(space_guidance|pilot\.py|rct_z80|retro_core_tracer|fbb_space_guidance_shm|sg_avionics|space_physics_plant)"
+FORBIDDEN_REGEX="(space_guidance|pilot\.py|rct_z80|retro_core_tracer|fbb_space_guidance_shm|sg_avionics|space_physics_plant|gridaligner|grid_aligner|ga-control-pane)"
 
 # 検査対象ファイルおよびディレクトリ（F-BB コアコンポーネント）
 INSPECT_TARGETS=(

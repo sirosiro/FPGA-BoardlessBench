@@ -1,6 +1,6 @@
 > [!NOTE]
 > **【歴史的構想アーカイブ】**
-> 本ドキュメントはプロジェクト初期フェーズ（Phase 1: `Makefile` 構成・`config.dts` 単体運用期）の初期仕様書であり、現行の最新仕様（CMake / `config.gtr` 分離 / PPA・DPPA / 38シナリオ構成）との重複および混乱を避けるためアーカイブ整理したものです。
+> 本ドキュメントはプロジェクト初期フェーズ（Phase 1: `Makefile` 構成・`config.dts` 単体運用期）の初期仕様書であり、現行の最新仕様（CMake / `config.gtr` 分離 / PPA・DPPA / 39シナリオ構成）との重複および混乱を避けるためアーカイブ整理したものです。
 > 現行の正式仕様・構成・機能対応表については、以下を参照してください：
 > - [ARCHITECTURE_MANIFEST.md](../../ARCHITECTURE_MANIFEST.md)
 > - [README.md](../../README.md)

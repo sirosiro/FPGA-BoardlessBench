@@ -447,7 +447,7 @@
         2. `config.dts` からすべての `registers = ...;` 独自プロパティを排除し、実機ボード（Yocto/PetaLinux等）と完全同一のファイル共有を実現。
         3. `config.gtr` において `/include/ "config.dts"` および `&label { registers = ...; };` 構文を採用し、Linux Device Tree の参照結合セマンティクスに完全準拠。
         4. `scripts/vfpga/parser.py`、CLI（`bin/fbb`）、Webダッシュボード（`server.js`、React コンポーネント）、ビルドインフラ（`start_lab.sh`、`scenario_runner.sh`）を `config.gtr` 優先（`config.dts` 透過フォールバック）に対応。
-        5. F-BB コア（当時 36 シナリオ、現行 38 シナリオ）、`RetroCoreTracer-FBB`、`SpaceGuidance-FBB` の全エコシステムにおいて GTR 分離を一括適用。
+        5. F-BB コア（当時 36 シナリオ、現行 39 シナリオ）、`RetroCoreTracer-FBB`、`SpaceGuidance-FBB`、`GridAligner-FBB` の全エコシステムにおいて GTR 分離を一括適用。
   - **Rationale:**
         1. 初学者の教育的純度の保護: Linux デバイスツリーの標準規約に反する独自拡張（DTSへのレジスタ直書き等）を排除し、初学者が本物のLinuxカーネル開発に通用する正しい知識を身につけられるようにするため。
         2. 実機への完全透過移行: `config.dts` を1行も修正することなくそのまま本番 Linux 環境へ投入・ビルド可能とするため。

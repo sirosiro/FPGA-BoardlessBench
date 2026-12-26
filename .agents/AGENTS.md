@@ -14,6 +14,7 @@
 - **コード規模計測における `cloc` 使用の標準化**: 今後、プロジェクトのコード量・ファイル数・行数統計を調査・集計・ドキュメント更新する際は、必ず事前に `./tests/run_tests.sh --clean --cleanall` を実行して動的ロードされた外部 RTOS ソース等を完全にクリーンオフした上で、`cloc . --exclude-dir=build,node_modules,dist,obj_dir,.git,.vscode,.gemini,brain,scratch,assets` コマンドを使用し、F-BB 独自の正確な純プログラム行数 (Pure LOC)・コメント行数・空行数を計測・記録すること。
 - **Git Push の完全禁止（厳格遵守）**: エージェントによるリモートリポジトリへの `git push` は、理由の如何を問わず一切禁止とする。エージェントが担当するバージョン管理操作はローカルリポジトリでのコミット（`git commit`）までに厳格に留め、リモートへの反映・プッシュは常にユーザー自身の手動操作に委ねること。
 - **プラグイン完全隔離原則（F-BBコアへの具象名混入の絶対禁止）**: F-BBのコアソースコード（`dashboard/server.js`、`start_lab.sh`、`src/controller/vlogic_controller.py`、`scripts/` 等）に、特定のサードパーティ・プラグインや外部シナリオの具象名（例: `space_guidance_*`, `pilot.py`, `rct_*` 等）を直接記述・ハードコードすることを例外なく一切禁止する。プロセスライフサイクル管理は `/tmp/fbb_app.pid` によるPGID隔離、テレメトリは `/tmp/fbb_scenario_telemetry.json` 等の抽象契約に厳格に限定し、コミット前に必ず `./scripts/verify_plugin_isolation.sh` で違反ゼロであることを検証すること。
+- **ダッシュボード UI スモークテストとスクリーンショット確認（任意導入方針の遵守）**: `dashboard/`・DPPA ペイン（`panes/`）・`fbb_layout.json`・`src/controller/vlogic_controller.py` 等を変更した場合、またはリグレッション検証を依頼された場合は、Playwright が任意導入されているかを確認し（未導入環境へ勝手にインストールしたり標準回帰 `tests/run_tests.sh` へ必須化したりしないこと）、**導入済みの場合**は [tests/ui_smoke/check_dashboard.py](file:///workspaces/FPGA-BoardlessBench/tests/ui_smoke/check_dashboard.py) を `--scenario <対象> --screenshot <PNGパス>` 付きで実行し、取得したスクリーンショットを目視確認したうえで報告に添付すること（Docker コンテナ内ではホスト側 Chrome リモートデバッグ依存の `browser` サブエージェントより優先する）。**未導入の場合**は検証済みと扱わず、「Playwright 未導入のため UI スモーク未実施」と明記して報告すること（Chrome リモートデバッグが利用可能な場合のみ `browser` サブエージェントで補完する）。
 - **Markdownドキュメント作成時の標準用語遵守（AI造語の禁止）**: `README.md`・`ARCHITECTURE_MANIFEST.md`・設計書・各種ガイド等の Markdown ファイルを新規作成・編集する際は、AI 独自の造語・不自然な直訳表現（例: 「無言の破綻」「慣性順伝播」「開閉原則」「粗暴な〜」「無断裂取得」等）や、技術文書として過度なスラング・誇張表現（例: 「爆速」「カンペ」「ゴリゴリ魔改造」等）を使用せず、標準的な技術用語（例: 「暗黙の破綻」「開放/閉鎖原則 (OCP)」等）を用いること。また、プロジェクト公式の略称・用語（`PPA`、`DPPA`、`C-Shim`、`GTR`、`fbb lab ./plugins/...` 等）および表現を統一すること。ただし、`☕ コラム` や `作者からのメッセージ` 等の意図的なカジュアル文体、およびプロジェクト固有の定着済み用語（`Time-Travel Debugging`、`Bus Glow`、`Decoupled Observability`、`実機透過性`、`Zero-Touch`、`シード値再現型カオス障害注入` 等）はこの限りではない。
 
 # High-Level Model Routing (利用シーン別モデル＆推論深度ルーティングプロトコル)
@@ -111,6 +112,7 @@
    - 作業内容が「High-Level Model Routing」の切り替えトリガー（`Gemini Helium` / `Gemini 4 Neon` / `Orchestrator` / `Gemini 4 Carbon` および推論レベル `Low`〜`Extra High`）に合致するか？ 合致する場合は作業着手前やフェーズ移行時に適切なモデルと推論レベルへの切り替えをプロアクティブに提案すること。
 2. **実行前の最終ゲートチェック**:
    - Markdown ファイルを新規作成・編集した場合、AI 独自の造語・過度なスラング・用語ブレ（標準用語や `PPA` / `DPPA` / `GTR` / `C-Shim` 等の公式名称からの逸脱）が混入していないか確認したか？
+   - `dashboard/`・DPPA ペイン（`panes/`）・`fbb_layout.json`・`src/controller/vlogic_controller.py` 等の変更、またはリグレッション検証を含む場合、Playwright 導入有無を確認し、導入済みであれば [tests/ui_smoke/check_dashboard.py](file:///workspaces/FPGA-BoardlessBench/tests/ui_smoke/check_dashboard.py) の `--screenshot` 付き実行と画像確認・提示を行ったか（未導入の場合は未実施と明記したか）？
    - コミット実行時、メッセージは Ollama から返ってきた出力結果を適用しているか？
    - コミットの実行前に、必ずユーザーのレビューおよび明示的な承認（レビュー終了の合意）を得ているか？（**厳守項目**）
 3. **Git Push の完全禁止（厳守項目）**:
