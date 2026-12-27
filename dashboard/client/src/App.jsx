@@ -27,13 +27,15 @@ function DashboardInner() {
     chaosConfig,
     hdmiFps,
     hdmiTouchEnabled,
+    hdmiAudioEnabled,
     setTracerState, 
     setMonitorState, 
     setHiddenTraceKeys,
     restorePluginPaneStates,
     restoreChaosConfig,
     restoreHdmiFps,
-    restoreHdmiTouchEnabled
+    restoreHdmiTouchEnabled,
+    restoreHdmiAudioEnabled
   } = useDashboard();
   const apiRef = useRef(null);
   const [saveStatus, setSaveStatus] = useState('Save Layout');
@@ -128,9 +130,12 @@ function DashboardInner() {
         if (layoutData?._fbb_pane_state?.hdmi?.touch !== undefined) {
           restoreHdmiTouchEnabled(layoutData._fbb_pane_state.hdmi.touch);
         }
+        if (layoutData?._fbb_pane_state?.hdmi?.audio !== undefined) {
+          restoreHdmiAudioEnabled(layoutData._fbb_pane_state.hdmi.audio);
+        }
       })
       .catch(() => {});
-  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates, restoreChaosConfig, restoreHdmiFps, restoreHdmiTouchEnabled]);
+  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates, restoreChaosConfig, restoreHdmiFps, restoreHdmiTouchEnabled, restoreHdmiAudioEnabled]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -399,7 +404,7 @@ function DashboardInner() {
       hiddenTraceKeys: hiddenTraceKeys,
       panes: pluginPaneStates,
       chaos: chaosConfig,
-      hdmi: { fps: hdmiFps, touch: hdmiTouchEnabled }
+      hdmi: { fps: hdmiFps, touch: hdmiTouchEnabled, audio: hdmiAudioEnabled }
     };
 
     const layoutUrl = screenParam && screenParam !== 'main' && screenParam !== 'default'

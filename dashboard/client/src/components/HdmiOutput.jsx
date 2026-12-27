@@ -1,9 +1,9 @@
 /**
- * @intent:responsibility バイナリ hdmi-frame（Blob URL）プレビュー表示、Fit/ズーム制御、実測 FPS 表示および配信 FPS 上限（0〜30）制御ペイン
+ * @intent:responsibility バイナリ hdmi-frame（Blob URL）プレビュー表示、Fit/ズーム制御、実測 FPS 表示、配信 FPS 上限（0〜30）制御、および任意の汎用タッチ入力（Touch: OFF/ON）・音声出力トグル（Audio: OFF/ON）ペイン
  */
 import { useState, useEffect, useRef } from 'react';
 import { useDashboard } from './DashboardContext';
-import { Tv, AlertCircle, ZoomIn, ZoomOut, RotateCcw, Gauge, Pause, Play, Crosshair } from 'lucide-react';
+import { Tv, AlertCircle, ZoomIn, ZoomOut, RotateCcw, Gauge, Pause, Play, Crosshair, Volume2, VolumeX } from 'lucide-react';
 
 const HdmiOutput = () => {
   const {
@@ -12,6 +12,8 @@ const HdmiOutput = () => {
     updateHdmiFps,
     hdmiTouchEnabled,
     updateHdmiTouchEnabled,
+    hdmiAudioEnabled,
+    updateHdmiAudioEnabled,
     hdmiPointer,
     updateHdmiPointer
   } = useDashboard();
@@ -246,6 +248,26 @@ const HdmiOutput = () => {
                   ({hdmiPointer.x},{hdmiPointer.y})
                 </span>
               )}
+              <button
+                onClick={() => updateHdmiAudioEnabled(!hdmiAudioEnabled)}
+                title={hdmiAudioEnabled ? 'Mute HDMI speaker output' : 'Enable HDMI speaker output (default muted for autoplay)'}
+                style={{
+                  background: hdmiAudioEnabled ? '#0c4a6e' : '#21262d',
+                  border: `1px solid ${hdmiAudioEnabled ? '#0284c7' : '#30363d'}`,
+                  color: hdmiAudioEnabled ? '#e0f2fe' : '#8b949e',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '3px 7px',
+                  borderRadius: '4px',
+                  fontSize: '0.72rem',
+                  fontWeight: 600
+                }}
+              >
+                {hdmiAudioEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
+                <span>{hdmiAudioEnabled ? 'Audio: ON' : 'Audio: OFF'}</span>
+              </button>
             </div>
             <div style={{ width: '1px', height: '16px', background: '#30363d' }} />
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

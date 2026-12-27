@@ -143,6 +143,7 @@ export const DashboardProvider = ({ children }) => {
   const [hdmiFrame, setHdmiFrame] = useState(null);
   const [hdmiFps, setHdmiFps] = useState(20);
   const [hdmiTouchEnabled, setHdmiTouchEnabled] = useState(false);
+  const [hdmiAudioEnabled, setHdmiAudioEnabled] = useState(false);
   const [hdmiPointer, setHdmiPointer] = useState(null);
   const hdmiBlobUrlsRef = useRef([]);
   const normalizeHdmiFps = (raw) => {
@@ -330,6 +331,8 @@ export const DashboardProvider = ({ children }) => {
             setHdmiFps(next);
           } else if (type === 'SYNC_HDMI_TOUCH' && payload !== undefined) {
             setHdmiTouchEnabled(Boolean(payload));
+          } else if (type === 'SYNC_HDMI_AUDIO' && payload !== undefined) {
+            setHdmiAudioEnabled(Boolean(payload));
           } else if (type === 'SYNC_HDMI_POINTER' && payload) {
             setHdmiPointer(payload);
           }
@@ -497,6 +500,18 @@ export const DashboardProvider = ({ children }) => {
     updateHdmiTouchEnabled(enabled);
   }, [updateHdmiTouchEnabled]);
 
+  const updateHdmiAudioEnabled = useCallback((enabled) => {
+    const next = Boolean(enabled);
+    setHdmiAudioEnabled(next);
+    postSyncMessage('SYNC_HDMI_AUDIO', next);
+    return next;
+  }, [postSyncMessage]);
+
+  const restoreHdmiAudioEnabled = useCallback((enabled) => {
+    if (enabled === undefined || enabled === null) return;
+    updateHdmiAudioEnabled(enabled);
+  }, [updateHdmiAudioEnabled]);
+
   const updateHdmiPointer = useCallback((payload) => {
     setHdmiPointer(payload);
     postSyncMessage('SYNC_HDMI_POINTER', payload);
@@ -546,6 +561,9 @@ export const DashboardProvider = ({ children }) => {
     hdmiTouchEnabled,
     updateHdmiTouchEnabled,
     restoreHdmiTouchEnabled,
+    hdmiAudioEnabled,
+    updateHdmiAudioEnabled,
+    restoreHdmiAudioEnabled,
     hdmiPointer,
     updateHdmiPointer,
     displayFrame,
@@ -586,6 +604,9 @@ export const DashboardProvider = ({ children }) => {
     hdmiTouchEnabled,
     updateHdmiTouchEnabled,
     restoreHdmiTouchEnabled,
+    hdmiAudioEnabled,
+    updateHdmiAudioEnabled,
+    restoreHdmiAudioEnabled,
     hdmiPointer,
     updateHdmiPointer,
     displayFrame,
