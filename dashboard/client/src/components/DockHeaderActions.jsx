@@ -1,16 +1,52 @@
 /**
- * @intent:responsibility Dockview タブヘッダー右端へ別ウィンドウ切り出し（fbb:popout）ボタンを描画する拡張アクション
+ * @intent:responsibility Dockview タブヘッダー右端へ同一ウィンドウ内最大化/復帰（maximizeGroup）および別ウィンドウ切り出し（fbb:popout）ボタンを描画する拡張アクション
  * @file DockHeaderActions.jsx
  * @brief Header actions renderer for Dockview tab groups
- * 
- * Renders an action button on the right side of Dockview tab headers (VS Code style).
- * Allows users to pop out the currently active tab into an independent browser window
- * for multi-monitor viewing.
  */
 
-import { ExternalLink } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { ExternalLink, Maximize2, Minimize2 } from 'lucide-react';
 
 export default function DockHeaderActions(props) {
+  const group = props.group;
+  const containerApi = props.containerApi;
+  const [isMaximized, setIsMaximized] = useState(() => Boolean(group?.api?.isMaximized?.()));
+
+  useEffect(() => {
+    setIsMaximized(Boolean(group?.api?.isMaximized?.()));
+    if (!containerApi?.onDidMaximizedGroupChange) return undefined;
+    const disposable = containerApi.onDidMaximizedGroupChange(() => {
+      setIsMaximized(Boolean(group?.api?.isMaximized?.()));
+    });
+    return () => {
+      try { disposable?.dispose?.(); } catch (_) {}
+    };
+  }, [containerApi, group]);
+
+  useEffect(() => {
+    if (!isMaximized) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+      if (group?.api?.isMaximized?.()) {
+        group.api.exitMaximized();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMaximized, group]);
+
+  const handleToggleMaximize = () => {
+    const api = group?.api;
+    if (!api) return;
+    if (api.isMaximized?.()) {
+      api.exitMaximized?.();
+    } else {
+      api.maximize?.();
+    }
+  };
+
   const handlePopout = () => {
     // In dockview-react, activePanel is provided directly in props,
     // or via props.group.activePanel / props.containerApi.activePanel
@@ -33,7 +69,7 @@ export default function DockHeaderActions(props) {
     );
 
     if (!win) {
-      alert('Pop-up window was blocked by the browser. Please check Safari "Pop-up Windows" permissions for http://localhost:8080.');
+      alert('Pop-up window was blocked. Please allow pop-ups for http://localhost:8080 in your browser settings.');
       return;
     }
 
@@ -49,30 +85,50 @@ export default function DockHeaderActions(props) {
     }));
   };
 
+  const iconBtnStyle = (active = false) => ({
+    background: active ? '#21262d' : 'transparent',
+    border: 'none',
+    color: active ? '#58a6ff' : '#8b949e',
+    cursor: 'pointer',
+    padding: '3px 5px',
+    borderRadius: '4px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    transition: 'color 0.15s, background-color 0.15s'
+  });
+
   return (
     <div
       style={{
         display: 'flex',
         alignItems: 'center',
+        gap: '2px',
         paddingRight: '6px',
         height: '100%'
       }}
     >
       <button
+        onClick={handleToggleMaximize}
+        title={isMaximized ? 'Restore pane (Esc)' : 'Maximize pane in window (同一ウィンドウ内で最大化)'}
+        aria-label={isMaximized ? 'Restore pane' : 'Maximize pane'}
+        style={iconBtnStyle(isMaximized)}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.color = '#58a6ff';
+          e.currentTarget.style.backgroundColor = '#21262d';
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.color = isMaximized ? '#58a6ff' : '#8b949e';
+          e.currentTarget.style.backgroundColor = isMaximized ? '#21262d' : 'transparent';
+        }}
+      >
+        {isMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+      </button>
+      <button
         onClick={handlePopout}
         title="Pop out to separate window (別ウィンドウで開く)"
-        style={{
-          background: 'transparent',
-          border: 'none',
-          color: '#8b949e',
-          cursor: 'pointer',
-          padding: '3px 5px',
-          borderRadius: '4px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          transition: 'color 0.15s, background-color 0.15s'
-        }}
+        aria-label="Pop out to separate window"
+        style={iconBtnStyle(false)}
         onMouseEnter={(e) => {
           e.currentTarget.style.color = '#58a6ff';
           e.currentTarget.style.backgroundColor = '#21262d';
