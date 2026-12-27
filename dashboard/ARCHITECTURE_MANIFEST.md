@@ -50,6 +50,7 @@
     - **マルチコア＆RTLシミュレータ・ライフサイクル管理 API**: 実行中のプロセス（Aコア `test_bin` / Mコア `remoteproc*` / RTL シミュレータ `vfpga_sim`）を `/tmp/fbb_app.pid`・`remoteproc*/pid`・`/tmp/fbb_sim.pid` および非同期 `pgrep` によって自動検知 (`GET /api/scenario/status`)。選択対象ごとの停止 (`POST /api/scenario/stop`)、起動 (`POST /api/scenario/start`)、および再起動 (`POST /api/scenario/restart`) を提供する。RTL 停止時は `vfpga.vcd` を安全にクローズするため `SIGTERM` を優先送信し（未終了時のみ `SIGKILL`）、全コア停止状態からの RTL 起動/再起動時は SHM の同一 inode を維持したままゼロ上書き初期化してから最新 `FBB_CHAOS_*` 環境変数付きで `vfpga_sim` を再起動し、RTL カウンタと `AxiStallEngine` 設定を完全に初期化する（FW のみ再起動時は SHM を保持）。
     - **カオス・エンジン・ログ監視**: `/tmp/fbb_chaos_injection.log` をポーリング監視し、発生した障害イベントを WebSocket (`scenario:chaos_event`) 経由でフロントエンドへ即時配信。
     - **レイアウト永続化 API**: シナリオフォルダの `fbb_layout.json`（またはスクリーン指定時は `fbb_layout_${screen}.json`）を通じてレイアウト情報をロード (`GET /api/layout?screen=...`) および保存 (`POST /api/layout?screen=...`) するエンドポイントを提供。
+    - **汎用 SHM バイナリ I/O API (`GET /api/shm/read`, `POST /api/shm/write`)**: マニフェスト宣言済みの `uio` / `gpio` / `dma` 共有メモリ領域に対して、生バイト列の Pull 型読み出し（`application/octet-stream`, `Cache-Control: no-store`）および Base64 バイナリ書き込みを提供する汎用エンドポイント。宣言済みデバイス名のみ許可し、サイズ上限（`1 MiB`）・オフセット境界検証を実施する。**拡張時の禁止事項と境界条件は [Section 3.14](#314-汎用-shm-バイナリ-io-api-境界ガードレール規約-generic-shm-binary-readwrite-boundary--guardrail-protocol) を厳守すること**。
     - **シナリオファイル安全アクセス API (Generic Script Bridge)**: 実行中シナリオフォルダ内のスクリプト・ソースファイル（読取は `.py`, `.c`, `.h`, `.cpp`, `.hpp`, `.dts`, `.dtsi`, `.json`, `.txt`, `.md`, `.sh`, `.v`, `.sv` — `ALLOWED_SCENARIO_FILE_EXTENSIONS`、書込は `.sh` を除外した `WRITABLE_SCENARIO_FILE_EXTENSIONS`）を Web エディタから直接参照・編集・復元するためのセキュアなエンドポイント (`GET /api/scenario/file?name=...`, `POST /api/scenario/file`) を提供。パストラバーサル防止 (`..` / 絶対パス / NULL バイト遮断)、`fs.realpathSync()` によるシンボリックリンク脱出防御、サンドボックス境界防衛、キャッシュ無効化ヘッダー (`no-store`)、および拡張子ホワイトリスト検証を内蔵。
     - **API・WebSocket セキュリティ境界**: Express / Socket.IO の CORS を `localhost` / `127.0.0.1` / `[::1]`（および環境変数 `FBB_CORS_ORIGINS`）に制限（バインドは `FBB_BIND_HOST`、既定 `0.0.0.0` で Docker ポートフォワードを維持）。`GET /api/file` は `/tmp/`・`/dev/shm/` 配下の非隠し通常 `.json`（`realpathSync` 検証・上限 16MB）、`GET /api/sdcard/dump` は `realpathSync`・境界プレフィックス検証・通常ファイル限定・上限 2MB、`peripheral:action` は `shm_file` 正規表現（`^[A-Za-z0-9._-]{1,64}$`）・`/dev/shm/` 閉じ込め・`lstatSync` 通常ファイル確認・`shm_offset`（`0..65534`）・`rawVal`（`0..65535`）クランプ・`finally` での `fd` クローズを適用。
 - **データ構造**:
@@ -325,6 +326,36 @@ F-BB は、世界中のサードパーティ製ハードウェア・ゲーム・
    - ターミナルや入力フォーム（`input`, `textarea`, `isContentEditable`）へのフォーカス時はキーイベントを透過させ、通常入力を阻害しない。
 6. **マルチウィンドウ・別画面同期 (BroadcastChannel Time-Travel Sync)**:
    - ポップアウトされた子ウィンドウ（マルチモニタ環境の 3D ビューアや Register Monitor）に対しても、`BroadcastChannel('fbb_dashboard_sync')` を介して `SYNC_TIME_TRAVEL` メッセージをブロードキャストし、全画面間で低遅延のシーク連動を維持する。
+
+## 3.14 汎用 SHM バイナリ I/O API 境界・ガードレール規約 (Generic SHM Binary Read/Write Boundary & Guardrail Protocol)
+
+### 1. 背景と設計意図 (Why)
+- `POST /api/shm/write`（書き込み口）のみを設けた片方向構成では、ブラウザ側の DPPA ペインが SHM を正本（Single Source of Truth）として参照できず、独自キャッシュや初期データ二重生成による不整合（リロード・ポップアウト・動画切替・リセット時の乖離）を招く。
+- `GET /api/shm/read` と `POST /api/shm/write` を対称な汎用バイト列 I/O として提供することで、**共有メモリを唯一の正本**に統一しつつ、波形バッファ・DMA ダンプ・フレームバッファ検査など将来の多様なプラグインから再利用可能にする。
+
+### 2. 厳格な境界線・不変条件 (Hard Boundaries & Invariants)
+F-BB コア（`dashboard/server.js` 等）が特定プラグインの仕様を取り込んだり肥大化したりすることを防ぐため、以下 5 項目を**越えてはならない境界線**として規定する。
+
+1. **生バイト列限定・ドメイン意味論のコア混入禁止 (Raw Bytes Only / Zero Domain Semantics)**:
+   - `GET /api/shm/read` および `POST /api/shm/write` が扱うのは `deviceName`・`offset`・`length`・不透明なバイト列（`read`: `application/octet-stream`、`write`: Base64）のみとする。
+   - `server.js` 内に画像・音声・動画・波形フォーマット変換（XRGB32 ↔ RGBA、BMP/PNG エンコード、`width`/`height` 指定、コーデック処理等）や特定プラグイン向けのハッシュ／更新検知ロジックを追加してはならない。
+2. **Pull 型限定・定期ポーリング / WebSocket 配信への混入禁止 (Pull-on-Demand Only)**:
+   - 数十 KiB〜1 MiB 級の共有メモリ領域を、定期監視ループ（`updateShm`）へ組み込んだり Socket.IO で全クライアントへブロードキャストしたりしてはならない。
+   - 転送は必要なタイミングにプラグイン側が明示的に呼び出す Pull 型リクエストに限定し、通常シナリオの帯域・CPU 負荷へ影響させない（`Decoupled Observability` の維持）。
+3. **宣言済み領域限定と境界・サイズ上限の強制 (Declared-Region & Bounded Security)**:
+   - アクセス対象は `manifest.devices` に宣言された `uio` / `gpio` / `dma` 領域のみとし、任意物理アドレス・未宣言領域・ファイルパスの指定を許可しない。
+   - `offset` / `length` は非負・正の整数に限定し、`MAX_SHM_IO_BYTES`（`1 MiB`）・`offset + length <= dev.size`・`shmOffset + length <= stats.size` の境界検証、既存 CORS 制限、および `Cache-Control: no-store` を維持する。
+4. **`mmap` 共有メモリの鮮度保証（`mtimeMs` / 古い `shmBuffer` 参照禁止）**:
+   - `GET /api/shm/read` は `manifest.shm_path` を `fs.openSync(..., 'r')` + `fs.readSync()` で直接読み出し、`finally` で確実にクローズする（Section 2.1 の規約通り `mtimeMs` キャッシュや古い `shmBuffer` スナップショットを返却しない）。
+5. **状態管理・更新通知プロトコルのプラグイン側完結 (Plugin-Owned Protocols)**:
+   - 共有メモリ領域の意味付け、モードフラグ（外部入力／内蔵切替等）、更新検知用シーケンスカウンタ（例: `SRC_SEQ` / `FRAME_SEQ`）、およびデータ生成・変換は 100% プラグイン側（FW および `panes/*/index.js`）に閉じ込める。F-BB コアはそれらを一切解釈しない。
+
+### 3. レビュー却下基準 (PR / Change Rejection Checklist)
+以下のいずれかに該当する変更は、F-BB の汎用性およびプラグイン完全隔離原則（Section 3.12）に反するため採用しない。
+- [ ] `server.js` の `/api/shm/*` に `format` / `width` / `height` / `channels` / `fps` 等のドメイン固有パラメータや変換処理を追加している
+- [ ] プラグイン固有のデバイス名・レジスタ名・SHM レイアウトをコアコードにハードコードしている
+- [ ] `updateShm` や Socket.IO 定期配信に大容量 SHM 領域の読み取り・送信を組み込んでいる
+- [ ] `MAX_SHM_IO_BYTES`（`1 MiB`）上限の撤廃・無制限化、または宣言済み領域外への読み書きを許可している
 
 ## 4. 既知の未解決課題 (Known Open Issues)
 - **多重接続時の競合**: 同一の UART に対して複数のブラウザタブから入力を試みた際の排他制御。

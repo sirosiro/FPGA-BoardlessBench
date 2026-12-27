@@ -2224,6 +2224,128 @@ app.get('/api/layout', (req, res) => {
     }
 });
 
+// Generic bounded binary I/O for declared UIO/GPIO/DMA SHM regions (see dashboard/ARCHITECTURE_MANIFEST.md Section 3.14)
+const MAX_SHM_IO_BYTES = 1024 * 1024; // 1 MiB safety cap
+
+function resolveDeclaredShmRegion(deviceName) {
+    if (!manifest || !manifest.devices || !manifest.shm_path || !fs.existsSync(manifest.shm_path)) {
+        return { status: 503, error: 'SHM backend is not ready' };
+    }
+    if (!deviceName || typeof deviceName !== 'string') {
+        return { status: 400, error: 'Missing or invalid "deviceName"' };
+    }
+    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma');
+    const dev = uioGpioDevs.find(d => d.name === deviceName);
+    if (!dev || !Number.isFinite(dev.base_addr) || !Number.isFinite(dev.size) || dev.size <= 0) {
+        return { status: 404, error: `Declared SHM region not found: ${deviceName}` };
+    }
+    const shmBaseAddr = Math.min(...uioGpioDevs.map(d => d.base_addr || 0));
+    return { dev, shmBaseAddr };
+}
+
+// GET /api/shm/read - Pull-on-demand raw byte read from a declared UIO/GPIO/DMA SHM region
+app.get('/api/shm/read', (req, res) => {
+    const resolved = resolveDeclaredShmRegion(req.query.deviceName);
+    if (resolved.error) {
+        return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const { dev, shmBaseAddr } = resolved;
+    const relOffset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+    if (!Number.isInteger(relOffset) || relOffset < 0) {
+        return res.status(400).json({ error: 'Invalid "offset" (must be non-negative integer)' });
+    }
+    const reqLength = req.query.length === undefined ? (dev.size - relOffset) : Number(req.query.length);
+    if (!Number.isInteger(reqLength) || reqLength <= 0 || reqLength > MAX_SHM_IO_BYTES) {
+        return res.status(400).json({ error: `Invalid "length" (must be integer 1..${MAX_SHM_IO_BYTES})` });
+    }
+    if (relOffset + reqLength > dev.size) {
+        return res.status(400).json({ error: `Read exceeds region '${dev.name}' size (${dev.size} bytes)` });
+    }
+
+    const shmOffset = (dev.base_addr - shmBaseAddr) + relOffset;
+    let fd;
+    try {
+        const stats = fs.statSync(manifest.shm_path);
+        if (shmOffset < 0 || shmOffset + reqLength > stats.size) {
+            return res.status(400).json({ error: 'Read exceeds SHM backing file size' });
+        }
+        // Read directly from shm_path (no mtimeMs cache / no stale shmBuffer snapshot)
+        fd = fs.openSync(manifest.shm_path, 'r');
+        const outBuf = Buffer.allocUnsafe(reqLength);
+        let bytesRead = 0;
+        while (bytesRead < reqLength) {
+            const n = fs.readSync(fd, outBuf, bytesRead, reqLength - bytesRead, shmOffset + bytesRead);
+            if (n <= 0) break;
+            bytesRead += n;
+        }
+        if (bytesRead !== reqLength) {
+            return res.status(500).json({ error: 'Short read from SHM region' });
+        }
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).send(outBuf);
+    } catch (err) {
+        console.error(`[Backend Error] /api/shm/read failed: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to read SHM region' });
+    } finally {
+        if (fd !== undefined) {
+            try { fs.closeSync(fd); } catch (_) { }
+        }
+    }
+});
+
+// POST /api/shm/write - Generic bounded binary write into a declared UIO/GPIO/DMA SHM region
+app.post('/api/shm/write', (req, res) => {
+    const { deviceName, offset = 0, data } = req.body || {};
+    const resolved = resolveDeclaredShmRegion(deviceName);
+    if (resolved.error) {
+        return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const { dev, shmBaseAddr } = resolved;
+    if (!data || typeof data !== 'string') {
+        return res.status(400).json({ error: 'Missing or invalid base64 "data"' });
+    }
+    const relOffset = Number(offset);
+    if (!Number.isInteger(relOffset) || relOffset < 0) {
+        return res.status(400).json({ error: 'Invalid "offset" (must be non-negative integer)' });
+    }
+
+    let buf;
+    try {
+        buf = Buffer.from(data, 'base64');
+    } catch (_) {
+        return res.status(400).json({ error: 'Failed to decode base64 payload' });
+    }
+    if (buf.length === 0 || buf.length > MAX_SHM_IO_BYTES) {
+        return res.status(400).json({ error: `Payload size out of range (1..${MAX_SHM_IO_BYTES} bytes)` });
+    }
+    if (relOffset + buf.length > dev.size) {
+        return res.status(400).json({ error: `Write exceeds region '${dev.name}' size (${dev.size} bytes)` });
+    }
+
+    const shmOffset = (dev.base_addr - shmBaseAddr) + relOffset;
+    let fd;
+    try {
+        const stats = fs.statSync(manifest.shm_path);
+        if (shmOffset < 0 || shmOffset + buf.length > stats.size) {
+            return res.status(400).json({ error: 'Write exceeds SHM backing file size' });
+        }
+        fd = fs.openSync(manifest.shm_path, 'r+');
+        fs.writeSync(fd, buf, 0, buf.length, shmOffset);
+        if (shmBuffer && shmOffset + buf.length <= shmBuffer.length) {
+            buf.copy(shmBuffer, shmOffset);
+        }
+        return res.json({ ok: true, deviceName: dev.name, offset: relOffset, bytesWritten: buf.length });
+    } catch (err) {
+        console.error(`[Backend Error] /api/shm/write failed: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to write SHM region' });
+    } finally {
+        if (fd !== undefined) {
+            try { fs.closeSync(fd); } catch (_) { }
+        }
+    }
+});
+
 // POST /api/layout - Save layout file to the active scenario folder (supports ?screen=<id>)
 // @intent:rationale 現在のペイン配置データを、指定されたテストシナリオフォルダ配下に fbb_layout.json（または ?screen=<id> 指定時は fbb_layout_${screen}.json）として永続化保存します。
 app.post('/api/layout', (req, res) => {

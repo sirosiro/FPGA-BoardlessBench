@@ -238,6 +238,8 @@ node server.js
 - `GET /api/manifest`: 現在ロードされているボード構成情報（`board_manifest.json`）を返します。
 - `GET /api/layout`: 現在アクティブなシナリオのフォルダから UI レイアウト情報（`fbb_layout.json`、または `?screen=<id>` 指定時は `fbb_layout_<screen>.json`）を読み込みます。
 - `POST /api/layout`: 現在アクティブなシナリオのフォルダへ UI レイアウト情報（`fbb_layout.json`、または `?screen=<id>` 指定時は `fbb_layout_<screen>.json`）を保存します。
+- `GET /api/shm/read`: マニフェスト宣言済みの `uio` / `gpio` / `dma` SHM 領域から生バイト列を Pull 型で読み出します（`application/octet-stream`, `Cache-Control: no-store`, 上限 `1 MiB`, 領域境界チェック付き。`?deviceName=<name>&offset=<n>&length=<m>`）。ドメイン固有変換や定期配信への組み込み禁止等のガードレールは [dashboard/ARCHITECTURE_MANIFEST.md](ARCHITECTURE_MANIFEST.md#314-汎用-shm-バイナリ-io-api-境界ガードレール規約-generic-shm-binary-readwrite-boundary--guardrail-protocol) を参照してください。
+- `POST /api/shm/write`: マニフェスト宣言済みの `uio` / `gpio` / `dma` SHM 領域へ Base64 バイナリデータを書き込みます（上限 `1 MiB`、領域境界チェック付き。`{ deviceName, offset, data }`）。
 - `GET /api/scenario/status`: 実行中のシナリオ内の各コアプロセス（Aコア/Mコア/RTLシミュレータ等）の PID および稼働状態を取得します。
 - `POST /api/scenario/start`: 停止中のシナリオ（または指定された個別コア）を起動します。
 - `POST /api/scenario/stop`: 実行中のシナリオ（または指定された個別コア）を停止します。
