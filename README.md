@@ -976,27 +976,27 @@ F-BBは、ハードウェア記述言語（RTL）から、低レイヤーのシ�
 
 ビルド成果物（`build`, `dist`, `obj_dir`）、外部パッケージ（`node_modules`）、および一時ファイルを除外し、`./tests/run_tests.sh --clean --cleanall` によって動的取得される外部 RTOS・スケジューラ（FreeRTOS, ThreadX, CMSIS_5, simple-functions-scheduler 等）を除外したリポジトリ全体の静的ソースコードを `cloc` (Count Lines of Code v1.90) にて計測した結果です。
 
-F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 64,216 行 (約 64.2k LOC)**、総行数 **80,285 行**（全 452 ファイル）で構成されています。
+F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 64,714 行 (約 64.7k LOC)**、総行数 **80,793 行**（全 452 ファイル）で構成されています。
 
 > **Project Scale Summary (`cloc` 計測値):**
-> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **64,216 Lines of Code** *(総行数 80,285行 / 452ファイル / コメント 5,391行 / 空行 10,678行)*
-> - **主要言語構成:** *(Markdown/Doc: ~15.2k LOC, C/C++: ~16.8k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~9.1k LOC, JSON: ~7.9k LOC, Python: ~7.0k LOC, JavaScript: ~3.5k LOC)*
+> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall` 時):** **64,714 Lines of Code** *(総行数 80,793行 / 452ファイル / コメント 5,392行 / 空行 10,687行)*
+> - **主要言語構成:** *(Markdown/Doc: ~15.2k LOC, C/C++: ~16.8k LOC (全シナリオFW/Shim/PPA/RTLラッパー), JSX: ~9.2k LOC, JSON: ~7.9k LOC, Python: ~7.0k LOC, JavaScript: ~3.5k LOC, Verilog: ~1.9k LOC)*
 
 | 言語分類 (cloc) | 拡張子 | ファイル数 | 空行 (Blank) | コメント (Comment) | 実コード (Pure LOC) | 総行数 (Total Lines) | 主な構成要素と役割 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Markdown** | `.md` | 140 | 5,371 | 0 | **15,192行** | **20,563行** | システム仕様書、ADR、初学者学習ロードマップ、全39シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
-| **JSX** | `.jsx` | 22 | 718 | 299 | **9,107行** | **10,124行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン） |
+| **Markdown** | `.md` | 140 | 5,371 | 0 | **15,194行** | **20,565行** | システム仕様書、ADR、初学者学習ロードマップ、全39シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
+| **JSX** | `.jsx` | 22 | 726 | 300 | **9,247行** | **10,273行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx`, Recharts, AMR 4特化型コックピットペイン, 各種診断ペイン, HDMI Touch 入力） |
 | **C** | `.c` | 40 | 1,138 | 808 | **8,144行** | **10,090行** | システムコール横取り Shim、エミュレータデーモン、カオス障害注入エンジン、全シナリオ FW（SFS 連携 M コア・`20c` 含む） |
 | **JSON / Manifest** | `.json` | 37 | 0 | 0 | **7,870行** | **7,870行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
 | **C++** | `.cpp` | 25 | 1,049 | 1,000 | **7,077行** | **9,126行** | Verilator シミュレーションコア、PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
-| **Python** | `.py` / CLI | 25 | 1,138 | 2,148 | **7,034行** | **10,320行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成、GDB 拡張自動生成、PPA プラグイン自動起動、ローカル LLM 連携 (`fbb_ollama.py`)、Playwright UI 検証 |
+| **Python** | `.py` / CLI | 25 | 1,139 | 2,148 | **7,042行** | **10,329行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成、GDB 拡張自動生成、PPA プラグイン自動起動、ローカル LLM 連携 (`fbb_ollama.py`)、Playwright UI 検証 |
 | **JavaScript** | `.js` / `.mjs` | 5 | 336 | 137 | **3,471行** | **3,944行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO書き込み・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API、Ollama MCP ブリッジ (`scripts/ollama_chat_mcp.mjs`) |
 | **C/C++ Header** | `.h` / `.hpp` | 43 | 238 | 344 | **1,587行** | **2,169行** | 統一 CLI パーサー (`cli_helper.hpp`)、デバイス共通ヘッダー、レジスタ定義、SFINAE特性 (`sim_traits.h`)、Shimマクロ、Mコア BSP、hardware_interface 互換層 |
-| **Verilog** | `.v` / `.sv` | 24 | 167 | 257 | **1,564行** | **1,988行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, AXI4-Stream 画像フィルタ/幾何変換IP, PWM/QEI/E-STOP回路含む) |
+| **Verilog** | `.v` / `.sv` | 24 | 167 | 257 | **1,912行** | **2,336行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, AXI4-Stream 画像フィルタ/幾何変換IP, PWM/QEI/E-STOP回路含む) |
 | **Bourne Shell** | `.sh` | 43 | 222 | 210 | **1,245行** | **1,677行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
 | **CMake** | `CMakeLists.txt` / `.cmake` | 26 | 135 | 70 | **906行** | **1,111行** | マルチターゲットビルド設定（シナリオ・PPA・カーネル・ハードウェア抽象化層） |
 | **Other / Rust** | `.rs` / `.css` / 他 | 22 | 166 | 118 | **1,019行** | **1,303行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
-| **合計 (SUM Total)** | **-** | **452** | **10,678** | **5,391** | **64,216行** | **80,285行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
+| **合計 (SUM Total)** | **-** | **452** | **10,687** | **5,392** | **64,714行** | **80,793行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
 
 
 > **コード生成エンジンによる動的コード**
