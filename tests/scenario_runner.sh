@@ -214,6 +214,11 @@ cleanup() {
     pkill -f "mcore_.*\.elf" 2>/dev/null || true
     rm -rf /tmp/fbb /tmp/fbb_udmabuf_state /tmp/fbb_can_* /dev/shm/fbb_can_* 2>/dev/null
     rm -f /tmp/vring0 /tmp/vfpga_* /tmp/fbb_compatible /tmp/fbb_model /tmp/uio* /tmp/fbb_uart_* /tmp/vfpga_uart_* /tmp/fbb_spi_* /tmp/fbb_i2c_* /tmp/fbb_uio_irq_* 2>/dev/null
+    local shm_file_expected
+    shm_file_expected=$(grep -oP '#define SHM_FILE "\K[^"]+' "${PROJECT_ROOT}/src/include/vfpga_system_config.h" 2>/dev/null || true)
+    if [ -n "$shm_file_expected" ]; then
+        rm -f "$shm_file_expected" 2>/dev/null
+    fi
 }
 
 # 異常終了時や中断時（Ctrl+C）にプロセスを掃除するように設定
@@ -269,6 +274,11 @@ if [ "$BUILD_ONLY" = true ]; then
 fi
 
 # 3. バックグラウンドプロセスの起動
+# 前回実行時の共有メモリ残留（DMA長さ・GPIO・制御レジスタ等）を防ぐため、起動前に削除する
+SHM_FILE_EXPECTED=$(grep -oP '#define SHM_FILE "\K[^"]+' "${PROJECT_ROOT}/src/include/vfpga_system_config.h" 2>/dev/null || true)
+if [ -n "$SHM_FILE_EXPECTED" ]; then
+    rm -f "$SHM_FILE_EXPECTED" 2>/dev/null
+fi
 echo "[Runner] Starting Backend Controller & RTL Simulator..."
 python3 -u "${CONTROLLER}" "${DTS}" > "${SCENARIO_DIR}/controller.log" 2>&1 &
 CONTROLLER_PID=$!
