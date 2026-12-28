@@ -54,8 +54,10 @@ class BoardModel:
         self.devices = devices
         self.name = name
     def get_uio_device(self):
-        return next((d for d in self.devices if d.type in ['uio', 'gpio', 'dma']), None)
+        return next((d for d in self.devices if d.type in ['uio', 'gpio', 'dma', 'udmabuf']), None)
     def get_uio_devices(self):
-        return [d for d in self.devices if d.type in ['uio', 'gpio', 'dma']]
+        return [d for d in self.devices if d.type in ['uio', 'gpio', 'dma', 'udmabuf']]
+    def get_udmabuf_devices(self):
+        return [d for d in self.devices if d.type == 'udmabuf']
     def get_uart_devices(self):
         return [d for d in self.devices if d.type == 'uart']

@@ -80,13 +80,15 @@ typedef enum {
     FBB_DEV_RPMSG,    // VirtIO/RPMsg vring
     FBB_DEV_CAN,      // SocketCAN bus
     FBB_DEV_GPIOCHIP, // /dev/gpiochip*
-    FBB_DEV_GPIOLINE  // Requested GPIO line handle FD
+    FBB_DEV_GPIOLINE, // Requested GPIO line handle FD
+    FBB_DEV_UDMABUF,  // /dev/udmabuf* DMA buffer
+    FBB_DEV_UDMABUF_SYSFS // /sys/class/u-dma-buf/<name>/sync_for_*
 } FbbDeviceType;
 
 #define MAX_CAN_FILTERS 16
 typedef struct {
     FbbDeviceType type;
-    int sub_id; // bus_id for I2C/CAN, spi_code for SPI, route_idx for UIO, uart_id for UART
+    int sub_id; // bus_id for I2C/CAN, spi_code for SPI, route_idx for UIO/UDMABUF, uart_id for UART
     int eventfd_fd; // UIO IRQ eventfd
     int can_ifindex;
     struct can_filter can_filters[MAX_CAN_FILTERS];
@@ -101,6 +103,8 @@ typedef struct {
     pthread_t uio_irq_thread;
     int uio_irq_stop_fd;
     int uio_irq_active;
+    char udmabuf_name[64];
+    char udmabuf_attr[32];
 } FbbDeviceContext;
 
 static FbbDeviceContext fd_contexts[MAX_FDS];
@@ -512,6 +516,8 @@ struct active_mapping {
     size_t reserved_size;
     unsigned long phys_base;
     char path[128];
+    int is_udmabuf;
+    char udmabuf_name[64];
 };
 #define MAX_ACTIVE_MAPPINGS 32
 static struct active_mapping active_mappings[MAX_ACTIVE_MAPPINGS];
@@ -881,6 +887,63 @@ static void ensure_dir(void) {
     mkdir("/tmp/fbb/sys/class/remoteproc", 0777);
     mkdir("/tmp/fbb/sys/class/remoteproc/remoteproc0", 0777);
     mkdir("/tmp/fbb/sys/class/uio", 0777);
+    mkdir("/tmp/fbb/sys/class/u-dma-buf", 0777);
+    mkdir("/tmp/fbb_udmabuf_state", 0777);
+}
+
+static int is_udmabuf_route(int route_idx) {
+    if (route_idx < 0 || route_idx >= (int)(sizeof(routes) / sizeof(routes[0]))) return 0;
+    return (routes[route_idx].path && strncmp(routes[route_idx].path, "/dev/udmabuf", 12) == 0);
+}
+
+static int find_udmabuf_route_by_name(const char *dev_name) {
+    if (!dev_name || !dev_name[0]) return -1;
+    for (int i = 0; i < (int)(sizeof(routes) / sizeof(routes[0])); i++) {
+        if (!is_udmabuf_route(i)) continue;
+        const char *base = routes[i].path + 5; // strip "/dev/"
+        if (strcmp(base, dev_name) == 0) return i;
+    }
+    return -1;
+}
+
+static uint64_t udmabuf_shim_read_u64(const char *path, uint64_t def_val) {
+    if (!original_open) original_open = dlsym(RTLD_NEXT, "open");
+    if (!original_read) original_read = dlsym(RTLD_NEXT, "read");
+    if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+    if (!original_open || !original_read || !original_close) return def_val;
+    int fd = original_open(path, O_RDONLY, 0);
+    if (fd < 0) return def_val;
+    char buf[64];
+    ssize_t n = original_read(fd, buf, sizeof(buf) - 1);
+    original_close(fd);
+    if (n <= 0) return def_val;
+    buf[n] = '\0';
+    char *endp = NULL;
+    unsigned long long parsed = strtoull(buf, &endp, 0);
+    return (endp != buf) ? (uint64_t)parsed : def_val;
+}
+
+static int udmabuf_shim_cache_check_enabled(void) {
+    const char *env = getenv("FBB_UDMABUF_CACHE_CHECK");
+    if (!env || env[0] == '\0') return 1;
+    return !(strcmp(env, "0") == 0 || strcasecmp(env, "false") == 0 || strcasecmp(env, "off") == 0);
+}
+
+static void udmabuf_shim_log_violation(const char *dev_name, const char *op, const char *reason,
+                                       unsigned long addr, unsigned long len, const char *detail) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    unsigned long long ts_ms = (unsigned long long)tv.tv_sec * 1000ULL + (tv.tv_usec / 1000);
+    fprintf(stderr,
+            "\033[1;33m[F-BB UDMABUF CACHE VIOLATION] dev=%%s op=%%s reason=%%s addr=0x%%08lX len=%%lu %%s\033[0m\n",
+            dev_name, op, reason, addr, len, detail ? detail : "");
+    if (!original_fopen) original_fopen = dlsym(RTLD_NEXT, "fopen");
+    FILE *vf = original_fopen ? original_fopen("/tmp/fbb_protocol_violations.log", "a") : NULL;
+    if (vf) {
+        fprintf(vf, "[ts=%%llu] [UDMABUF_CACHE_VIOLATION] dev=%%s op=%%s reason=%%s addr=0x%%08lX len=%%lu %%s\n",
+                ts_ms, dev_name, op, reason, addr, len, detail ? detail : "");
+        fclose(vf);
+    }
 }
 
 static void write_sysfs_text(const char *path, const char *text) {
@@ -944,6 +1007,128 @@ static void ensure_uio_sysfs(void) {
     }
 }
 
+static void ensure_udmabuf_sysfs(void) {
+    ensure_dir();
+    if (!original_access) original_access = dlsym(RTLD_NEXT, "access");
+    for (int i = 0; i < (int)(sizeof(routes) / sizeof(routes[0])); i++) {
+        if (!is_udmabuf_route(i)) continue;
+        const char *dev_name = routes[i].path + 5; // "udmabuf0", ...
+        char dev_dir[256];
+        char file_path[384];
+        char buf[128];
+
+        snprintf(dev_dir, sizeof(dev_dir), "/tmp/fbb/sys/class/u-dma-buf/%%s", dev_name);
+        snprintf(file_path, sizeof(file_path), "%%s/phys_addr", dev_dir);
+        if (original_access && original_access(file_path, F_OK) == 0) {
+            continue;
+        }
+        mkdir(dev_dir, 0777);
+
+        snprintf(buf, sizeof(buf), "0x%%08lx\n", routes[i].base_addr);
+        write_sysfs_text(file_path, buf);
+
+        snprintf(file_path, sizeof(file_path), "%%s/size", dev_dir);
+        snprintf(buf, sizeof(buf), "%%lu\n", routes[i].size);
+        write_sysfs_text(file_path, buf);
+
+        snprintf(file_path, sizeof(file_path), "%%s/sync_mode", dev_dir);
+        write_sysfs_text(file_path, "1\n");
+
+        snprintf(file_path, sizeof(file_path), "%%s/sync_offset", dev_dir);
+        write_sysfs_text(file_path, "0\n");
+
+        snprintf(file_path, sizeof(file_path), "%%s/sync_size", dev_dir);
+        snprintf(buf, sizeof(buf), "%%lu\n", routes[i].size);
+        write_sysfs_text(file_path, buf);
+
+        snprintf(file_path, sizeof(file_path), "%%s/sync_direction", dev_dir);
+        write_sysfs_text(file_path, "0\n");
+
+        snprintf(file_path, sizeof(file_path), "%%s/sync_for_cpu", dev_dir);
+        write_sysfs_text(file_path, "0\n");
+
+        snprintf(file_path, sizeof(file_path), "%%s/sync_for_device", dev_dir);
+        write_sysfs_text(file_path, "0\n");
+
+        snprintf(file_path, sizeof(file_path), "%%s/dma_coherent", dev_dir);
+        write_sysfs_text(file_path, "0\n");
+    }
+}
+
+static void udmabuf_validate_cpu_sync(const char *dev_name, int is_unmap) {
+    int ridx = find_udmabuf_route_by_name(dev_name);
+    if (ridx < 0 || !udmabuf_shim_cache_check_enabled()) return;
+
+    char p_osync[256], p_coh[256], p_state[256], p_cpu[256], p_off[256], p_sz[256], p_dir[256];
+    snprintf(p_osync, sizeof(p_osync), "/tmp/fbb_udmabuf_state/%%s.osync", dev_name);
+    snprintf(p_coh,   sizeof(p_coh),   "/tmp/fbb/sys/class/u-dma-buf/%%s/dma_coherent", dev_name);
+    if (udmabuf_shim_read_u64(p_osync, 0) != 0 || udmabuf_shim_read_u64(p_coh, 0) != 0) {
+        return;
+    }
+
+    snprintf(p_state, sizeof(p_state), "/tmp/fbb_udmabuf_state/%%s.dma_write", dev_name);
+    snprintf(p_cpu,   sizeof(p_cpu),   "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_for_cpu", dev_name);
+    snprintf(p_off,   sizeof(p_off),   "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_offset", dev_name);
+    snprintf(p_sz,    sizeof(p_sz),    "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_size", dev_name);
+    snprintf(p_dir,   sizeof(p_dir),   "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_direction", dev_name);
+
+    unsigned long long pending = 0, prev_off = 0, prev_len = 0;
+    if (!original_fopen) original_fopen = dlsym(RTLD_NEXT, "fopen");
+    FILE *sf = original_fopen ? original_fopen(p_state, "r") : NULL;
+    if (sf) {
+        (void)fscanf(sf, "%%llu %%llu %%llu", &pending, &prev_off, &prev_len);
+        fclose(sf);
+    }
+
+    uint64_t cpu_trig = udmabuf_shim_read_u64(p_cpu, 0);
+    uint64_t s_off = udmabuf_shim_read_u64(p_off, 0);
+    uint64_t s_sz  = udmabuf_shim_read_u64(p_sz, routes[ridx].size);
+    uint64_t s_dir = udmabuf_shim_read_u64(p_dir, 0);
+    unsigned long buf_size = routes[ridx].size;
+    unsigned long base_addr = routes[ridx].base_addr;
+    char extra[160];
+
+    if (cpu_trig != 0) {
+        if (s_sz == 0 || s_off > buf_size || s_sz > buf_size - s_off) {
+            snprintf(extra, sizeof(extra), "sync_offset=%%llu sync_size=%%llu buf_size=%%lu",
+                     (unsigned long long)s_off, (unsigned long long)s_sz, buf_size);
+            udmabuf_shim_log_violation(dev_name, "CPU_SYNC", "sync_range_overflow", base_addr, (unsigned long)s_sz, extra);
+        } else if (s_dir != 0 && s_dir != 2) {
+            snprintf(extra, sizeof(extra), "sync_direction=%%llu expected=0_or_2", (unsigned long long)s_dir);
+            udmabuf_shim_log_violation(dev_name, "CPU_SYNC", "wrong_direction",
+                                       base_addr + (unsigned long)prev_off, (unsigned long)prev_len, extra);
+        } else if (pending != 0 && (prev_off < s_off || (prev_off + prev_len) > (s_off + s_sz))) {
+            snprintf(extra, sizeof(extra), "req=[%%llu..%%llu) synced=[%%llu..%%llu)",
+                     prev_off, prev_off + prev_len, (unsigned long long)s_off, (unsigned long long)(s_off + s_sz));
+            udmabuf_shim_log_violation(dev_name, "CPU_SYNC", "range_not_covered",
+                                       base_addr + (unsigned long)prev_off, (unsigned long)prev_len, extra);
+        }
+        write_sysfs_text(p_state, "0 0 0\n");
+        write_sysfs_text(p_cpu, "0\n");
+    } else if (is_unmap && pending != 0) {
+        udmabuf_shim_log_violation(dev_name, "CPU_UNMAP", "missing_sync_for_cpu",
+                                   base_addr + (unsigned long)prev_off, (unsigned long)prev_len,
+                                   "hint=write_1_to_sync_for_cpu_after_dma_write");
+        write_sysfs_text(p_state, "0 0 0\n");
+    }
+}
+
+static int parse_udmabuf_sysfs_attr(const char *path, char *out_dev, size_t dev_sz, char *out_attr, size_t attr_sz) {
+    const char *prefix = "/tmp/fbb/sys/class/u-dma-buf/";
+    size_t plen = strlen(prefix);
+    if (!path || strncmp(path, prefix, plen) != 0) return 0;
+    const char *rest = path + plen;
+    const char *slash = strchr(rest, '/');
+    if (!slash || slash == rest || slash[1] == '\0' || strchr(slash + 1, '/') != NULL) return 0;
+    size_t dlen = (size_t)(slash - rest);
+    if (dlen >= dev_sz) dlen = dev_sz - 1;
+    memcpy(out_dev, rest, dlen);
+    out_dev[dlen] = '\0';
+    strncpy(out_attr, slash + 1, attr_sz - 1);
+    out_attr[attr_sz - 1] = '\0';
+    return 1;
+}
+
 static const char *redirect_sys_path(const char *pathname, char *buf, size_t buf_sz, int *is_remoteproc_write) {
     if (is_remoteproc_write) *is_remoteproc_write = 0;
     if (pathname == NULL) return NULL;
@@ -975,6 +1160,16 @@ static const char *redirect_sys_path(const char *pathname, char *buf, size_t buf
     if (strncmp(pathname, "/sys/class/uio/", 15) == 0) {
         ensure_uio_sysfs();
         snprintf(buf, buf_sz, "/tmp/fbb/sys/class/uio/%%s", pathname + 15);
+        return buf;
+    }
+    if (strcmp(pathname, "/sys/class/u-dma-buf") == 0) {
+        ensure_udmabuf_sysfs();
+        snprintf(buf, buf_sz, "/tmp/fbb/sys/class/u-dma-buf");
+        return buf;
+    }
+    if (strncmp(pathname, "/sys/class/u-dma-buf/", 21) == 0) {
+        ensure_udmabuf_sysfs();
+        snprintf(buf, buf_sz, "/tmp/fbb/sys/class/u-dma-buf/%%s", pathname + 21);
         return buf;
     }
     if (strcmp(pathname, "/sys/firmware/devicetree/base/compatible") == 0) {
@@ -1173,6 +1368,24 @@ static int handle_open_common(int is_at, int dirfd, const char *pathname, int fl
 
     int route_idx = 0;
     if (find_route_by_path(pathname, &route_idx)) {
+        if (route_idx != -1 && is_udmabuf_route(route_idx)) {
+            ensure_udmabuf_sysfs();
+            int fd = is_at ? orig_at(dirfd, "/dev/null", flags & ~(O_CREAT | O_TRUNC), mode)
+                           : orig_plain("/dev/null", flags & ~(O_CREAT | O_TRUNC), mode);
+            if (fd != -1 && fd < MAX_FDS) {
+                const char *dev_name = routes[route_idx].path + 5;
+                memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+                fd_contexts[fd].type = FBB_DEV_UDMABUF;
+                fd_contexts[fd].sub_id = route_idx;
+                fd_contexts[fd].eventfd_fd = -1;
+                fd_contexts[fd].uio_irq_stop_fd = -1;
+                strncpy(fd_contexts[fd].udmabuf_name, dev_name, sizeof(fd_contexts[fd].udmabuf_name) - 1);
+                char osync_path[256];
+                snprintf(osync_path, sizeof(osync_path), "/tmp/fbb_udmabuf_state/%%s.osync", dev_name);
+                write_sysfs_text(osync_path, (flags & O_SYNC) ? "1\n" : "0\n");
+            }
+            return fd;
+        }
         if (route_idx != -1) {
             return open_uio_eventfd(route_idx, flags);
         }
@@ -1181,6 +1394,21 @@ static int handle_open_common(int is_at, int dirfd, const char *pathname, int fl
             memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
             fd_contexts[fd].type = FBB_DEV_MEM;
             fd_contexts[fd].eventfd_fd = -1;
+        }
+        return fd;
+    }
+
+    char udma_dev[64], udma_attr[32];
+    if (parse_udmabuf_sysfs_attr(pathname, udma_dev, sizeof(udma_dev), udma_attr, sizeof(udma_attr))) {
+        int uflags = ((flags & O_ACCMODE) != O_RDONLY) ? (flags | O_TRUNC) : flags;
+        int fd = is_at ? orig_at(dirfd, pathname, uflags, mode) : orig_plain(pathname, uflags, mode);
+        if (fd != -1 && fd < MAX_FDS && (strcmp(udma_attr, "sync_for_cpu") == 0 || strcmp(udma_attr, "sync_for_device") == 0)) {
+            memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+            fd_contexts[fd].type = FBB_DEV_UDMABUF_SYSFS;
+            fd_contexts[fd].eventfd_fd = -1;
+            fd_contexts[fd].uio_irq_stop_fd = -1;
+            strncpy(fd_contexts[fd].udmabuf_name, udma_dev, sizeof(fd_contexts[fd].udmabuf_name) - 1);
+            strncpy(fd_contexts[fd].udmabuf_attr, udma_attr, sizeof(fd_contexts[fd].udmabuf_attr) - 1);
         }
         return fd;
     }
@@ -1304,6 +1532,8 @@ int access(const char *pathname, int mode) {
     if (!original_access) original_access = dlsym(RTLD_NEXT, "access");
     int chip_idx = 0;
     if (parse_gpiochip_path(pathname, &chip_idx)) return 0;
+    int ridx = -1;
+    if (find_route_by_path(pathname, &ridx) && ridx != -1 && is_udmabuf_route(ridx)) return 0;
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_access(pathname, mode);
@@ -1482,6 +1712,15 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
             target_idx = ctx.sub_id;
             offset = (off_t)(routes[target_idx].base_addr - routes[0].base_addr);
             mapped_phys_base = routes[target_idx].base_addr;
+        } else if (ctx.type == FBB_DEV_UDMABUF) {
+            target_idx = ctx.sub_id;
+            if (offset < 0 || (unsigned long)offset >= routes[target_idx].size ||
+                length == 0 || length > routes[target_idx].size - (unsigned long)offset) {
+                errno = EINVAL;
+                return MAP_FAILED;
+            }
+            mapped_phys_base = routes[target_idx].base_addr + (unsigned long)offset;
+            offset = (off_t)((routes[target_idx].base_addr - routes[0].base_addr) + (unsigned long)offset);
         }
         
         if (target_idx != -1) {
@@ -1518,6 +1757,13 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
                     active_mappings[num_active_mappings].phys_base = mapped_phys_base;
                     strncpy(active_mappings[num_active_mappings].path, routes[target_idx].path, sizeof(active_mappings[num_active_mappings].path) - 1);
                     active_mappings[num_active_mappings].path[sizeof(active_mappings[num_active_mappings].path) - 1] = '\0';
+                    active_mappings[num_active_mappings].is_udmabuf = (ctx.type == FBB_DEV_UDMABUF) ? 1 : 0;
+                    if (ctx.type == FBB_DEV_UDMABUF) {
+                        strncpy(active_mappings[num_active_mappings].udmabuf_name, ctx.udmabuf_name, sizeof(active_mappings[num_active_mappings].udmabuf_name) - 1);
+                        active_mappings[num_active_mappings].udmabuf_name[sizeof(active_mappings[num_active_mappings].udmabuf_name) - 1] = '\0';
+                    } else {
+                        active_mappings[num_active_mappings].udmabuf_name[0] = '\0';
+                    }
                     num_active_mappings++;
                 }
                 pthread_mutex_unlock(&mappings_mutex);
@@ -1536,11 +1782,19 @@ void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t off
 int munmap(void *addr, size_t length) {
     if (!original_munmap) original_munmap = dlsym(RTLD_NEXT, "munmap");
     size_t unmap_len = length;
+    int was_udmabuf = 0;
+    char udma_name[64];
+    udma_name[0] = '\0';
     pthread_mutex_lock(&mappings_mutex);
     for (int i = 0; i < num_active_mappings; i++) {
         if (active_mappings[i].addr == addr && length >= active_mappings[i].size) {
             if (active_mappings[i].reserved_size > unmap_len) {
                 unmap_len = active_mappings[i].reserved_size;
+            }
+            if (active_mappings[i].is_udmabuf) {
+                was_udmabuf = 1;
+                strncpy(udma_name, active_mappings[i].udmabuf_name, sizeof(udma_name) - 1);
+                udma_name[sizeof(udma_name) - 1] = '\0';
             }
             for (int j = i; j < num_active_mappings - 1; j++) {
                 active_mappings[j] = active_mappings[j + 1];
@@ -1550,6 +1804,9 @@ int munmap(void *addr, size_t length) {
         }
     }
     pthread_mutex_unlock(&mappings_mutex);
+    if (was_udmabuf && udma_name[0]) {
+        udmabuf_validate_cpu_sync(udma_name, 1);
+    }
     return original_munmap(addr, unmap_len);
 }
 
@@ -2357,6 +2614,12 @@ ssize_t write(int fd, const void *buf, size_t count) {
             }
             errno = EINVAL;
             return -1;
+        } else if (fd_contexts[fd].type == FBB_DEV_UDMABUF_SYSFS) {
+            ssize_t wr = original_write(fd, buf, count);
+            if (wr > 0 && strcmp(fd_contexts[fd].udmabuf_attr, "sync_for_cpu") == 0) {
+                udmabuf_validate_cpu_sync(fd_contexts[fd].udmabuf_name, 0);
+            }
+            return wr;
         } else if (fd_contexts[fd].type == FBB_DEV_I2C) {
             return i2c_rw_bytes(fd, (void *)buf, count, 0);
         } else if (fd_contexts[fd].type == FBB_DEV_SPI) {
@@ -2407,6 +2670,12 @@ ssize_t read(int fd, void *buf, size_t count) {
             }
             errno = EBADF;
             return -1;
+        } else if (fd_contexts[fd].type == FBB_DEV_UDMABUF_SYSFS) {
+            ssize_t wr = original_write(fd, buf, count);
+            if (wr > 0 && strcmp(fd_contexts[fd].udmabuf_attr, "sync_for_cpu") == 0) {
+                udmabuf_validate_cpu_sync(fd_contexts[fd].udmabuf_name, 0);
+            }
+            return wr;
         } else if (fd_contexts[fd].type == FBB_DEV_I2C) {
             return i2c_rw_bytes(fd, buf, count, 1);
         } else if (fd_contexts[fd].type == FBB_DEV_SPI) {

@@ -128,6 +128,15 @@ class SimulatorGenerator(BaseGenerator):
         if not mem_ranges:
             mem_ranges = ["    { 0u, 0u }"]
 
+        udmabuf_defs = []
+        for d in model.get_udmabuf_devices():
+            if getattr(d, "size", 0) > 0:
+                u_name = os.path.basename(d.path) if d.path else d.name
+                udmabuf_defs.append('    { 0x%08xu, 0x%08xu, "%s" }' % (d.base_addr, d.size, u_name))
+        num_udmabuf_regions = len(udmabuf_defs)
+        if not udmabuf_defs:
+            udmabuf_defs = ['    { 0u, 0u, "" }']
+
         dma_ctrl_defs = []
         axis_dma_ctrl_defs = []
         for route_idx, dev in enumerate(devs):
@@ -183,6 +192,8 @@ class SimulatorGenerator(BaseGenerator):
 #include <errno.h>
 #include <deque>
 #include <stdlib.h>
+#include <sys/time.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <sys/time.h>
 
@@ -761,6 +772,168 @@ static ShmMemRange shm_mem_ranges[] = {
 %s
 };
 
+struct UdmabufRegion { uint32_t base; uint32_t size; const char* name; };
+#define FBB_NUM_UDMABUF_REGIONS %d
+static UdmabufRegion udmabuf_regions[] = {
+%s
+};
+
+static bool udmabuf_cache_check_enabled() {
+    const char* env = getenv("FBB_UDMABUF_CACHE_CHECK");
+    if (!env || env[0] == '\\0') return true;
+    return !(strcmp(env, "0") == 0 || strcasecmp(env, "false") == 0 || strcasecmp(env, "off") == 0);
+}
+
+static const UdmabufRegion* udmabuf_find_region(uint32_t addr, uint32_t len) {
+#if FBB_NUM_UDMABUF_REGIONS > 0
+    if (len == 0) return nullptr;
+    uint64_t end = (uint64_t)addr + (uint64_t)len;
+    for (int i = 0; i < FBB_NUM_UDMABUF_REGIONS; i++) {
+        if (udmabuf_regions[i].size == 0) continue;
+        uint64_t r_start = udmabuf_regions[i].base;
+        uint64_t r_end = r_start + udmabuf_regions[i].size;
+        if ((uint64_t)addr >= r_start && end <= r_end) {
+            return &udmabuf_regions[i];
+        }
+    }
+#else
+    (void)addr; (void)len;
+#endif
+    return nullptr;
+}
+
+static uint64_t udmabuf_read_u64_file(const char* path, uint64_t def_val) {
+    FILE* f = fopen(path, "r");
+    if (!f) return def_val;
+    char buf[64];
+    uint64_t val = def_val;
+    if (fgets(buf, sizeof(buf), f)) {
+        char* endp = nullptr;
+        unsigned long long parsed = strtoull(buf, &endp, 0);
+        if (endp != buf) val = (uint64_t)parsed;
+    }
+    fclose(f);
+    return val;
+}
+
+static void udmabuf_write_str_file(const char* path, const char* s) {
+    FILE* f = fopen(path, "w");
+    if (!f) return;
+    fputs(s, f);
+    fclose(f);
+}
+
+static void udmabuf_log_violation(const char* dev_name, const char* op, const char* reason,
+                                  uint32_t addr, uint32_t len, const char* detail) {
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    unsigned long long ts_ms = (unsigned long long)tv.tv_sec * 1000ULL + (tv.tv_usec / 1000);
+    fprintf(stderr,
+            "\\033[1;33m[F-BB UDMABUF CACHE VIOLATION] dev=%%s op=%%s reason=%%s addr=0x%%08X len=%%u %%s\\033[0m\\n",
+            dev_name, op, reason, addr, len, detail ? detail : "");
+    FILE* vf = fopen("/tmp/fbb_protocol_violations.log", "a");
+    if (vf) {
+        fprintf(vf, "[ts=%%llu] [UDMABUF_CACHE_VIOLATION] dev=%%s op=%%s reason=%%s addr=0x%%08X len=%%u %%s\\n",
+                ts_ms, dev_name, op, reason, addr, len, detail ? detail : "");
+        fclose(vf);
+    }
+}
+
+static bool udmabuf_is_coherent_or_osync(const char* dev_name) {
+    char p[256];
+    snprintf(p, sizeof(p), "/tmp/fbb_udmabuf_state/%%s.osync", dev_name);
+    if (udmabuf_read_u64_file(p, 0) != 0) return true;
+    snprintf(p, sizeof(p), "/tmp/fbb/sys/class/u-dma-buf/%%s/dma_coherent", dev_name);
+    if (udmabuf_read_u64_file(p, 0) != 0) return true;
+    return false;
+}
+
+static void udmabuf_on_dma_read(uint32_t sa, uint32_t len) {
+    const UdmabufRegion* reg = udmabuf_find_region(sa, len);
+    if (!reg) return;
+    char p_trig[256], p_off[256], p_sz[256], p_dir[256];
+    snprintf(p_trig, sizeof(p_trig), "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_for_device", reg->name);
+    if (!udmabuf_cache_check_enabled() || udmabuf_is_coherent_or_osync(reg->name)) {
+        udmabuf_write_str_file(p_trig, "0\\n");
+        return;
+    }
+    snprintf(p_off, sizeof(p_off), "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_offset", reg->name);
+    snprintf(p_sz,  sizeof(p_sz),  "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_size", reg->name);
+    snprintf(p_dir, sizeof(p_dir), "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_direction", reg->name);
+
+    uint64_t trig = udmabuf_read_u64_file(p_trig, 0);
+    uint64_t s_off = udmabuf_read_u64_file(p_off, 0);
+    uint64_t s_sz  = udmabuf_read_u64_file(p_sz, reg->size);
+    uint64_t s_dir = udmabuf_read_u64_file(p_dir, 0);
+    uint64_t rel_off = (uint64_t)(sa - reg->base);
+    char extra[160];
+
+    if (trig == 0) {
+        udmabuf_log_violation(reg->name, "DMA_READ", "missing_sync_for_device", sa, len, "hint=write_1_to_sync_for_device_before_dma");
+    } else if (s_dir != 0 && s_dir != 1) {
+        snprintf(extra, sizeof(extra), "sync_direction=%%llu expected=0_or_1", (unsigned long long)s_dir);
+        udmabuf_log_violation(reg->name, "DMA_READ", "wrong_direction", sa, len, extra);
+    } else if (s_sz == 0 || s_off > reg->size || s_sz > (uint64_t)reg->size - s_off) {
+        snprintf(extra, sizeof(extra), "sync_offset=%%llu sync_size=%%llu buf_size=%%u", (unsigned long long)s_off, (unsigned long long)s_sz, reg->size);
+        udmabuf_log_violation(reg->name, "DMA_READ", "sync_range_overflow", sa, len, extra);
+    } else if (rel_off < s_off || (rel_off + len) > (s_off + s_sz)) {
+        snprintf(extra, sizeof(extra), "req=[%%llu..%%llu) synced=[%%llu..%%llu)",
+                 (unsigned long long)rel_off, (unsigned long long)(rel_off + len),
+                 (unsigned long long)s_off, (unsigned long long)(s_off + s_sz));
+        udmabuf_log_violation(reg->name, "DMA_READ", "range_not_covered", sa, len, extra);
+    }
+    udmabuf_write_str_file(p_trig, "0\\n");
+}
+
+static void udmabuf_on_dma_write(uint32_t da, uint32_t len) {
+    const UdmabufRegion* reg = udmabuf_find_region(da, len);
+    if (!reg) return;
+    if (!udmabuf_cache_check_enabled() || udmabuf_is_coherent_or_osync(reg->name)) {
+        return;
+    }
+    mkdir("/tmp/fbb_udmabuf_state", 0777);
+    char p_state[256], p_cpu[256], p_off[256], p_sz[256], p_dir[256];
+    snprintf(p_state, sizeof(p_state), "/tmp/fbb_udmabuf_state/%%s.dma_write", reg->name);
+    snprintf(p_cpu,   sizeof(p_cpu),   "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_for_cpu", reg->name);
+    snprintf(p_off,   sizeof(p_off),   "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_offset", reg->name);
+    snprintf(p_sz,    sizeof(p_sz),    "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_size", reg->name);
+    snprintf(p_dir,   sizeof(p_dir),   "/tmp/fbb/sys/class/u-dma-buf/%%s/sync_direction", reg->name);
+
+    unsigned long long pending = 0, prev_off = 0, prev_len = 0;
+    FILE* sf = fopen(p_state, "r");
+    if (sf) {
+        (void)fscanf(sf, "%%llu %%llu %%llu", &pending, &prev_off, &prev_len);
+        fclose(sf);
+    }
+    if (pending != 0) {
+        uint64_t cpu_trig = udmabuf_read_u64_file(p_cpu, 0);
+        if (cpu_trig == 0) {
+            udmabuf_log_violation(reg->name, "DMA_WRITE", "missing_sync_for_cpu", (uint32_t)(reg->base + prev_off), (uint32_t)prev_len,
+                                  "hint=previous_dma_write_not_synced_for_cpu");
+        } else {
+            uint64_t s_off = udmabuf_read_u64_file(p_off, 0);
+            uint64_t s_sz  = udmabuf_read_u64_file(p_sz, reg->size);
+            uint64_t s_dir = udmabuf_read_u64_file(p_dir, 0);
+            char extra[160];
+            if (s_dir != 0 && s_dir != 2) {
+                snprintf(extra, sizeof(extra), "sync_direction=%%llu expected=0_or_2", (unsigned long long)s_dir);
+                udmabuf_log_violation(reg->name, "CPU_SYNC", "wrong_direction", (uint32_t)(reg->base + prev_off), (uint32_t)prev_len, extra);
+            } else if (s_sz == 0 || s_off > reg->size || s_sz > (uint64_t)reg->size - s_off) {
+                snprintf(extra, sizeof(extra), "sync_offset=%%llu sync_size=%%llu buf_size=%%u", (unsigned long long)s_off, (unsigned long long)s_sz, reg->size);
+                udmabuf_log_violation(reg->name, "CPU_SYNC", "sync_range_overflow", (uint32_t)(reg->base + prev_off), (uint32_t)prev_len, extra);
+            } else if (prev_off < s_off || (prev_off + prev_len) > (s_off + s_sz)) {
+                snprintf(extra, sizeof(extra), "req=[%%llu..%%llu) synced=[%%llu..%%llu)",
+                         prev_off, prev_off + prev_len, (unsigned long long)s_off, (unsigned long long)(s_off + s_sz));
+                udmabuf_log_violation(reg->name, "CPU_SYNC", "range_not_covered", (uint32_t)(reg->base + prev_off), (uint32_t)prev_len, extra);
+            }
+        }
+    }
+    char st_buf[96];
+    snprintf(st_buf, sizeof(st_buf), "1 %%u %%u\\n", (unsigned)(da - reg->base), (unsigned)len);
+    udmabuf_write_str_file(p_state, st_buf);
+    udmabuf_write_str_file(p_cpu, "0\\n");
+}
+
 struct SimpleDmaCtrl {
     int route_idx;
     uint32_t cr_off;
@@ -887,6 +1060,8 @@ static void process_simple_cdma(volatile uint32_t* shm, uint32_t* old_shm) {
                 shm[c.sr_off] = err_sr;
                 last_sr[d] = err_sr;
             } else {
+                udmabuf_on_dma_read(sa, btt);
+                udmabuf_on_dma_write(da, btt);
                 uint8_t* dst_ptr = (uint8_t*)shm + (da - SHM_BASE_ADDR);
                 const uint8_t* src_ptr = (const uint8_t*)shm + (sa - SHM_BASE_ADDR);
                 memmove(dst_ptr, src_ptr, btt);
@@ -1006,6 +1181,7 @@ static void process_simple_axi_dma_stream(T* top, volatile uint32_t* shm, Verila
                     shm[c.s2mm_sr_off] = err_sr;
                     last_s2mm_sr[d] = err_sr;
                 } else {
+                    udmabuf_on_dma_write(da, s2mm_len);
                     s2mm_da_latched[d] = da;
                     s2mm_words[d] = s2mm_len / 4u;
                     s2mm_idx[d] = 0;
@@ -1035,6 +1211,7 @@ static void process_simple_axi_dma_stream(T* top, volatile uint32_t* shm, Verila
                     shm[c.mm2s_sr_off] = err_sr;
                     last_mm2s_sr[d] = err_sr;
                 } else {
+                    udmabuf_on_dma_read(sa, mm2s_len);
                     mm2s_sa_latched[d] = sa;
                     mm2s_words[d] = mm2s_len / 4u;
                     mm2s_idx[d] = 0;
@@ -1468,6 +1645,8 @@ int main(int argc, char** argv) {
             ", ".join(reg_defs),
             len(reg_defs),
             ",\n".join(mem_ranges),
+            num_udmabuf_regions,
+            ",\n".join(udmabuf_defs),
             num_dma_ctrls,
             ",\n".join(dma_ctrl_defs),
             num_axis_dma_ctrls,

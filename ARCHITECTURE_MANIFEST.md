@@ -109,6 +109,7 @@
   2. **IRQ 通知と 4 バイト `read()` 互換変換**: 内部リスナースレッド（`uio_irq_listener_thread`）は UIO `write()` フックを避けて `original_write` で `eventfd` を直接駆動し、`read()` は 8 バイト `eventfd` 値を標準 UIO 仕様の 4 バイト（`uint32_t`）割り込み積算回数へ変換して返却します。
   3. **割込有効/無効制御 (`write`)**: FW が `/dev/uio*` へ `1`（unmask）または `0`（mask）の `uint32_t` を書き込む制御応答を透過的に捕捉します。
   4. **`/sys/class/uio/` 仮想 sysfs 動的検出**: `vlogic_controller.py`（および C-Shim 遅延フォールバック）により `/tmp/fbb/sys/class/uio/<uioX>/{name,version,event,maps/map0/*}` を生成し、`open*` / `fopen*` / `opendir` / `access` / `faccessat` / `stat` / `lstat` / `fstatat` のパスリダイレクトにより `/dev/uio*` ハードコード不要の汎用探索をサポートします。
+  5. **`/dev/udmabuf*` および軽量キャッシュ同期検証 (`ikwzm,u-dma-buf`)**: `parser.py` / `models.py` / `generator_shim.py` / `generator_rtl.py` / `vlogic_controller.py` / `libfpgashim.c.template` に `u-dma-buf` サポートを統合。`/tmp/fbb/sys/class/u-dma-buf/<name>/{phys_addr,size,sync_mode,sync_offset,sync_size,sync_direction,sync_for_cpu,sync_for_device,dma_coherent}` の生成・パスリダイレクト（書込み時の sysfs 互換 `O_TRUNC` 付与）・境界チェック付き `mmap` に加え、二面コピーを行わない軽量な状態追跡（`FBB_UDMABUF_CACHE_CHECK=0` または `O_SYNC` / `dma-coherent` 時は無効化）により、`sync_for_device` / `sync_for_cpu` の呼び忘れ・方向誤り・範囲不足・範囲超過をリアルタイム検知して `/tmp/fbb_protocol_violations.log`（Transaction Logger 連動）へ記録します（検証シナリオ: `20d_udmabuf_dma_stream`）。
 * **設計根拠**:
   ファームウェアソースコードに条件分岐（`#ifdef`）を一切挟まず、プロダクション水準の割込駆動コードがそのまま動作する 100% 実機透過性を達成し、検証対応範囲を劇的に拡張するため。
 

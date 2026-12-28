@@ -400,7 +400,9 @@ function DashboardInner() {
     
     const mainPanel = api.getPanel(referenceId);
     if (mainPanel?.api && tracerPanel?.api) {
-      api.setGroupRatio(mainPanel.api.group, 0.6);
+      if (typeof api.setGroupRatio === 'function') {
+        api.setGroupRatio(mainPanel.api.group, 0.6);
+      }
       mainPanel.api.setSize({ height: 400 });
       mainPanel.api.setConstraints({ minimumWidth: 300, minimumHeight: 150 });
     }

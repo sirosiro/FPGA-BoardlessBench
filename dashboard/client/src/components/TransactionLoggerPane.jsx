@@ -33,9 +33,16 @@ const parseLogEntry = (logStr, defaultTimestamp, index = 0) => {
     cleanLog = tsMatch[2];
   }
 
-  const isError = cleanLog && cleanLog.includes('PROTOCOL_VIOLATION');
-  const isWrite = cleanLog && cleanLog.includes('WRITE');
-  const type = isError ? 'PROTOCOL VIOLATION' : (isWrite ? 'WRITE' : 'READ');
+  const isCacheViolation = Boolean(cleanLog && cleanLog.includes('UDMABUF_CACHE_VIOLATION'));
+  const isProtocolViolation = Boolean(cleanLog && cleanLog.includes('PROTOCOL_VIOLATION'));
+  const isChaosFault = Boolean(cleanLog && cleanLog.includes('CHAOS_FAULT'));
+  const isError = isProtocolViolation || isCacheViolation || isChaosFault;
+  const isWrite = Boolean(cleanLog && cleanLog.includes('WRITE'));
+  const type = isCacheViolation
+    ? 'CACHE VIOLATION'
+    : (isProtocolViolation
+      ? 'PROTOCOL VIOLATION'
+      : (isChaosFault ? 'CHAOS FAULT' : (isWrite ? 'WRITE' : 'READ')));
 
   return {
     id: Date.now() + index + Math.random(),

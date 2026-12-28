@@ -1,0 +1,175 @@
+{
+    "grid": {
+        "root": {
+            "type": "branch",
+            "data": [
+                {
+                    "type": "branch",
+                    "data": [
+                        {
+                            "type": "branch",
+                            "data": [
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "gpioPanel"
+                                        ],
+                                        "activeView": "gpioPanel",
+                                        "id": "1"
+                                    },
+                                    "size": 262
+                                },
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "registerMonitor",
+                                            "dtsVisualizer"
+                                        ],
+                                        "activeView": "registerMonitor",
+                                        "id": "4"
+                                    },
+                                    "size": 1067
+                                }
+                            ],
+                            "size": 400
+                        },
+                        {
+                            "type": "leaf",
+                            "data": {
+                                "views": [
+                                    "transactionLogger"
+                                ],
+                                "activeView": "transactionLogger",
+                                "id": "2"
+                            },
+                            "size": 892
+                        },
+                        {
+                            "type": "branch",
+                            "data": [
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "chaosEngine"
+                                        ],
+                                        "activeView": "chaosEngine",
+                                        "id": "5"
+                                    },
+                                    "size": 828
+                                },
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "uartTerminal_uart0"
+                                        ],
+                                        "activeView": "uartTerminal_uart0",
+                                        "id": "3"
+                                    },
+                                    "size": 501
+                                }
+                            ],
+                            "size": 1108
+                        }
+                    ],
+                    "size": 1329
+                }
+            ],
+            "size": 2400
+        },
+        "width": 2400,
+        "height": 1329,
+        "orientation": "VERTICAL"
+    },
+    "panels": {
+        "gpioPanel": {
+            "id": "gpioPanel",
+            "contentComponent": "gpioPanel",
+            "params": {
+                "_componentName": "gpioPanel"
+            },
+            "title": "GPIO / Pin Array"
+        },
+        "registerMonitor": {
+            "id": "registerMonitor",
+            "contentComponent": "registerMonitor",
+            "params": {
+                "_componentName": "registerMonitor"
+            },
+            "title": "Registers"
+        },
+        "dtsVisualizer": {
+            "id": "dtsVisualizer",
+            "contentComponent": "dtsVisualizer",
+            "params": {
+                "_componentName": "dtsVisualizer"
+            },
+            "title": "DTS Visualizer & AI"
+        },
+        "transactionLogger": {
+            "id": "transactionLogger",
+            "contentComponent": "transactionLogger",
+            "params": {
+                "_componentName": "transactionLogger"
+            },
+            "title": "Transaction Logger"
+        },
+        "chaosEngine": {
+            "id": "chaosEngine",
+            "contentComponent": "chaosEngine",
+            "params": {
+                "_componentName": "chaosEngine"
+            },
+            "title": "Chaos & Fault Injection"
+        },
+        "uartTerminal_uart0": {
+            "id": "uartTerminal_uart0",
+            "contentComponent": "uartTerminal",
+            "params": {
+                "deviceName": "uart0",
+                "_componentName": "uartTerminal"
+            },
+            "title": "UART: uart0"
+        }
+    },
+    "activeGroup": "2",
+    "_fbb_pane_state": {
+        "tracer": {
+            "selectedGroup": "ALL",
+            "mode": "zero_center",
+            "timebaseSpan": "all"
+        },
+        "monitor": {
+            "expandedDevices": {},
+            "expandedGroups": {}
+        },
+        "hiddenTraceKeys": {},
+        "panes": {},
+        "chaos": {
+            "enabled": true,
+            "mode": "random",
+            "seed": "3756254470395181",
+            "rate": 0.2,
+            "stall_min": 8,
+            "stall_max": 32,
+            "plant_sync_mode": "realtime",
+            "targets": {
+                "i2c": true,
+                "spi": true,
+                "uio": true,
+                "can": true,
+                "cdma": true,
+                "axi_stall": true,
+                "plant_bitflip": true
+            }
+        },
+        "hdmi": {
+            "fps": 20,
+            "touch": false,
+            "audio": false
+        }
+    }
+}

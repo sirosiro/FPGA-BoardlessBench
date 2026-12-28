@@ -501,6 +501,11 @@ class DTSParser:
                     dev_type = "gpio"
                 elif "spi" in compatible or "cdns,spi" in compatible or "xlnx,zynq-spi" in compatible:
                     dev_type = "spi"
+                elif "u-dma-buf" in compatible or "udmabuf" in compatible:
+                    dev_type = "udmabuf"
+                    if "label" not in props:
+                        dev_nm = props.get("device-name", name)
+                        label = "/dev/%s" % dev_nm
                 elif "dma" in compatible or "xlnx,axi-dma" in compatible or "xlnx,axi-cdma" in compatible:
                     dev_type = "dma"
                 elif "rpmsg" in compatible:
@@ -512,6 +517,12 @@ class DTSParser:
 
                 reg_val = props.get("reg", "0x0 0x0")
                 device = Device(name, label, dev_type, reg_val, node_name=generic_node_name, label=label_prefix)
+                if dev_type == "udmabuf" and device.size == 0 and "size" in props:
+                    try:
+                        device.size = int(props["size"].split()[0], 0)
+                        device.base_reg = "0x%x 0x%x" % (device.base_addr, device.size)
+                    except (ValueError, TypeError, IndexError):
+                        pass
                 if dev_type == "rom" or "read-only" in props:
                     device.extra_props["read-only"] = True
                 for k, v in props.items():

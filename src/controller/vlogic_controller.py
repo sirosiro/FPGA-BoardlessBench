@@ -231,6 +231,42 @@ def setup_uio_sysfs(dts_path):
         print(f"[Python] Warning: Could not populate /sys/class/uio metadata: {e}")
 
 
+def setup_udmabuf_sysfs(dts_path):
+    """Populate Linux ikwzm/u-dma-buf compatible /sys/class/u-dma-buf/<name> metadata under /tmp/fbb/sys/class/u-dma-buf."""
+    udma_root = "/tmp/fbb/sys/class/u-dma-buf"
+    state_root = "/tmp/fbb_udmabuf_state"
+    try:
+        shutil.rmtree(udma_root, ignore_errors=True)
+        shutil.rmtree(state_root, ignore_errors=True)
+        os.makedirs(udma_root, exist_ok=True)
+        os.makedirs(state_root, exist_ok=True)
+        if not os.path.exists(dts_path):
+            return
+        board_model = DTSParser.parse(dts_path)
+        for dev in board_model.get_udmabuf_devices():
+            dev_name = os.path.basename(dev.path) if dev.path else dev.name
+            dev_dir = os.path.join(udma_root, dev_name)
+            os.makedirs(dev_dir, exist_ok=True)
+            sync_mode = str(dev.extra_props.get("sync-mode", "1")).strip()
+            dma_coherent = "1" if "dma-coherent" in dev.extra_props else "0"
+            files = {
+                os.path.join(dev_dir, "phys_addr"): f"0x{dev.base_addr:08x}\n",
+                os.path.join(dev_dir, "size"): f"{dev.size}\n",
+                os.path.join(dev_dir, "sync_mode"): f"{sync_mode}\n",
+                os.path.join(dev_dir, "sync_offset"): "0\n",
+                os.path.join(dev_dir, "sync_size"): f"{dev.size}\n",
+                os.path.join(dev_dir, "sync_direction"): "0\n",
+                os.path.join(dev_dir, "sync_for_cpu"): "0\n",
+                os.path.join(dev_dir, "sync_for_device"): "0\n",
+                os.path.join(dev_dir, "dma_coherent"): f"{dma_coherent}\n",
+            }
+            for fpath, content in files.items():
+                with open(fpath, "w") as fp:
+                    fp.write(content)
+    except Exception as e:
+        print(f"[Python] Warning: Could not populate /sys/class/u-dma-buf metadata: {e}")
+
+
 def get_shm_info_from_dts(dts_path):
     regions = []
     try:
@@ -240,12 +276,14 @@ def get_shm_info_from_dts(dts_path):
         for dev in board_model.devices:
             is_uio = (dev.type == 'uio')
             is_gpio = (dev.type == 'gpio')
+            is_shm = (dev.type in ('uio', 'gpio', 'dma', 'udmabuf'))
             regions.append({
                 'name': dev.name,
                 'base_addr': dev.base_addr,
                 'size': dev.size,
                 'is_uio': is_uio,
-                'is_gpio': is_gpio
+                'is_gpio': is_gpio,
+                'is_shm': is_shm
             })
     except Exception as e:
         print(f"[Python] Error parsing DTS: {e}")
@@ -605,6 +643,7 @@ def main():
         print(f"[Python] Warning: Could not write active scenario file: {e}")
 
     setup_uio_sysfs(dts_path)
+    setup_udmabuf_sysfs(dts_path)
     
     # Clean up old virtual UART mapping files to prevent loopback daemons from reading stale PTY names
     glob_pattern = os.path.join(PROJECT_ROOT, "dashboard/data/vfpga_uart_*")
@@ -631,15 +670,18 @@ def main():
     regions = get_shm_info_from_dts(dts_path)
     
     # ジェネレータ側のロジックと合わせる (gen_vfpga.py と同じ計算)
-    uio_gpio_devs = [r for r in regions if r.get('is_uio') or r.get('is_gpio')]
+    uio_gpio_devs = [r for r in regions if r.get('is_shm')]
     
-    # ボード名: UIO > GPIO > デフォルト
+    # ボード名: UIO > GPIO > その他SHM > デフォルト
     uio = next((r for r in regions if r.get('is_uio')), None)
     if uio:
         board_name = uio['name']
     else:
         gpio = next((r for r in regions if r.get('is_gpio')), None)
-        board_name = gpio['name'] if gpio else "vfpga_reg"
+        if gpio:
+            board_name = gpio['name']
+        else:
+            board_name = uio_gpio_devs[0]['name'] if uio_gpio_devs else "vfpga_reg"
     
     # SHMサイズ: 全UIO/GPIOデバイスの物理アドレス範囲をカバー
     if len(uio_gpio_devs) == 0:

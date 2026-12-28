@@ -76,7 +76,7 @@ class ShimGenerator(BaseGenerator):
         """
         mmap_routes, i2c_matches, uart_matches, spi_matches, rpmsg_matches = [], [], [], [], []
         uart_count = 0
-        mmap_devs = [dev for dev in model.devices if dev.type in ["uio", "gpio", "dma"]]
+        mmap_devs = [dev for dev in model.devices if dev.type in ["uio", "gpio", "dma", "udmabuf"]]
         mmap_devs.sort(key=lambda d: d.base_addr)
         for dev in mmap_devs:
             reg_parts = dev.base_reg.split()

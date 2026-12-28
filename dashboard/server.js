@@ -852,7 +852,7 @@ function injectGpioPin(deviceName, bitIndex, value, dataRegName = 'DATA') {
         return false;
     }
 
-    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma');
+    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma' || d.type === 'udmabuf');
     if (uioGpioDevs.length === 0) return false;
     const shmBaseAddr = Math.min(...uioGpioDevs.map(d => d.base_addr || 0));
 
@@ -949,7 +949,7 @@ function writeMmioRegisters(deviceName, registers) {
         return false;
     }
 
-    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma');
+    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma' || d.type === 'udmabuf');
     if (uioGpioDevs.length === 0) return false;
     const shmBaseAddr = Math.min(...uioGpioDevs.map(d => d.base_addr || 0));
 
@@ -1015,7 +1015,7 @@ function updateShm() {
 function broadcastRegisters(force = false) {
     if (!shmBuffer || !manifest.devices) return;
 
-    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma');
+    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma' || d.type === 'udmabuf');
     if (uioGpioDevs.length === 0) {
         return;
     }
@@ -1058,7 +1058,7 @@ function broadcastRegisters(force = false) {
         // [FBB Logic Distillation] Ghost / Undeclared Register Detection
         // -------------------------------------------------------------
         // Skip ghost register detection for memory buffer devices (DRAM/SRAM data buffers are not register blocks)
-        const isMemoryDev = dev.node_name === 'memory' || dev.type === 'ram' || dev.type === 'rom' || (dev.name && dev.name.endsWith('_mem'));
+        const isMemoryDev = dev.node_name === 'memory' || dev.type === 'ram' || dev.type === 'rom' || dev.type === 'udmabuf' || (dev.name && dev.name.endsWith('_mem'));
         if (isMemoryDev) {
             delete detectedGhostOffsets[dev.name];
             return;
@@ -2234,7 +2234,7 @@ function resolveDeclaredShmRegion(deviceName) {
     if (!deviceName || typeof deviceName !== 'string') {
         return { status: 400, error: 'Missing or invalid "deviceName"' };
     }
-    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma');
+    const uioGpioDevs = manifest.devices.filter(d => d.type === 'uio' || d.type === 'gpio' || d.type === 'dma' || d.type === 'udmabuf');
     const dev = uioGpioDevs.find(d => d.name === deviceName);
     if (!dev || !Number.isFinite(dev.base_addr) || !Number.isFinite(dev.size) || dev.size <= 0) {
         return { status: 404, error: `Declared SHM region not found: ${deviceName}` };

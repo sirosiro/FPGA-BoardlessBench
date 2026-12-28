@@ -1,0 +1,69 @@
+/dts-v1/;
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+    model = "vfpga-udmabuf-dma-stream-scenario";
+    compatible = "generic,fbb-vfpga";
+
+    /* Source DMA Buffer via Linux u-dma-buf (16 KiB) */
+    udmabuf0: udmabuf@40000000 {
+        compatible = "ikwzm,u-dma-buf";
+        device-name = "udmabuf0";
+        reg = <0x40000000 0x4000>;
+        size = <0x4000>;
+        sync-mode = <1>;
+        label = "/dev/udmabuf0";
+    };
+
+    /* GPIO Controller for Interactive Lab Triggers */
+    gpio0: gpio@40004000 {
+        compatible = "xlnx,xps-gpio-1.00.a";
+        reg = <0x40004000 0x1000>;
+        gpio-controller;
+        #gpio-cells = <2>;
+        label = "/dev/uio2";
+    };
+
+    /* Xilinx AXI DMA IP Controller (PG021 Simple-Mode + AXI4-Stream RTL) */
+    axi_dma0: dma@40005000 {
+        compatible = "xlnx,axi-dma-1.00.a";
+        reg = <0x40005000 0x1000>;
+        interrupts = <6>;
+        label = "/dev/uio0";
+    };
+
+    /* UART Controller for Interactive Lab Console */
+    uart0: serial@40006000 {
+        compatible = "xlnx,xps-uart-1.00.a";
+        reg = <0x40006000 0x1000>;
+        label = "/dev/ttyPS0";
+    };
+
+    /* Minimal AXI4-Stream XOR Mask Control Register */
+    xor_ctrl0: ctrl@40007000 {
+        compatible = "generic-uio";
+        reg = <0x40007000 0x1000>;
+        label = "/dev/uio1";
+    };
+
+    /* Destination DMA Buffer via Linux u-dma-buf (16 KiB) */
+    udmabuf1: udmabuf@40010000 {
+        compatible = "ikwzm,u-dma-buf";
+        device-name = "udmabuf1";
+        reg = <0x40010000 0x4000>;
+        size = <0x4000>;
+        sync-mode = <1>;
+        label = "/dev/udmabuf1";
+    };
+
+    /* Coherent DMA Buffer via Linux u-dma-buf (16 KiB, dma-coherent) */
+    udmabuf2: udmabuf@40020000 {
+        compatible = "ikwzm,u-dma-buf";
+        device-name = "udmabuf2";
+        reg = <0x40020000 0x4000>;
+        size = <0x4000>;
+        dma-coherent;
+        label = "/dev/udmabuf2";
+    };
+};
