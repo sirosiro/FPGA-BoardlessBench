@@ -89,6 +89,11 @@ cleanup() {
     rm -f /tmp/fbb_uart_* 2>/dev/null
     rm -f /tmp/fbb_memory_violation 2>/dev/null
     rm -f /tmp/vring0 /tmp/vfpga_reg /tmp/fbb_compatible /tmp/fbb_model 2>/dev/null
+    local shm_file_expected
+    shm_file_expected=$(grep -oP '#define SHM_FILE "\K[^"]+' src/include/vfpga_system_config.h 2>/dev/null || true)
+    if [ -n "$shm_file_expected" ]; then
+        rm -f "$shm_file_expected" 2>/dev/null
+    fi
     rm -f /tmp/hdmi_output.bmp 2>/dev/null
     rm -f dashboard/data/board_manifest.json dashboard/data/vfpga_uart_* dashboard/data/uart_map.json 2>/dev/null
     
@@ -166,6 +171,10 @@ echo "[2/3] Starting background processes..."
 LOG_DIR="logs"
 mkdir -p ${LOG_DIR}
 
+# 前回実行時の共有メモリ残留（GPIO/制御レジスタ等）を防ぐため、起動前に削除する
+SHM_FILE_EXPECTED=$(grep -oP '#define SHM_FILE "\K[^"]+' src/include/vfpga_system_config.h 2>/dev/null || echo "/tmp/vfpga_reg")
+rm -f "$SHM_FILE_EXPECTED" 2>/dev/null
+
 # バックエンドプロセスの起動
 python3 -u src/controller/vlogic_controller.py "${DTS_PATH}" > ${LOG_DIR}/controller.log 2>&1 &
 CONTROLLER_PID=$!
@@ -180,7 +189,6 @@ DASHBOARD_PID=$!
 
 # バックエンドの準備完了を待機（SHM 作成 + Python コントローラーの初期化完了、最大5秒）
 # ※ vfpga_sim が先に SHM を作成しても、vlogic_controller.py の古い vfpga_uart_* 削除完了を待つことで起動レースを防ぐ
-SHM_FILE_EXPECTED=$(grep -oP '#define SHM_FILE "\\K[^"]+' src/include/vfpga_system_config.h 2>/dev/null || echo "/tmp/vfpga_reg")
 
 MAX_RETRIES=50
 RETRY_COUNT=0

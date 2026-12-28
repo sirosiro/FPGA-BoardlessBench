@@ -746,13 +746,20 @@ def main():
 
     shm = None
     try:
-        # Create or open the file
+        # Create or open the file and zero-initialize in place (no O_TRUNC, avoiding SIGBUS
+        # if a simulator process mmaps the file concurrently during startup).
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
         os.ftruncate(fd, board_size)
         
-        # Mmap it
+        # Mmap it and clear stale state from previous runs
         shm = mmap.mmap(fd, board_size)
         os.close(fd) # The mapping survives the close of the FD
+        zero_chunk = b"\x00" * min(board_size, 1024 * 1024)
+        pos = 0
+        while pos < board_size:
+            n = min(len(zero_chunk), board_size - pos)
+            shm[pos:pos + n] = zero_chunk[:n]
+            pos += n
 
         print("[Python] Backend is ready. Logic is handled by Verilator/RTL.")
         print("[Python] Press Ctrl+C to stop.")

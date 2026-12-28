@@ -1,13 +1,19 @@
 /**
  * @intent:responsibility Dockview ベースのウィンドウマネージャー：?screen=/?pane= 解釈、外部ペイン読込、レイアウト保存/復元、Pop-out 管理
  */
-import React, { Component, useRef, useState, useEffect, useCallback } from 'react';
+import React, { Component, useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { Box, Plus, ChevronDown } from 'lucide-react';
 import { DockviewReact } from 'dockview-react';
 import { DashboardProvider, useDashboard } from './components/DashboardContext';
 import MemoryErrorModal from './components/MemoryErrorModal';
 import PopoutWindow from './components/PopoutWindow';
 import DockHeaderActions from './components/DockHeaderActions';
+import {
+  PersistentPanelProvider,
+  PersistentPanelSlot,
+  usePersistentPanel,
+  wrapDockviewComponentsWithPersistentHost
+} from './components/PersistentPanelHost';
 import {
   getDockviewComponentsMap,
   getGroupedPanesForMenu,
@@ -38,11 +44,27 @@ function DashboardInner() {
     restoreHdmiAudioEnabled
   } = useDashboard();
   const apiRef = useRef(null);
+  const removePanelDisposableRef = useRef(null);
+  const poppingOutIdsRef = useRef(new Set());
+  const poppedOutIdsRef = useRef(new Set());
+  const { destroyHost, destroyAllHosts } = usePersistentPanel();
   const [saveStatus, setSaveStatus] = useState('Save Layout');
   const [isAddPaneOpen, setIsAddPaneOpen] = useState(false);
   const [poppedOutPanels, setPoppedOutPanels] = useState([]);
   const [components, setComponents] = useState(() => getDockviewComponentsMap());
+  const dockComponents = useMemo(() => wrapDockviewComponentsWithPersistentHost(components), [components]);
   const dropdownRef = useRef(null);
+
+  useEffect(() => {
+    poppedOutIdsRef.current = new Set(poppedOutPanels.map(p => p.id));
+  }, [poppedOutPanels]);
+
+  useEffect(() => {
+    return () => {
+      try { removePanelDisposableRef.current?.dispose?.(); } catch (_) {}
+      removePanelDisposableRef.current = null;
+    };
+  }, []);
 
   // Helper to fetch and restore saved layout (fbb_layout.json)
   const restoreSavedLayout = async (api) => {
@@ -154,14 +176,18 @@ function DashboardInner() {
       const panelInfo = e.detail;
       if (!panelInfo || !apiRef.current) return;
 
-      const panel = apiRef.current.getPanel(panelInfo.id);
-      if (panel) {
-        apiRef.current.removePanel(panel);
-      }
+      // Mark as popping out so onDidRemovePanel keeps the persistent portal host alive
+      poppingOutIdsRef.current.add(panelInfo.id);
+      poppedOutIdsRef.current.add(panelInfo.id);
       setPoppedOutPanels(prev => [
         ...prev.filter(p => p.id !== panelInfo.id),
         panelInfo
       ]);
+
+      const panel = apiRef.current.getPanel(panelInfo.id);
+      if (panel) {
+        apiRef.current.removePanel(panel);
+      }
     };
 
     window.addEventListener('fbb:popout', handlePopoutEvent);
@@ -170,6 +196,7 @@ function DashboardInner() {
 
   // Handler to re-dock a popped-out panel back into main Dockview
   const handleReDock = useCallback((panelInfo) => {
+    poppedOutIdsRef.current.delete(panelInfo.id);
     setPoppedOutPanels(prev => prev.filter(p => p.id !== panelInfo.id));
     if (apiRef.current) {
       const existing = apiRef.current.getPanel(panelInfo.id);
@@ -188,6 +215,23 @@ function DashboardInner() {
   const onReady = async (event) => {
     const api = event.api;
     apiRef.current = api;
+
+    try { removePanelDisposableRef.current?.dispose?.(); } catch (_) {}
+    if (api.onDidRemovePanel) {
+      removePanelDisposableRef.current = api.onDidRemovePanel((panel) => {
+        const panelId = panel?.id;
+        if (!panelId) return;
+        // Preserve persistent host across Dockview popout / re-dock transitions
+        if (poppingOutIdsRef.current.has(panelId)) {
+          poppingOutIdsRef.current.delete(panelId);
+          return;
+        }
+        if (poppedOutIdsRef.current.has(panelId)) {
+          return;
+        }
+        destroyHost(panelId);
+      });
+    }
 
     // 1. Ensure external DPPA plugin panes are loaded first
     try {
@@ -368,6 +412,10 @@ function DashboardInner() {
 
   const handleResetLayout = async () => {
     if (!apiRef.current) return;
+    poppingOutIdsRef.current.clear();
+    poppedOutIdsRef.current.clear();
+    setPoppedOutPanels([]);
+    destroyAllHosts();
     const restored = await restoreSavedLayout(apiRef.current);
     if (!restored) {
       restorePluginPaneStates({});
@@ -619,18 +667,16 @@ function DashboardInner() {
 
       <main className="content-layout dockview-theme-dark" style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
         <DockviewReact
-          components={components}
+          components={dockComponents}
           rightHeaderActionsComponent={DockHeaderActions}
           onReady={onReady}
         />
       </main>
 
-      {/* Multi-Screen: Popped out child windows via React Portal */}
+      {/* Multi-Screen: Popped out child windows reparent the persistent portal host without unmounting */}
       {poppedOutPanels.map(p => {
         const componentId = p.component || p.id.split('_')[0];
-        const paneDef = getPaneDefinition(componentId);
-        const Component = paneDef?.component;
-        if (!Component) return null;
+        if (!getPaneDefinition(componentId)) return null;
         return (
           <PopoutWindow
             key={p.id}
@@ -638,7 +684,11 @@ function DashboardInner() {
             win={p.win}
             onClose={() => handleReDock(p)}
           >
-            <Component params={p.params} />
+            <PersistentPanelSlot
+              panelId={p.id}
+              componentId={componentId}
+              params={p.params}
+            />
           </PopoutWindow>
         );
       })}
@@ -759,7 +809,9 @@ function App() {
   return (
     <DashboardErrorBoundary>
       <DashboardProvider>
-        <DashboardInner />
+        <PersistentPanelProvider>
+          <DashboardInner />
+        </PersistentPanelProvider>
       </DashboardProvider>
     </DashboardErrorBoundary>
   );
