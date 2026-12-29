@@ -267,6 +267,29 @@ def setup_udmabuf_sysfs(dts_path):
         print(f"[Python] Warning: Could not populate /sys/class/u-dma-buf metadata: {e}")
 
 
+def setup_evdev_fifos(dts_path):
+    """Create Linux evdev-compatible backing FIFOs under /tmp/fbb_evdev_<eventN>."""
+    try:
+        for old_fifo in glob.glob("/tmp/fbb_evdev_*"):
+            try:
+                os.remove(old_fifo)
+            except OSError:
+                pass
+        if not os.path.exists(dts_path):
+            return
+        board_model = DTSParser.parse(dts_path)
+        for dev in board_model.get_evdev_devices():
+            ev_base = os.path.basename(dev.path or "event0")
+            fifo_path = f"/tmp/fbb_evdev_{ev_base}"
+            try:
+                os.mkfifo(fifo_path, 0o666)
+                os.chmod(fifo_path, 0o666)
+            except FileExistsError:
+                pass
+    except Exception as e:
+        print(f"[Python] Warning: Could not create evdev FIFOs: {e}")
+
+
 def get_shm_info_from_dts(dts_path):
     regions = []
     try:
@@ -644,6 +667,7 @@ def main():
 
     setup_uio_sysfs(dts_path)
     setup_udmabuf_sysfs(dts_path)
+    setup_evdev_fifos(dts_path)
     
     # Clean up old virtual UART mapping files to prevent loopback daemons from reading stale PTY names
     glob_pattern = os.path.join(PROJECT_ROOT, "dashboard/data/vfpga_uart_*")

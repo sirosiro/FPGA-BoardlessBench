@@ -1,0 +1,12 @@
+/include/ "config.dts"
+
+&gpio0 {
+    registers = "DATA @ 0x00:RW",
+                "TRI  @ 0x04:RW";
+};
+
+&touch_ctrl0 {
+    registers = "TOUCH_XY   @ 0x00:RW",
+                "TOUCH_DOWN @ 0x04:RW",
+                "EVENT_CNT  @ 0x08:RW";
+};

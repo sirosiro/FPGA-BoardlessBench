@@ -1775,6 +1775,71 @@ io.on('connection', (socket) => {
         io.emit('hdmi:config', { fps: hdmiTargetFps });
     });
 
+    // Generic Linux evdev touch/pointer injection (/dev/input/event* backing FIFO)
+    socket.on('input:evdev', (payload) => {
+        try {
+            if (!payload || typeof payload !== 'object') return;
+            if (!fs.existsSync(MANIFEST_PATH)) return;
+            const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+            const evDevs = (manifest.devices || []).filter(d => d.type === 'evdev');
+            if (evDevs.length === 0) return;
+            const target = payload.devicePath
+                ? evDevs.find(d => d.path === payload.devicePath)
+                : evDevs[0];
+            if (!target) return;
+            const evBase = path.basename(target.path || 'event0');
+            const fifoPath = target.fifo_path || `/tmp/fbb_evdev_${evBase}`;
+            if (!fifoPath.startsWith('/tmp/fbb_evdev_') || fifoPath.includes('..')) return;
+            if (!fs.existsSync(fifoPath)) return;
+
+            const maxX = Math.max(1, Number(target.abs_x_max ?? 255));
+            const maxY = Math.max(1, Number(target.abs_y_max ?? 255));
+            const nx = Math.max(0, Math.min(1, Number(payload.nx)));
+            const ny = Math.max(0, Math.min(1, Number(payload.ny)));
+            if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+            const absX = Math.max(0, Math.min(maxX, Math.round(nx * maxX)));
+            const absY = Math.max(0, Math.min(maxY, Math.round(ny * maxY)));
+            const evType = String(payload.type || 'move');
+
+            const nowMs = Date.now();
+            const tvSec = BigInt(Math.floor(nowMs / 1000));
+            const tvUsec = BigInt((nowMs % 1000) * 1000);
+            const events = [
+                { type: 0x03, code: 0x00, value: absX }, // EV_ABS, ABS_X
+                { type: 0x03, code: 0x01, value: absY }, // EV_ABS, ABS_Y
+            ];
+            if (evType === 'down') {
+                events.push({ type: 0x01, code: 0x14a, value: 1 }); // EV_KEY, BTN_TOUCH=1
+            } else if (evType === 'up') {
+                events.push({ type: 0x01, code: 0x14a, value: 0 }); // EV_KEY, BTN_TOUCH=0
+            }
+            events.push({ type: 0x00, code: 0x00, value: 0 }); // EV_SYN, SYN_REPORT
+
+            const buf = Buffer.alloc(events.length * 24);
+            events.forEach((ev, idx) => {
+                const off = idx * 24;
+                buf.writeBigInt64LE(tvSec, off);
+                buf.writeBigInt64LE(tvUsec, off + 8);
+                buf.writeUInt16LE(ev.type, off + 16);
+                buf.writeUInt16LE(ev.code, off + 18);
+                buf.writeInt32LE(ev.value, off + 20);
+            });
+
+            const openFlags = fs.constants.O_WRONLY | fs.constants.O_NONBLOCK;
+            const fd = fs.openSync(fifoPath, openFlags);
+            try {
+                fs.writeSync(fd, buf);
+            } finally {
+                fs.closeSync(fd);
+            }
+        } catch (err) {
+            if (err && (err.code === 'ENXIO' || err.code === 'ENOENT' || err.code === 'EAGAIN' || err.code === 'EPIPE')) {
+                return;
+            }
+            console.warn('[Backend] input:evdev write error:', err.message);
+        }
+    });
+
     socket.on('amr:command', (cmd) => {
         try {
             const rawV = cmd.linear !== undefined ? cmd.linear : (cmd.v !== undefined ? cmd.v : 0.0);

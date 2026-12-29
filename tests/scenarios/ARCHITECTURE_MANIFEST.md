@@ -163,6 +163,9 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 * **`20d_udmabuf_dma_stream`**
   - **意図**: 実機 Zynq Linux で広く使われる **`ikwzm/u-dma-buf`**（`/dev/udmabuf*` + `/sys/class/u-dma-buf/<name>/*`）API の透過エミュレーションと、DMA 前後の軽量なキャッシュ同期検証を最小構成で評価する。
   - **役割**: 16 KiB の送受信 `u-dma-buf` 2 領域（`udmabuf0` / `udmabuf1`）と PG021 AXI DMA + AXI4-Stream 32-bit XOR RTL を接続し、`sysfs` による `phys_addr` / `size` 取得、範囲外 `mmap` 拒否、正常キャッシュ同期でのビット完全一致（違反 0 件）、ならびに 5 種類の同期ミス（`missing_sync_for_device` / `wrong_direction` / `range_not_covered` / `sync_range_overflow` / `missing_sync_for_cpu` [連続上書き・`munmap`]）の `/tmp/fbb_protocol_violations.log` 記録および `O_SYNC` コヒーレントモード時の誤検知ゼロを検証する。
+* **`24_hdmi_evdev_touch`**
+  - **意図**: USB タッチ付き HDMI モニターや I2C/SPI タッチパネルが Linux アプリ層で収束する **`evdev`（`/dev/input/event0`）** API の最小エミュレーションを検証する。
+  - **役割**: `access()` / `stat()`、`EVIOCGVERSION` / `EVIOCGID` / `EVIOCGNAME` / `EVIOCGBIT` / `EVIOCGABS`、空キューでの `O_NONBLOCK` `EAGAIN`、`down` → `move` → `up` の `poll()` / `read()` 復号、`dup()` / `close()` ライフサイクル（バッチ 8 項目）、および対話モードでの `HDMI Output (Touch: ON)` → `/dev/input/event0` → `touch_ctrl0` レジスタ・クロスヘア BMP 更新を検証する。
 * **`21_can_socketcan_ecu`**
   - **意図**: 車載 ECU ゲートウェイおよび Linux 標準 SocketCAN (`AF_CAN`) API の完全透過エミュレーションと OBD-II / UDS 診断応答の検証。
   - **役割**: C-Shim における `socket(AF_CAN, SOCK_RAW, CAN_RAW)`, `bind()`, `setsockopt(CAN_RAW_FILTER)`, `ioctl(SIOCGIFINDEX)` のインターセプト、仲介デーモン不要のマルチキャスト通信、ロックフリー共有メモリリングバッファ、Web ダッシュボード CAN Bus Analyzer ペイン連携、および対話型 UART コンソールメニューと自動回帰テストの両立検証。

@@ -506,6 +506,11 @@ class DTSParser:
                     if "label" not in props:
                         dev_nm = props.get("device-name", name)
                         label = "/dev/%s" % dev_nm
+                elif "evdev" in compatible or "input-event" in compatible or "touchscreen" in compatible:
+                    dev_type = "evdev"
+                    if "label" not in props:
+                        ev_idx = sum(1 for d in devices if d.type == "evdev")
+                        label = "/dev/input/event%d" % ev_idx
                 elif "dma" in compatible or "xlnx,axi-dma" in compatible or "xlnx,axi-cdma" in compatible:
                     dev_type = "dma"
                 elif "rpmsg" in compatible:
@@ -525,6 +530,21 @@ class DTSParser:
                         pass
                 if dev_type == "rom" or "read-only" in props:
                     device.extra_props["read-only"] = True
+                if dev_type == "evdev":
+                    def _parse_int_prop(key, default_val):
+                        if key in props:
+                            try:
+                                return int(props[key].split()[0], 0)
+                            except (ValueError, TypeError, IndexError):
+                                return default_val
+                        return default_val
+
+                    sx = _parse_int_prop("touchscreen-size-x", 0)
+                    sy = _parse_int_prop("touchscreen-size-y", 0)
+                    abs_x_max = _parse_int_prop("fbb,abs-x-max", (sx - 1) if sx > 0 else 255)
+                    abs_y_max = _parse_int_prop("fbb,abs-y-max", (sy - 1) if sy > 0 else 255)
+                    device.extra_props["abs_x_max"] = max(1, abs_x_max)
+                    device.extra_props["abs_y_max"] = max(1, abs_y_max)
                 for k, v in props.items():
                     if k not in ["label", "reg", "registers"]:
                         device.extra_props[k] = v

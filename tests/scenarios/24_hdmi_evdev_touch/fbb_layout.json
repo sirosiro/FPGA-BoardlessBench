@@ -1,0 +1,175 @@
+{
+    "grid": {
+        "root": {
+            "type": "branch",
+            "data": [
+                {
+                    "type": "branch",
+                    "data": [
+                        {
+                            "type": "leaf",
+                            "data": {
+                                "views": [
+                                    "registerMonitor"
+                                ],
+                                "activeView": "registerMonitor",
+                                "id": "2"
+                            },
+                            "size": 446
+                        },
+                        {
+                            "type": "leaf",
+                            "data": {
+                                "views": [
+                                    "gpioPanel",
+                                    "dtsVisualizer"
+                                ],
+                                "activeView": "dtsVisualizer",
+                                "id": "6"
+                            },
+                            "size": 883
+                        }
+                    ],
+                    "size": 400
+                },
+                {
+                    "type": "branch",
+                    "data": [
+                        {
+                            "type": "branch",
+                            "data": [
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "hdmiOutput"
+                                        ],
+                                        "activeView": "hdmiOutput",
+                                        "id": "5"
+                                    },
+                                    "size": 1000
+                                },
+                                {
+                                    "type": "leaf",
+                                    "data": {
+                                        "views": [
+                                            "uartTerminal_default"
+                                        ],
+                                        "activeView": "uartTerminal_default",
+                                        "id": "1"
+                                    },
+                                    "size": 1000
+                                }
+                            ],
+                            "size": 879
+                        },
+                        {
+                            "type": "leaf",
+                            "data": {
+                                "views": [
+                                    "registerTracer"
+                                ],
+                                "activeView": "registerTracer",
+                                "id": "4"
+                            },
+                            "size": 450
+                        }
+                    ],
+                    "size": 2000
+                }
+            ],
+            "size": 1329
+        },
+        "width": 2400,
+        "height": 1329,
+        "orientation": "HORIZONTAL"
+    },
+    "panels": {
+        "uartTerminal_default": {
+            "id": "uartTerminal_default",
+            "contentComponent": "uartTerminal",
+            "params": {
+                "deviceName": "default",
+                "_componentName": "uartTerminal"
+            },
+            "title": "UART Console"
+        },
+        "registerMonitor": {
+            "id": "registerMonitor",
+            "contentComponent": "registerMonitor",
+            "params": {
+                "_componentName": "registerMonitor"
+            },
+            "title": "Registers"
+        },
+        "registerTracer": {
+            "id": "registerTracer",
+            "contentComponent": "registerTracer",
+            "params": {
+                "_componentName": "registerTracer"
+            },
+            "title": "Tracer"
+        },
+        "hdmiOutput": {
+            "id": "hdmiOutput",
+            "contentComponent": "hdmiOutput",
+            "params": {
+                "_componentName": "hdmiOutput"
+            },
+            "title": "HDMI Output Preview"
+        },
+        "gpioPanel": {
+            "id": "gpioPanel",
+            "contentComponent": "gpioPanel",
+            "params": {
+                "_componentName": "gpioPanel"
+            },
+            "title": "GPIO / Pin Array"
+        },
+        "dtsVisualizer": {
+            "id": "dtsVisualizer",
+            "contentComponent": "dtsVisualizer",
+            "params": {
+                "_componentName": "dtsVisualizer"
+            },
+            "title": "DTS Visualizer & AI"
+        }
+    },
+    "activeGroup": "6",
+    "_fbb_pane_state": {
+        "tracer": {
+            "selectedGroup": "ALL",
+            "mode": "signed",
+            "timebaseSpan": "all"
+        },
+        "monitor": {
+            "expandedDevices": {},
+            "expandedGroups": {}
+        },
+        "hiddenTraceKeys": {},
+        "panes": {},
+        "chaos": {
+            "enabled": false,
+            "mode": "off",
+            "seed": "",
+            "rate": 0.2,
+            "stall_min": 8,
+            "stall_max": 32,
+            "plant_sync_mode": "realtime",
+            "targets": {
+                "i2c": true,
+                "spi": true,
+                "uio": true,
+                "can": true,
+                "cdma": true,
+                "axi_stall": true,
+                "plant_bitflip": true
+            }
+        },
+        "hdmi": {
+            "fps": 20,
+            "touch": true,
+            "audio": false
+        }
+    }
+}

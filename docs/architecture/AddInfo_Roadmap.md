@@ -22,7 +22,8 @@
 | **CAN** | 2ポート | **対応済** | Linux 標準 SocketCAN (`AF_CAN`) 透過エミュレーション（`can0`/`can1`、フィルタ、共有メモリリング監視） | - |
 | **QSPI Flash** | 1ポート | **未対応** | `mmap` による仮想 ROM イメージの高速読み出しと実行（XIP: Execute-in-Place） | 高 |
 | **Ethernet (GEM)** | 2ポート | **未対応** | ホスト Linux の TAP/TUN デバイスと直結し、仮想 FPGA を LAN 内の独立した IP ノードとして透過通信 | 中 |
-| **USB 2.0 (OTG)** | 2ポート | **未対応** | 仮想 USB デバイススタック（USB/IP または V4L2 仮想カメラ・マスストレージ連携） | 低 |
+| **USB 2.0 (OTG)** | 2ポート | **未対応（入力境界 `evdev` のみ対応済）** | 仮想 USB デバイススタック（USB ホストコントローラ xHCI/EHCI・HID 列挙・USB/IP・V4L2 仮想カメラ・マスストレージ）は未対応 | 低 |
+| **Input (`evdev`)** | Linux 標準 `/dev/input/event*` | **一部対応 (最小タッチ入力)** | 市販の USB タッチ付き HDMI モニターおよび I2C/SPI タッチパネルが Linux アプリ層で収束する **`evdev`（`/dev/input/event*`、`24_hdmi_evdev_touch`）** の最小エミュレーション（名前付き FIFO + `EVIOCGVERSION`/`EVIOCGID`/`EVIOCGNAME`/`EVIOCGBIT`/`EVIOCGABS` + `poll()`/`read()`/`O_NONBLOCK`、`HDMI Output` `Touch: ON` からの単一 `input:evdev` 経路、旧 DPPA `hdmiPointer` 廃止）に対応済。マルチタッチ Type-B スロット・キーボード/マウス相対座標（`EV_REL`）は未実装 | 低 |
 | **WDT (Watchdog)** | 3個 | **未対応** | Zynq PS 汎用 WDT（`xscuwdt`）の周期キック監視・タイムアウト制御（※PL ユーザー回路の独自レジスタ実装は対象外） | 低 |
 | **TTC (Triple Timer)** | 2個 | **未対応** | Zynq PS 汎用 TTC（`cdns,ttc`）のクロック同期タイマーおよび割り込み発火（※PL ユーザー回路の独自タイマー IP は対象外） | 低 |
 

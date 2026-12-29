@@ -1806,6 +1806,11 @@ class ManifestGenerator(BaseGenerator):
                 "extra": dev.extra_props,
             }
             _apply_gpio_pin_metadata(dev, dev_info)
+            if dev.type == "evdev":
+                ev_base = os.path.basename(dev.path or "event0")
+                dev_info["fifo_path"] = f"/tmp/fbb_evdev_{ev_base}"
+                dev_info["abs_x_max"] = int(dev.extra_props.get("abs_x_max", 255))
+                dev_info["abs_y_max"] = int(dev.extra_props.get("abs_y_max", 255))
             compat_str = None
             if hasattr(dev, "extra_props") and isinstance(dev.extra_props, dict):
                 compat_str = dev.extra_props.get("compatible")

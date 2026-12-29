@@ -144,7 +144,6 @@ export const DashboardProvider = ({ children }) => {
   const [hdmiFps, setHdmiFps] = useState(20);
   const [hdmiTouchEnabled, setHdmiTouchEnabled] = useState(false);
   const [hdmiAudioEnabled, setHdmiAudioEnabled] = useState(false);
-  const [hdmiPointer, setHdmiPointer] = useState(null);
   const hdmiBlobUrlsRef = useRef([]);
   const normalizeHdmiFps = (raw) => {
     const n = Number(raw);
@@ -333,8 +332,6 @@ export const DashboardProvider = ({ children }) => {
             setHdmiTouchEnabled(Boolean(payload));
           } else if (type === 'SYNC_HDMI_AUDIO' && payload !== undefined) {
             setHdmiAudioEnabled(Boolean(payload));
-          } else if (type === 'SYNC_HDMI_POINTER' && payload) {
-            setHdmiPointer(payload);
           }
         };
       }
@@ -490,7 +487,6 @@ export const DashboardProvider = ({ children }) => {
   const updateHdmiTouchEnabled = useCallback((enabled) => {
     const next = Boolean(enabled);
     setHdmiTouchEnabled(next);
-    if (!next) setHdmiPointer(null);
     postSyncMessage('SYNC_HDMI_TOUCH', next);
     return next;
   }, [postSyncMessage]);
@@ -512,10 +508,10 @@ export const DashboardProvider = ({ children }) => {
     updateHdmiAudioEnabled(enabled);
   }, [updateHdmiAudioEnabled]);
 
-  const updateHdmiPointer = useCallback((payload) => {
-    setHdmiPointer(payload);
-    postSyncMessage('SYNC_HDMI_POINTER', payload);
-  }, [postSyncMessage]);
+  const sendEvdevInput = useCallback((payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    socket.emit('input:evdev', payload);
+  }, []);
 
   const isGpioDev = (d) => {
     if (!d) return false;
@@ -564,8 +560,7 @@ export const DashboardProvider = ({ children }) => {
     hdmiAudioEnabled,
     updateHdmiAudioEnabled,
     restoreHdmiAudioEnabled,
-    hdmiPointer,
-    updateHdmiPointer,
+    sendEvdevInput,
     displayFrame,
     display7SegFrame,
     peripheralFrames,
@@ -607,8 +602,7 @@ export const DashboardProvider = ({ children }) => {
     hdmiAudioEnabled,
     updateHdmiAudioEnabled,
     restoreHdmiAudioEnabled,
-    hdmiPointer,
-    updateHdmiPointer,
+    sendEvdevInput,
     displayFrame,
     display7SegFrame,
     peripheralFrames,

@@ -213,7 +213,7 @@ cleanup() {
     done
     pkill -f "mcore_.*\.elf" 2>/dev/null || true
     rm -rf /tmp/fbb /tmp/fbb_udmabuf_state /tmp/fbb_can_* /dev/shm/fbb_can_* 2>/dev/null
-    rm -f /tmp/vring0 /tmp/vfpga_* /tmp/fbb_compatible /tmp/fbb_model /tmp/uio* /tmp/fbb_uart_* /tmp/vfpga_uart_* /tmp/fbb_spi_* /tmp/fbb_i2c_* /tmp/fbb_uio_irq_* 2>/dev/null
+    rm -f /tmp/vring0 /tmp/vfpga_* /tmp/fbb_compatible /tmp/fbb_model /tmp/uio* /tmp/fbb_uart_* /tmp/vfpga_uart_* /tmp/fbb_spi_* /tmp/fbb_i2c_* /tmp/fbb_uio_irq_* /tmp/fbb_evdev_* 2>/dev/null
     local shm_file_expected
     shm_file_expected=$(grep -oP '#define SHM_FILE "\K[^"]+' "${PROJECT_ROOT}/src/include/vfpga_system_config.h" 2>/dev/null || true)
     if [ -n "$shm_file_expected" ]; then
@@ -226,7 +226,7 @@ trap cleanup EXIT
 
 # 過去の違反ログを削除して新規実行を開始
 rm -rf /tmp/fbb_udmabuf_state /tmp/fbb/sys/class/u-dma-buf 2>/dev/null
-rm -f /tmp/fbb_protocol_violations.log 2>/dev/null
+rm -f /tmp/fbb_protocol_violations.log /tmp/fbb_evdev_* 2>/dev/null
 
 # --- 実行フェーズ ---
 

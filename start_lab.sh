@@ -84,10 +84,12 @@ cleanup() {
     # 共有メモリファイルとマニフェストの削除
     echo "Cleaning up temporary files..."
     rm -rf /tmp/fbb_can_* /tmp/fbb_udmabuf_state /dev/shm/fbb_can_* 2>/dev/null
+    rm -f /tmp/fbb_evdev_* 2>/dev/null
     rm -f /dev/shm/spi_adc /dev/shm/fbb_* 2>/dev/null
     rm -f /tmp/gpio /tmp/vfpga_* 2>/dev/null
     rm -f /tmp/fbb_uart_* 2>/dev/null
     rm -f /tmp/fbb_memory_violation 2>/dev/null
+rm -f /tmp/fbb_evdev_* 2>/dev/null
     rm -f /tmp/vring0 /tmp/vfpga_reg /tmp/fbb_compatible /tmp/fbb_model 2>/dev/null
     local shm_file_expected
     shm_file_expected=$(grep -oP '#define SHM_FILE "\K[^"]+' src/include/vfpga_system_config.h 2>/dev/null || true)
@@ -119,6 +121,7 @@ rm -f /tmp/fbb_sim.pid /tmp/fbb_app.pid 2>/dev/null
 rm -f dashboard/data/vfpga_uart_* 2>/dev/null
 rm -f /tmp/gpio /tmp/fbb_uart_* 2>/dev/null
 rm -f /tmp/fbb_memory_violation 2>/dev/null
+rm -f /tmp/fbb_evdev_* 2>/dev/null
 rm -f /tmp/vring0 /tmp/vfpga_reg /tmp/fbb_compatible /tmp/fbb_model 2>/dev/null
 rm -f /tmp/hdmi_output.bmp 2>/dev/null
 rm -rf /tmp/fbb 2>/dev/null

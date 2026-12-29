@@ -129,6 +129,20 @@ class ShimGenerator(BaseGenerator):
         if not gpio_chip_entries:
             gpio_chip_entries = ['    { "gpiochip0", "none", 0, 0, { -1, -1, -1, -1 }, { -1, -1, -1, -1 }, { -1, -1, -1, -1 } }']
 
+        evdev_entries = []
+        for dev in model.get_evdev_devices():
+            ev_path = dev.path or "/dev/input/event0"
+            ev_base = os.path.basename(ev_path)
+            fifo_path = f"/tmp/fbb_evdev_{ev_base}"
+            abs_x_max = int(dev.extra_props.get("abs_x_max", 255))
+            abs_y_max = int(dev.extra_props.get("abs_y_max", 255))
+            evdev_entries.append(
+                '    { "%s", "%s", "%s", %d, %d }' % (ev_path, dev.name[:31], fifo_path, abs_x_max, abs_y_max)
+            )
+        num_evdev_devs = len(evdev_entries)
+        if not evdev_entries:
+            evdev_entries = ['    { NULL, "none", NULL, 255, 255 }']
+
         # テンプレートファイルを読み込む
         template_path = os.path.join(os.path.dirname(__file__), "templates/libfpgashim.c.template")
         with open(template_path, "r") as f:
@@ -140,6 +154,8 @@ class ShimGenerator(BaseGenerator):
             num_reg_perms,
             num_gpio_chips,
             ",\n".join(gpio_chip_entries),
+            num_evdev_devs,
+            ",\n".join(evdev_entries),
             " ".join(i2c_matches),
             " ".join(uart_matches),
             " ".join(spi_matches),

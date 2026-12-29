@@ -61,6 +61,7 @@ struct fbb_rpmsg_endpoint_info {
 #include <linux/can.h>
 #include <linux/can/raw.h>
 #include <linux/gpio.h>
+#include <linux/input.h>
 #include <net/if.h>
 #include <dirent.h>
 
@@ -82,7 +83,8 @@ typedef enum {
     FBB_DEV_GPIOCHIP, // /dev/gpiochip*
     FBB_DEV_GPIOLINE, // Requested GPIO line handle FD
     FBB_DEV_UDMABUF,  // /dev/udmabuf* DMA buffer
-    FBB_DEV_UDMABUF_SYSFS // /sys/class/u-dma-buf/<name>/sync_for_*
+    FBB_DEV_UDMABUF_SYSFS, // /sys/class/u-dma-buf/<name>/sync_for_*
+    FBB_DEV_EVDEV     // /dev/input/event* virtual evdev touch input
 } FbbDeviceType;
 
 #define MAX_CAN_FILTERS 16
@@ -164,6 +166,118 @@ struct fbb_gpio_chip {
 static struct fbb_gpio_chip gpio_chips[] = {
 %s
 };
+
+struct fbb_evdev_dev {
+    const char *path;
+    const char *name;
+    const char *fifo_path;
+    int32_t abs_x_max;
+    int32_t abs_y_max;
+};
+#define FBB_NUM_EVDEV_DEVS %d
+static struct fbb_evdev_dev evdev_devs[] = {
+%s
+};
+
+static int find_evdev_by_path(const char *pathname) {
+    if (!pathname) return -1;
+    for (int i = 0; i < FBB_NUM_EVDEV_DEVS; i++) {
+        if (evdev_devs[i].path && strcmp(pathname, evdev_devs[i].path) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void ensure_evdev_fifo(int idx) {
+    if (idx < 0 || idx >= FBB_NUM_EVDEV_DEVS || !evdev_devs[idx].fifo_path) return;
+    if (mkfifo(evdev_devs[idx].fifo_path, 0666) != 0 && errno != EEXIST) {
+        return;
+    }
+    chmod(evdev_devs[idx].fifo_path, 0666);
+}
+
+static int fill_virtual_evdev_stat(int ev_idx, struct stat *statbuf) {
+    if (!statbuf) { errno = EFAULT; return -1; }
+    memset(statbuf, 0, sizeof(*statbuf));
+    statbuf->st_mode = S_IFCHR | 0660;
+    statbuf->st_rdev = (dev_t)((13 << 8) | (64 + ev_idx));
+    return 0;
+}
+
+static void evdev_set_bit(unsigned char *bits, size_t max_bytes, unsigned int bit) {
+    size_t byte_idx = bit / 8u;
+    if (byte_idx < max_bytes) {
+        bits[byte_idx] |= (unsigned char)(1u << (bit %% 8u));
+    }
+}
+
+static int handle_evdev_ioctl(int ev_idx, unsigned long request, void *argp) {
+    if (ev_idx < 0 || ev_idx >= FBB_NUM_EVDEV_DEVS) { errno = ENODEV; return -1; }
+    if (!argp) { errno = EFAULT; return -1; }
+    const struct fbb_evdev_dev *ev = &evdev_devs[ev_idx];
+    unsigned int nr = _IOC_NR(request);
+    unsigned int size = _IOC_SIZE(request);
+
+    if (request == EVIOCGVERSION) {
+        *(int *)argp = EV_VERSION;
+        return 0;
+    }
+    if (request == EVIOCGID) {
+        struct input_id *id = (struct input_id *)argp;
+        memset(id, 0, sizeof(*id));
+        id->bustype = BUS_VIRTUAL;
+        id->vendor = 0x1FBB;
+        id->product = 0x0001;
+        id->version = 0x0001;
+        return 0;
+    }
+    if (_IOC_TYPE(request) == 'E' && _IOC_DIR(request) == _IOC_READ && nr == 0x06) {
+        /* EVIOCGNAME(len) */
+        const char *nm = ev->name ? ev->name : "fbb-evdev";
+        size_t len = strlen(nm) + 1;
+        if (len > size) len = size;
+        if (size > 0) {
+            memcpy(argp, nm, len);
+            ((char *)argp)[size - 1] = '\0';
+        }
+        return (int)len;
+    }
+    if (_IOC_TYPE(request) == 'E' && _IOC_DIR(request) == _IOC_READ && nr >= 0x20 && nr < 0x40) {
+        /* EVIOCGBIT(ev_type, len) */
+        unsigned int ev_type = nr - 0x20;
+        memset(argp, 0, size);
+        if (ev_type == 0) {
+            evdev_set_bit((unsigned char *)argp, size, EV_SYN);
+            evdev_set_bit((unsigned char *)argp, size, EV_KEY);
+            evdev_set_bit((unsigned char *)argp, size, EV_ABS);
+        } else if (ev_type == EV_KEY) {
+            evdev_set_bit((unsigned char *)argp, size, BTN_TOUCH);
+        } else if (ev_type == EV_ABS) {
+            evdev_set_bit((unsigned char *)argp, size, ABS_X);
+            evdev_set_bit((unsigned char *)argp, size, ABS_Y);
+        }
+        return (int)size;
+    }
+    if (_IOC_TYPE(request) == 'E' && _IOC_DIR(request) == _IOC_READ && nr >= 0x40 && nr < 0x80) {
+        /* EVIOCGABS(abs_code) */
+        unsigned int code = nr - 0x40;
+        struct input_absinfo *info = (struct input_absinfo *)argp;
+        memset(info, 0, sizeof(*info));
+        if (code == ABS_X) {
+            info->minimum = 0;
+            info->maximum = ev->abs_x_max;
+            return 0;
+        }
+        if (code == ABS_Y) {
+            info->minimum = 0;
+            info->maximum = ev->abs_y_max;
+            return 0;
+        }
+    }
+    errno = EINVAL;
+    return -1;
+}
 
 #define MAX_GPIO_HANDLES 64
 struct fbb_gpio_handle {
@@ -1413,6 +1527,23 @@ static int handle_open_common(int is_at, int dirfd, const char *pathname, int fl
         return fd;
     }
 
+    int ev_idx = find_evdev_by_path(pathname);
+    if (ev_idx >= 0) {
+        ensure_evdev_fifo(ev_idx);
+        /* Open backing FIFO O_RDWR so writer disconnects never deliver EOF and poll()/read() work natively */
+        int fifo_flags = O_RDWR | (flags & (O_NONBLOCK | O_CLOEXEC));
+        int fd = is_at ? orig_at(dirfd, evdev_devs[ev_idx].fifo_path, fifo_flags, 0666)
+                       : orig_plain(evdev_devs[ev_idx].fifo_path, fifo_flags, 0666);
+        if (fd != -1 && fd < MAX_FDS) {
+            memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+            fd_contexts[fd].type = FBB_DEV_EVDEV;
+            fd_contexts[fd].sub_id = ev_idx;
+            fd_contexts[fd].eventfd_fd = -1;
+            fd_contexts[fd].uio_irq_stop_fd = -1;
+        }
+        return fd;
+    }
+
     int i2c_bus_id = 0;
     if (is_i2c_device(pathname, &i2c_bus_id)) {
         int fd = is_at ? orig_at(dirfd, "/dev/null", flags, mode) : orig_plain("/dev/null", flags, mode);
@@ -1532,6 +1663,7 @@ int access(const char *pathname, int mode) {
     if (!original_access) original_access = dlsym(RTLD_NEXT, "access");
     int chip_idx = 0;
     if (parse_gpiochip_path(pathname, &chip_idx)) return 0;
+    if (find_evdev_by_path(pathname) >= 0) return 0;
     int ridx = -1;
     if (find_route_by_path(pathname, &ridx) && ridx != -1 && is_udmabuf_route(ridx)) return 0;
     char path_buf[1024];
@@ -1543,6 +1675,7 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
     if (!original_faccessat) original_faccessat = dlsym(RTLD_NEXT, "faccessat");
     int chip_idx = 0;
     if (parse_gpiochip_path(pathname, &chip_idx)) return 0;
+    if (find_evdev_by_path(pathname) >= 0) return 0;
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_faccessat(dirfd, pathname, mode, flags);
@@ -1560,6 +1693,10 @@ int stat(const char *pathname, struct stat *statbuf) {
     if (!original_stat) original_stat = dlsym(RTLD_NEXT, "stat");
     int chip_idx = 0;
     if (parse_gpiochip_path(pathname, &chip_idx)) return fill_virtual_gpiochip_stat(chip_idx, statbuf);
+    {
+        int ev_idx = find_evdev_by_path(pathname);
+        if (ev_idx >= 0) return fill_virtual_evdev_stat(ev_idx, statbuf);
+    }
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_stat(pathname, statbuf);
@@ -1569,6 +1706,10 @@ int lstat(const char *pathname, struct stat *statbuf) {
     if (!original_lstat) original_lstat = dlsym(RTLD_NEXT, "lstat");
     int chip_idx = 0;
     if (parse_gpiochip_path(pathname, &chip_idx)) return fill_virtual_gpiochip_stat(chip_idx, statbuf);
+    {
+        int ev_idx = find_evdev_by_path(pathname);
+        if (ev_idx >= 0) return fill_virtual_evdev_stat(ev_idx, statbuf);
+    }
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_lstat(pathname, statbuf);
@@ -1578,6 +1719,10 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     if (!original_fstatat) original_fstatat = dlsym(RTLD_NEXT, "fstatat");
     int chip_idx = 0;
     if (parse_gpiochip_path(pathname, &chip_idx)) return fill_virtual_gpiochip_stat(chip_idx, statbuf);
+    {
+        int ev_idx = find_evdev_by_path(pathname);
+        if (ev_idx >= 0) return fill_virtual_evdev_stat(ev_idx, statbuf);
+    }
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_fstatat(dirfd, pathname, statbuf, flags);
@@ -2539,6 +2684,9 @@ int ioctl(int fd, unsigned long request, ...) {
         if (ctx.type == FBB_DEV_GPIOLINE) {
             return handle_gpioline_ioctl(ctx.sub_id, request, argp);
         }
+        if (ctx.type == FBB_DEV_EVDEV) {
+            return handle_evdev_ioctl(ctx.sub_id, request, argp);
+        }
     }
     return original_ioctl(fd, request, argp);
 }
@@ -2671,11 +2819,7 @@ ssize_t read(int fd, void *buf, size_t count) {
             errno = EBADF;
             return -1;
         } else if (fd_contexts[fd].type == FBB_DEV_UDMABUF_SYSFS) {
-            ssize_t wr = original_write(fd, buf, count);
-            if (wr > 0 && strcmp(fd_contexts[fd].udmabuf_attr, "sync_for_cpu") == 0) {
-                udmabuf_validate_cpu_sync(fd_contexts[fd].udmabuf_name, 0);
-            }
-            return wr;
+            return original_read(fd, buf, count);
         } else if (fd_contexts[fd].type == FBB_DEV_I2C) {
             return i2c_rw_bytes(fd, buf, count, 1);
         } else if (fd_contexts[fd].type == FBB_DEV_SPI) {

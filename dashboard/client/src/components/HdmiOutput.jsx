@@ -1,5 +1,5 @@
 /**
- * @intent:responsibility バイナリ hdmi-frame（Blob URL）プレビュー表示、Fit/ズーム制御、実測 FPS 表示、配信 FPS 上限（0〜30）制御、および任意の汎用タッチ入力（Touch: OFF/ON）・音声出力トグル（Audio: OFF/ON）ペイン
+ * @intent:responsibility バイナリ hdmi-frame（Blob URL）プレビュー表示、Fit/ズーム制御、実測 FPS 表示、配信 FPS 上限（0〜30）制御、および Linux evdev 仮想タッチ入力（Touch: OFF/ON）・音声出力トグル（Audio: OFF/ON）ペイン
  */
 import { useState, useEffect, useRef } from 'react';
 import { useDashboard } from './DashboardContext';
@@ -7,6 +7,7 @@ import { Tv, AlertCircle, ZoomIn, ZoomOut, RotateCcw, Gauge, Pause, Play, Crossh
 
 const HdmiOutput = () => {
   const {
+    manifest,
     hdmiFrame,
     hdmiFps,
     updateHdmiFps,
@@ -14,9 +15,11 @@ const HdmiOutput = () => {
     updateHdmiTouchEnabled,
     hdmiAudioEnabled,
     updateHdmiAudioEnabled,
-    hdmiPointer,
-    updateHdmiPointer
+    sendEvdevInput
   } = useDashboard();
+  const hasEvdev = Boolean(manifest?.devices?.some((d) => d.type === 'evdev'));
+  const [lastTouchCoord, setLastTouchCoord] = useState(null);
+  const lastMoveEmitRef = useRef(0);
   const [zoom, setZoom] = useState(400); // ズーム倍率 (%) のデフォルト（Fit解除時は400%などが見やすい）
   const [isFit, setIsFit] = useState(true); // 初期状態はウィンドウに収めるFitモード
   const [actualFps, setActualFps] = useState(0);
@@ -112,26 +115,37 @@ const HdmiOutput = () => {
     return { x, y, nx: Number(nx.toFixed(4)), ny: Number(ny.toFixed(4)), width: natW, height: natH };
   };
 
+  useEffect(() => {
+    if (!hdmiTouchEnabled) setLastTouchCoord(null);
+  }, [hdmiTouchEnabled]);
+
   const emitPointerEvent = (type, e, pressed) => {
-    if (!hdmiTouchEnabled || !updateHdmiPointer) return;
+    if (!hdmiTouchEnabled || !hasEvdev || !sendEvdevInput) return;
     const c = computeImageCoords(e);
     if (!c) return;
-    updateHdmiPointer({ type, ...c, pressed, ts: Date.now() });
+    if (type === 'move') {
+      const now = performance.now();
+      if (now - lastMoveEmitRef.current < 20) return;
+      lastMoveEmitRef.current = now;
+    }
+    setLastTouchCoord({ x: c.x, y: c.y });
+    sendEvdevInput({ type, nx: c.nx, ny: c.ny, pressed });
   };
 
   const handleImgPointerDown = (e) => {
-    if (!hdmiTouchEnabled) return;
+    if (!hdmiTouchEnabled || !hasEvdev) return;
     const c = computeImageCoords(e);
     if (!c) return;
     pointerDownRef.current = true;
     if (e.currentTarget.setPointerCapture) {
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
     }
-    updateHdmiPointer({ type: 'down', ...c, pressed: true, ts: Date.now() });
+    setLastTouchCoord({ x: c.x, y: c.y });
+    sendEvdevInput({ type: 'down', nx: c.nx, ny: c.ny, pressed: true });
   };
 
   const handleImgPointerMove = (e) => {
-    if (!hdmiTouchEnabled || !pointerDownRef.current) return;
+    if (!hdmiTouchEnabled || !hasEvdev || !pointerDownRef.current) return;
     emitPointerEvent('move', e, true);
   };
 
@@ -223,30 +237,34 @@ const HdmiOutput = () => {
           <>
             <div style={{ width: '1px', height: '16px', background: '#30363d' }} />
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <button
-                onClick={() => updateHdmiTouchEnabled(!hdmiTouchEnabled)}
-                title={hdmiTouchEnabled ? 'Disable HDMI touch/pointer input' : 'Enable HDMI touch/pointer input'}
-                style={{
-                  background: hdmiTouchEnabled ? '#0c4a6e' : '#21262d',
-                  border: `1px solid ${hdmiTouchEnabled ? '#0284c7' : '#30363d'}`,
-                  color: hdmiTouchEnabled ? '#e0f2fe' : '#8b949e',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '3px 7px',
-                  borderRadius: '4px',
-                  fontSize: '0.72rem',
-                  fontWeight: 600
-                }}
-              >
-                <Crosshair size={12} />
-                <span>{hdmiTouchEnabled ? 'Touch: ON' : 'Touch: OFF'}</span>
-              </button>
-              {hdmiTouchEnabled && hdmiPointer && (
-                <span style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: '#38bdf8', minWidth: '58px' }}>
-                  ({hdmiPointer.x},{hdmiPointer.y})
-                </span>
+              {hasEvdev && (
+                <>
+                  <button
+                    onClick={() => updateHdmiTouchEnabled(!hdmiTouchEnabled)}
+                    title={hdmiTouchEnabled ? 'Disable evdev touch input (/dev/input/event*)' : 'Enable evdev touch input (/dev/input/event*)'}
+                    style={{
+                      background: hdmiTouchEnabled ? '#0c4a6e' : '#21262d',
+                      border: `1px solid ${hdmiTouchEnabled ? '#0284c7' : '#30363d'}`,
+                      color: hdmiTouchEnabled ? '#e0f2fe' : '#8b949e',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '3px 7px',
+                      borderRadius: '4px',
+                      fontSize: '0.72rem',
+                      fontWeight: 600
+                    }}
+                  >
+                    <Crosshair size={12} />
+                    <span>{hdmiTouchEnabled ? 'Touch: ON' : 'Touch: OFF'}</span>
+                  </button>
+                  {hdmiTouchEnabled && lastTouchCoord && (
+                    <span style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: '#38bdf8', minWidth: '58px' }}>
+                      ({lastTouchCoord.x},{lastTouchCoord.y})
+                    </span>
+                  )}
+                </>
               )}
               <button
                 onClick={() => updateHdmiAudioEnabled(!hdmiAudioEnabled)}
@@ -353,8 +371,8 @@ const HdmiOutput = () => {
                 borderRadius: '4px',
                 boxShadow: '0 8px 32px rgba(0,0,0,0.8)',
                 border: '1px solid #30363d',
-                cursor: hdmiTouchEnabled ? 'crosshair' : 'default',
-                touchAction: hdmiTouchEnabled ? 'none' : 'auto',
+                cursor: (hdmiTouchEnabled && hasEvdev) ? 'crosshair' : 'default',
+                touchAction: (hdmiTouchEnabled && hasEvdev) ? 'none' : 'auto',
                 userSelect: 'none',
                 transition: 'width 0.1s ease-out, height 0.1s ease-out'
               }}
