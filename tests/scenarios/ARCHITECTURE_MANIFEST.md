@@ -166,6 +166,9 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 * **`24_hdmi_evdev_touch`**
   - **意図**: USB タッチ付き HDMI モニターや I2C/SPI タッチパネルが Linux アプリ層で収束する **`evdev`（`/dev/input/event0`）** API の最小エミュレーションを検証する。
   - **役割**: `access()` / `stat()`、`EVIOCGVERSION` / `EVIOCGID` / `EVIOCGNAME` / `EVIOCGBIT` / `EVIOCGABS`、空キューでの `O_NONBLOCK` `EAGAIN`、`down` → `move` → `up` の `poll()` / `read()` 復号、`dup()` / `close()` ライフサイクル（バッチ 8 項目）、および対話モードでの `HDMI Output (Touch: ON)` → `/dev/input/event0` → `touch_ctrl0` レジスタ・クロスヘア BMP 更新を検証する。
+* **`25_alsa_audio_pcm`**
+  - **意図**: HDMI 音声・I2S DAC・USB オーディオが Linux アプリ層で収束する **`ALSA` PCM 再生（`/dev/snd/pcmC0D0p`）** API の最小エミュレーションを検証する。
+  - **役割**: `<sound/asound.h>` 直接利用による `access()` / `stat()`、`PVERSION` / `INFO`、`HW_PARAMS`（`48 kHz / S16_LE / 2ch` 受理 & 不正レート `EINVAL` 拒否）、`SW_PARAMS` / `PREPARE`、`WRITEI_FRAMES`、`write()` 互換、`DELAY` / `STATUS` と実時間消費による `XRUN (EPIPE)` 発生・復旧、`DRAIN` / `DROP` / `dup()` / `close()`（バッチ 8 項目）、および対話モードでの `HDMI Output (Audio: ON)` + `AudioWorklet` 連続再生を検証する。
 * **`21_can_socketcan_ecu`**
   - **意図**: 車載 ECU ゲートウェイおよび Linux 標準 SocketCAN (`AF_CAN`) API の完全透過エミュレーションと OBD-II / UDS 診断応答の検証。
   - **役割**: C-Shim における `socket(AF_CAN, SOCK_RAW, CAN_RAW)`, `bind()`, `setsockopt(CAN_RAW_FILTER)`, `ioctl(SIOCGIFINDEX)` のインターセプト、仲介デーモン不要のマルチキャスト通信、ロックフリー共有メモリリングバッファ、Web ダッシュボード CAN Bus Analyzer ペイン連携、および対話型 UART コンソールメニューと自動回帰テストの両立検証。

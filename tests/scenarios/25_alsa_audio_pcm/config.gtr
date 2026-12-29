@@ -1,0 +1,13 @@
+/include/ "config.dts"
+
+&gpio0 {
+    registers = "DATA @ 0x00:RW",
+                "TRI  @ 0x04:RW";
+};
+
+&audio_ctrl0 {
+    registers = "TONE_FREQ   @ 0x00:RW",
+                "XRUN_CNT    @ 0x04:RW",
+                "FRAMES_SENT @ 0x08:RW",
+                "PLAY_STATE  @ 0x0C:RW";
+};

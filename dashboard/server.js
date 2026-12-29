@@ -818,12 +818,102 @@ function loadManifest() {
             if (pathChanged || hdmiFpsChanged) {
                 setupHdmiWatcher();
             }
+            setupAlsaWatcher();
             return true;
         }
     } catch (e) {
         console.error(`[Backend] Failed to load manifest: ${e.message}`);
     }
     return false;
+}
+
+let alsaWatcherTimer = null;
+let alsaStatsTimer = null;
+let alsaOpenFds = new Map();
+let alsaLastStats = new Map();
+
+function closeAlsaWatchers() {
+    if (alsaWatcherTimer) { clearInterval(alsaWatcherTimer); alsaWatcherTimer = null; }
+    if (alsaStatsTimer) { clearInterval(alsaStatsTimer); alsaStatsTimer = null; }
+    for (const fd of alsaOpenFds.values()) {
+        try { fs.closeSync(fd); } catch (e) {}
+    }
+    alsaOpenFds.clear();
+    alsaLastStats.clear();
+}
+
+function setupAlsaWatcher() {
+    const alsaDevs = (manifest && Array.isArray(manifest.devices))
+        ? manifest.devices.filter(d => d.type === 'alsa')
+        : [];
+    if (alsaDevs.length === 0) {
+        closeAlsaWatchers();
+        return;
+    }
+    if (alsaWatcherTimer) return;
+
+    const readBuf = Buffer.alloc(16384);
+    alsaWatcherTimer = setInterval(() => {
+        const curDevs = (manifest && Array.isArray(manifest.devices))
+            ? manifest.devices.filter(d => d.type === 'alsa')
+            : [];
+        for (const dev of curDevs) {
+            const alBase = path.basename(dev.path || 'pcmC0D0p');
+            const streamPath = dev.stream_path || `/tmp/fbb_alsa_${alBase}`;
+            if (!streamPath.startsWith('/tmp/fbb_alsa_') || streamPath.includes('..')) continue;
+            let fd = alsaOpenFds.get(streamPath);
+            if (fd === undefined) {
+                if (!fs.existsSync(streamPath)) continue;
+                try {
+                    // Open O_RDWR | O_NONBLOCK so reader never hits EOF when FW closes
+                    fd = fs.openSync(streamPath, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+                    alsaOpenFds.set(streamPath, fd);
+                } catch (e) {
+                    continue;
+                }
+            }
+            const ch = Math.max(1, Number(dev.channels || 2));
+            const frameBytes = ch * 2;
+            const rate = Math.max(8000, Number(dev.sample_rate || 48000));
+            for (let i = 0; i < 8; i++) {
+                try {
+                    const n = fs.readSync(fd, readBuf, 0, readBuf.length, null);
+                    if (n <= 0) break;
+                    const usable = n - (n % frameBytes);
+                    if (usable <= 0) break;
+                    io.emit('audio:pcm', {
+                        device: dev.path || '/dev/snd/pcmC0D0p',
+                        sample_rate: rate,
+                        channels: ch,
+                        pcm: Buffer.from(readBuf.subarray(0, usable)),
+                    });
+                } catch (e) {
+                    if (e && (e.code === 'EAGAIN' || e.code === 'EWOULDBLOCK')) break;
+                    try { fs.closeSync(fd); } catch (_) {}
+                    alsaOpenFds.delete(streamPath);
+                    break;
+                }
+            }
+        }
+    }, 8);
+
+    alsaStatsTimer = setInterval(() => {
+        const curDevs = (manifest && Array.isArray(manifest.devices))
+            ? manifest.devices.filter(d => d.type === 'alsa')
+            : [];
+        for (const dev of curDevs) {
+            const alBase = path.basename(dev.path || 'pcmC0D0p');
+            const statsPath = `${dev.stream_path || `/tmp/fbb_alsa_${alBase}`}.stats`;
+            if (!fs.existsSync(statsPath)) continue;
+            try {
+                const raw = fs.readFileSync(statsPath, 'utf8').trim();
+                if (!raw || raw === alsaLastStats.get(statsPath)) continue;
+                alsaLastStats.set(statsPath, raw);
+                const parsed = JSON.parse(raw);
+                io.emit('audio:stats', { device: dev.path || '/dev/snd/pcmC0D0p', ...parsed });
+            } catch (e) {}
+        }
+    }, 150);
 }
 
 // =============================================================================

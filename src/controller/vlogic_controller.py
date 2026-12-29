@@ -290,6 +290,29 @@ def setup_evdev_fifos(dts_path):
         print(f"[Python] Warning: Could not create evdev FIFOs: {e}")
 
 
+def setup_alsa_pipes(dts_path):
+    """Create minimal ALSA playback backing FIFOs under /tmp/fbb_alsa_<pcmName>."""
+    try:
+        for old_p in glob.glob("/tmp/fbb_alsa_*"):
+            try:
+                os.remove(old_p)
+            except OSError:
+                pass
+        if not os.path.exists(dts_path):
+            return
+        board_model = DTSParser.parse(dts_path)
+        for dev in board_model.get_alsa_devices():
+            al_base = os.path.basename(dev.path or "pcmC0D0p")
+            fifo_path = f"/tmp/fbb_alsa_{al_base}"
+            try:
+                os.mkfifo(fifo_path, 0o666)
+                os.chmod(fifo_path, 0o666)
+            except FileExistsError:
+                pass
+    except Exception as e:
+        print(f"[Python] Warning: Could not create ALSA FIFOs: {e}")
+
+
 def get_shm_info_from_dts(dts_path):
     regions = []
     try:
@@ -668,6 +691,7 @@ def main():
     setup_uio_sysfs(dts_path)
     setup_udmabuf_sysfs(dts_path)
     setup_evdev_fifos(dts_path)
+    setup_alsa_pipes(dts_path)
     
     # Clean up old virtual UART mapping files to prevent loopback daemons from reading stale PTY names
     glob_pattern = os.path.join(PROJECT_ROOT, "dashboard/data/vfpga_uart_*")

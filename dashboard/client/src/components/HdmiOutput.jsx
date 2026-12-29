@@ -19,7 +19,8 @@ const HdmiOutput = () => {
     sendEvdevInput
   } = useDashboard();
   const hasEvdev = Boolean(manifest?.devices?.some((d) => d.type === 'evdev'));
-  const showAudioToggle = Boolean(hdmiAudioDeclared);
+  const hasAlsa = Boolean(manifest?.devices?.some((d) => d.type === 'alsa'));
+  const showAudioToggle = Boolean(hasAlsa || hdmiAudioDeclared);
   const [lastTouchCoord, setLastTouchCoord] = useState(null);
   const lastMoveEmitRef = useRef(0);
   const [zoom, setZoom] = useState(400); // ズーム倍率 (%) のデフォルト（Fit解除時は400%などが見やすい）

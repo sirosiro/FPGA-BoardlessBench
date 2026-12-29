@@ -145,7 +145,91 @@ export const DashboardProvider = ({ children }) => {
   const [hdmiTouchEnabled, setHdmiTouchEnabled] = useState(false);
   const [hdmiAudioEnabled, setHdmiAudioEnabled] = useState(false);
   const [hdmiAudioDeclared, setHdmiAudioDeclared] = useState(false);
+  const [audioStats, setAudioStats] = useState(null);
+  const [audioPcmCount, setAudioPcmCount] = useState(0);
+  const audioCtxRef = useRef(null);
+  const audioNodeRef = useRef(null);
+  const audioEnabledRef = useRef(false);
+  const lastAudioPcmRef = useRef(null);
   const hdmiBlobUrlsRef = useRef([]);
+  const hasAlsa = Boolean(manifest?.devices?.some((d) => d.type === 'alsa'));
+  useEffect(() => {
+    audioEnabledRef.current = hdmiAudioEnabled;
+    if (hdmiAudioEnabled && hasAlsa) {
+      (async () => {
+        try {
+          if (!audioCtxRef.current) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            const ctx = new AC({ sampleRate: 48000 });
+            audioCtxRef.current = ctx;
+            if (ctx.audioWorklet) {
+              const workletCode = `
+                class FbbPcmPlayer extends AudioWorkletProcessor {
+                  constructor() {
+                    super();
+                    this.cap = 48000 * 2;
+                    this.ringL = new Float32Array(this.cap);
+                    this.ringR = new Float32Array(this.cap);
+                    this.rIdx = 0;
+                    this.wIdx = 0;
+                    this.avail = 0;
+                    this.port.onmessage = (e) => {
+                      const d = e.data;
+                      if (!d || !d.left) return;
+                      const len = d.left.length;
+                      for (let i = 0; i < len; i++) {
+                        if (this.avail >= this.cap) {
+                          this.rIdx = (this.rIdx + 1) % this.cap;
+                          this.avail--;
+                        }
+                        this.ringL[this.wIdx] = d.left[i];
+                        this.ringR[this.wIdx] = d.right ? d.right[i] : d.left[i];
+                        this.wIdx = (this.wIdx + 1) % this.cap;
+                        this.avail++;
+                      }
+                    };
+                  }
+                  process(inputs, outputs) {
+                    const out = outputs[0];
+                    if (!out || out.length === 0) return true;
+                    const outL = out[0];
+                    const outR = out.length > 1 ? out[1] : null;
+                    for (let i = 0; i < outL.length; i++) {
+                      if (this.avail > 0) {
+                        outL[i] = this.ringL[this.rIdx];
+                        if (outR) outR[i] = this.ringR[this.rIdx];
+                        this.rIdx = (this.rIdx + 1) % this.cap;
+                        this.avail--;
+                      } else {
+                        outL[i] = 0;
+                        if (outR) outR[i] = 0;
+                      }
+                    }
+                    return true;
+                  }
+                }
+                registerProcessor('fbb-pcm-player', FbbPcmPlayer);
+              `;
+              const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: 'application/javascript' }));
+              await ctx.audioWorklet.addModule(blobUrl);
+              URL.revokeObjectURL(blobUrl);
+              const node = new AudioWorkletNode(ctx, 'fbb-pcm-player', { outputChannelCount: [2] });
+              node.connect(ctx.destination);
+              audioNodeRef.current = node;
+            }
+          }
+          if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+            await audioCtxRef.current.resume();
+          }
+        } catch (err) {
+          console.warn('[DashboardContext] AudioWorklet init failed:', err);
+        }
+      })();
+    } else if (!hdmiAudioEnabled && audioCtxRef.current && audioCtxRef.current.state === 'running') {
+      audioCtxRef.current.suspend().catch(() => {});
+    }
+  }, [hdmiAudioEnabled, hasAlsa]);
   const normalizeHdmiFps = (raw) => {
     const n = Number(raw);
     if (!Number.isFinite(n)) return 20;
@@ -226,6 +310,35 @@ export const DashboardProvider = ({ children }) => {
     };
     socket.on('hdmi-frame', handleHdmiFrame);
     socket.on('hdmi:config', handleHdmiConfig);
+    const handleAudioPcm = (msg) => {
+      if (!msg || !msg.pcm) return;
+      const rawBuf = msg.pcm instanceof ArrayBuffer
+        ? msg.pcm
+        : (msg.pcm.buffer ? msg.pcm.buffer.slice(msg.pcm.byteOffset, msg.pcm.byteOffset + msg.pcm.byteLength) : null);
+      if (!rawBuf) return;
+      const ch = Math.max(1, Number(msg.channels || 2));
+      const view = new Int16Array(rawBuf);
+      const frames = Math.floor(view.length / ch);
+      if (frames <= 0) return;
+      const left = new Float32Array(frames);
+      const right = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) {
+        left[i] = view[i * ch] / 32768.0;
+        right[i] = ch > 1 ? view[i * ch + 1] / 32768.0 : left[i];
+      }
+      lastAudioPcmRef.current = { left, right, sampleRate: Number(msg.sample_rate || 48000), channels: ch, ts: Date.now() };
+      setAudioPcmCount((c) => c + 1);
+      if (audioEnabledRef.current && audioNodeRef.current) {
+        const txL = left.slice();
+        const txR = right.slice();
+        audioNodeRef.current.port.postMessage({ left: txL, right: txR }, [txL.buffer, txR.buffer]);
+      }
+    };
+    const handleAudioStats = (st) => {
+      if (st && typeof st === 'object') setAudioStats(st);
+    };
+    socket.on('audio:pcm', handleAudioPcm);
+    socket.on('audio:stats', handleAudioStats);
     socket.on('display-frame', (data) => setDisplayFrame(data));
     socket.on('display-7seg-frame', (data) => setDisplay7SegFrame(data));
     socket.on('peripheral:frame', ({ name, data }) => {
@@ -264,6 +377,8 @@ export const DashboardProvider = ({ children }) => {
       socket.off('memory-error');
       socket.off('hdmi-frame', handleHdmiFrame);
       socket.off('hdmi:config', handleHdmiConfig);
+      socket.off('audio:pcm', handleAudioPcm);
+      socket.off('audio:stats', handleAudioStats);
       const urls = hdmiBlobUrlsRef.current;
       while (urls.length > 0) {
         URL.revokeObjectURL(urls.pop());
@@ -570,6 +685,10 @@ export const DashboardProvider = ({ children }) => {
     restoreHdmiTouchEnabled,
     hdmiAudioEnabled,
     hdmiAudioDeclared,
+    hasAlsa,
+    audioStats,
+    audioPcmCount,
+    lastAudioPcmRef,
     updateHdmiAudioDeclared,
     updateHdmiAudioEnabled,
     restoreHdmiAudioEnabled,
@@ -614,6 +733,9 @@ export const DashboardProvider = ({ children }) => {
     restoreHdmiTouchEnabled,
     hdmiAudioEnabled,
     hdmiAudioDeclared,
+    hasAlsa,
+    audioStats,
+    audioPcmCount,
     updateHdmiAudioDeclared,
     updateHdmiAudioEnabled,
     restoreHdmiAudioEnabled,

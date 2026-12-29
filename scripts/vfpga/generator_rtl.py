@@ -1811,6 +1811,13 @@ class ManifestGenerator(BaseGenerator):
                 dev_info["fifo_path"] = f"/tmp/fbb_evdev_{ev_base}"
                 dev_info["abs_x_max"] = int(dev.extra_props.get("abs_x_max", 255))
                 dev_info["abs_y_max"] = int(dev.extra_props.get("abs_y_max", 255))
+            if dev.type == "alsa":
+                al_base = os.path.basename(dev.path or "pcmC0D0p")
+                dev_info["stream_path"] = f"/tmp/fbb_alsa_{al_base}"
+                dev_info["sample_rate"] = int(dev.extra_props.get("sample_rate", 48000))
+                dev_info["channels"] = int(dev.extra_props.get("channels", 2))
+                dev_info["period_frames"] = int(dev.extra_props.get("period_frames", 512))
+                dev_info["format"] = "S16_LE"
             compat_str = None
             if hasattr(dev, "extra_props") and isinstance(dev.extra_props, dict):
                 compat_str = dev.extra_props.get("compatible")

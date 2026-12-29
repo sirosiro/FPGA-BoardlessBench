@@ -61,5 +61,7 @@ class BoardModel:
         return [d for d in self.devices if d.type == 'udmabuf']
     def get_evdev_devices(self):
         return [d for d in self.devices if d.type == 'evdev']
+    def get_alsa_devices(self):
+        return [d for d in self.devices if d.type == 'alsa']
     def get_uart_devices(self):
         return [d for d in self.devices if d.type == 'uart']

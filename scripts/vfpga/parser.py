@@ -511,6 +511,11 @@ class DTSParser:
                     if "label" not in props:
                         ev_idx = sum(1 for d in devices if d.type == "evdev")
                         label = "/dev/input/event%d" % ev_idx
+                elif "alsa" in compatible or "sound-card" in compatible or "i2s-pcm" in compatible:
+                    dev_type = "alsa"
+                    if "label" not in props:
+                        alsa_idx = sum(1 for d in devices if d.type == "alsa")
+                        label = "/dev/snd/pcmC0D%dp" % alsa_idx
                 elif "dma" in compatible or "xlnx,axi-dma" in compatible or "xlnx,axi-cdma" in compatible:
                     dev_type = "dma"
                 elif "rpmsg" in compatible:
@@ -545,6 +550,18 @@ class DTSParser:
                     abs_y_max = _parse_int_prop("fbb,abs-y-max", (sy - 1) if sy > 0 else 255)
                     device.extra_props["abs_x_max"] = max(1, abs_x_max)
                     device.extra_props["abs_y_max"] = max(1, abs_y_max)
+                if dev_type == "alsa":
+                    def _parse_alsa_int(key, default_val):
+                        if key in props:
+                            try:
+                                return int(props[key].split()[0], 0)
+                            except (ValueError, TypeError, IndexError):
+                                return default_val
+                        return default_val
+
+                    device.extra_props["sample_rate"] = max(8000, _parse_alsa_int("fbb,sample-rate", 48000))
+                    device.extra_props["channels"] = max(1, min(2, _parse_alsa_int("fbb,channels", 2)))
+                    device.extra_props["period_frames"] = max(64, _parse_alsa_int("fbb,period-frames", 512))
                 for k, v in props.items():
                     if k not in ["label", "reg", "registers"]:
                         device.extra_props[k] = v

@@ -143,6 +143,21 @@ class ShimGenerator(BaseGenerator):
         if not evdev_entries:
             evdev_entries = ['    { NULL, "none", NULL, 255, 255 }']
 
+        alsa_entries = []
+        for dev in model.get_alsa_devices():
+            al_path = dev.path or "/dev/snd/pcmC0D0p"
+            al_base = os.path.basename(al_path)
+            stream_path = f"/tmp/fbb_alsa_{al_base}"
+            sample_rate = int(dev.extra_props.get("sample_rate", 48000))
+            channels = int(dev.extra_props.get("channels", 2))
+            period_frames = int(dev.extra_props.get("period_frames", 512))
+            alsa_entries.append(
+                '    { "%s", "%s", "%s", %d, %d, %d }' % (al_path, dev.name[:31], stream_path, sample_rate, channels, period_frames)
+            )
+        num_alsa_devs = len(alsa_entries)
+        if not alsa_entries:
+            alsa_entries = ['    { NULL, "none", NULL, 48000, 2, 512 }']
+
         # テンプレートファイルを読み込む
         template_path = os.path.join(os.path.dirname(__file__), "templates/libfpgashim.c.template")
         with open(template_path, "r") as f:
@@ -156,6 +171,8 @@ class ShimGenerator(BaseGenerator):
             ",\n".join(gpio_chip_entries),
             num_evdev_devs,
             ",\n".join(evdev_entries),
+            num_alsa_devs,
+            ",\n".join(alsa_entries),
             " ".join(i2c_matches),
             " ".join(uart_matches),
             " ".join(spi_matches),

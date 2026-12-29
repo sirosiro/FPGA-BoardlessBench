@@ -1,0 +1,40 @@
+/dts-v1/;
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+    model = "vfpga-alsa-audio-pcm-scenario";
+    compatible = "generic,fbb-vfpga";
+
+    /* Minimal ALSA Playback PCM Device (/dev/snd/pcmC0D0p) */
+    audio_out: sound-card@0 {
+        compatible = "linux,alsa-pcm";
+        label = "/dev/snd/pcmC0D0p";
+        fbb,sample-rate = <48000>;
+        fbb,channels = <2>;
+        fbb,period-frames = <512>;
+    };
+
+    /* GPIO Controller for Interactive Lab Controls */
+    gpio0: gpio@40004000 {
+        compatible = "xlnx,xps-gpio-1.00.a";
+        reg = <0x40004000 0x1000>;
+        gpio-controller;
+        #gpio-cells = <2>;
+        label = "/dev/uio1";
+    };
+
+    /* UART Controller for Interactive Lab Console */
+    uart0: serial@40006000 {
+        compatible = "xlnx,xps-uart-1.00.a";
+        reg = <0x40006000 0x1000>;
+        label = "/dev/ttyPS0";
+    };
+
+    /* Audio Status Control Registers (visible in Register Monitor) */
+    audio_ctrl0: ctrl@40007000 {
+        compatible = "generic-uio";
+        reg = <0x40007000 0x1000>;
+        label = "/dev/uio0";
+    };
+};

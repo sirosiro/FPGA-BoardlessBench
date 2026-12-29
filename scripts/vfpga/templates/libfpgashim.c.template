@@ -62,6 +62,7 @@ struct fbb_rpmsg_endpoint_info {
 #include <linux/can/raw.h>
 #include <linux/gpio.h>
 #include <linux/input.h>
+#include <sound/asound.h>
 #include <net/if.h>
 #include <dirent.h>
 
@@ -84,7 +85,8 @@ typedef enum {
     FBB_DEV_GPIOLINE, // Requested GPIO line handle FD
     FBB_DEV_UDMABUF,  // /dev/udmabuf* DMA buffer
     FBB_DEV_UDMABUF_SYSFS, // /sys/class/u-dma-buf/<name>/sync_for_*
-    FBB_DEV_EVDEV     // /dev/input/event* virtual evdev touch input
+    FBB_DEV_EVDEV,    // /dev/input/event* virtual evdev touch input
+    FBB_DEV_ALSA      // /dev/snd/pcmC*D*p minimal ALSA playback PCM
 } FbbDeviceType;
 
 #define MAX_CAN_FILTERS 16
@@ -178,6 +180,398 @@ struct fbb_evdev_dev {
 static struct fbb_evdev_dev evdev_devs[] = {
 %s
 };
+
+struct fbb_alsa_dev {
+    const char *path;
+    const char *name;
+    const char *stream_path;
+    uint32_t sample_rate;
+    uint32_t channels;
+    uint32_t period_frames;
+};
+#define FBB_NUM_ALSA_DEVS %d
+static struct fbb_alsa_dev alsa_devs[] = {
+%s
+};
+
+struct fbb_alsa_state {
+    int state;
+    uint64_t appl_ptr;
+    uint64_t hw_ptr;
+    uint64_t xrun_count;
+    uint64_t buffered_frames;
+    uint64_t period_frames;
+    uint64_t buffer_frames;
+    uint64_t start_threshold;
+    uint64_t last_ts_ns;
+    int nonblock;
+    int initialized;
+};
+static struct fbb_alsa_state alsa_states[(FBB_NUM_ALSA_DEVS > 0) ? FBB_NUM_ALSA_DEVS : 1];
+static pthread_mutex_t alsa_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static uint64_t alsa_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static int find_alsa_by_path(const char *pathname) {
+    if (!pathname) return -1;
+    for (int i = 0; i < FBB_NUM_ALSA_DEVS; i++) {
+        if (alsa_devs[i].path && strcmp(pathname, alsa_devs[i].path) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void ensure_alsa_fifo(int idx) {
+    if (idx < 0 || idx >= FBB_NUM_ALSA_DEVS || !alsa_devs[idx].stream_path) return;
+    if (mkfifo(alsa_devs[idx].stream_path, 0666) != 0 && errno != EEXIST) {
+        return;
+    }
+    chmod(alsa_devs[idx].stream_path, 0666);
+}
+
+static int fill_virtual_alsa_stat(int al_idx, struct stat *statbuf) {
+    if (!statbuf) { errno = EFAULT; return -1; }
+    memset(statbuf, 0, sizeof(*statbuf));
+    statbuf->st_mode = S_IFCHR | 0660;
+    statbuf->st_rdev = (dev_t)((116 << 8) | (16 + al_idx));
+    return 0;
+}
+
+static void alsa_write_stats_file(int idx) {
+    if (idx < 0 || idx >= FBB_NUM_ALSA_DEVS || !alsa_devs[idx].stream_path) return;
+    char sp[256];
+    snprintf(sp, sizeof(sp), "%%s.stats", alsa_devs[idx].stream_path);
+    char buf[256];
+    int len = snprintf(buf, sizeof(buf),
+                       "{\"xrun\":%%llu,\"buffered_frames\":%%llu,\"state\":%%d,\"sample_rate\":%%u,\"channels\":%%u,\"appl_ptr\":%%llu,\"hw_ptr\":%%llu}\n",
+                       (unsigned long long)alsa_states[idx].xrun_count,
+                       (unsigned long long)alsa_states[idx].buffered_frames,
+                       alsa_states[idx].state,
+                       alsa_devs[idx].sample_rate,
+                       alsa_devs[idx].channels,
+                       (unsigned long long)alsa_states[idx].appl_ptr,
+                       (unsigned long long)alsa_states[idx].hw_ptr);
+    if (len <= 0) return;
+    if (!original_open) original_open = dlsym(RTLD_NEXT, "open");
+    if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
+    if (!original_close) original_close = dlsym(RTLD_NEXT, "close");
+    if (!original_open || !original_write || !original_close) return;
+    int sfd = original_open(sp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (sfd >= 0) {
+        ssize_t _w = original_write(sfd, buf, (size_t)len);
+        (void)_w;
+        original_close(sfd);
+    }
+}
+
+static void alsa_init_state_if_needed(int idx) {
+    if (idx < 0 || idx >= FBB_NUM_ALSA_DEVS) return;
+    if (!alsa_states[idx].initialized) {
+        uint64_t p = alsa_devs[idx].period_frames ? alsa_devs[idx].period_frames : 512u;
+        memset(&alsa_states[idx], 0, sizeof(alsa_states[idx]));
+        alsa_states[idx].state = SNDRV_PCM_STATE_OPEN;
+        alsa_states[idx].period_frames = p;
+        alsa_states[idx].buffer_frames = p * 8u; /* ~85ms @ 48kHz / 512 frames */
+        alsa_states[idx].start_threshold = p;
+        alsa_states[idx].last_ts_ns = alsa_now_ns();
+        alsa_states[idx].initialized = 1;
+    }
+}
+
+static void alsa_advance_clock_locked(int idx) {
+    struct fbb_alsa_state *st = &alsa_states[idx];
+    uint64_t now = alsa_now_ns();
+    if (st->last_ts_ns == 0 || now <= st->last_ts_ns) {
+        st->last_ts_ns = now;
+        return;
+    }
+    uint64_t elapsed_ns = now - st->last_ts_ns;
+    if (st->state == SNDRV_PCM_STATE_RUNNING || st->state == SNDRV_PCM_STATE_DRAINING) {
+        uint64_t rate = alsa_devs[idx].sample_rate ? alsa_devs[idx].sample_rate : 48000u;
+        uint64_t consumed = (uint64_t)((__uint128_t)elapsed_ns * rate / 1000000000ULL);
+        if (consumed > 0) {
+            if (consumed >= st->buffered_frames) {
+                st->hw_ptr += st->buffered_frames;
+                st->buffered_frames = 0;
+                if (st->state == SNDRV_PCM_STATE_DRAINING) {
+                    st->state = SNDRV_PCM_STATE_SETUP;
+                } else {
+                    st->xrun_count++;
+                    st->state = SNDRV_PCM_STATE_XRUN;
+                }
+                alsa_write_stats_file(idx);
+            } else {
+                st->hw_ptr += consumed;
+                st->buffered_frames -= consumed;
+            }
+            st->last_ts_ns = now;
+        }
+    } else {
+        st->last_ts_ns = now;
+    }
+}
+
+static int alsa_mask_test(const struct snd_mask *m, unsigned int val) {
+    return (m->bits[val / 32u] & (1u << (val %% 32u))) != 0;
+}
+
+static void alsa_mask_set_single(struct snd_mask *m, unsigned int val) {
+    memset(m, 0, sizeof(*m));
+    m->bits[val / 32u] = (1u << (val %% 32u));
+}
+
+static int alsa_interval_allows(const struct snd_interval *iv, unsigned int val) {
+    if (iv->empty) return 0;
+    if (iv->min == 0 && iv->max == 0) return 1;
+    if (val < iv->min || (iv->openmin && val == iv->min)) return 0;
+    if (val > iv->max || (iv->openmax && val == iv->max)) return 0;
+    return 1;
+}
+
+static void alsa_interval_set_single(struct snd_interval *iv, unsigned int val) {
+    memset(iv, 0, sizeof(*iv));
+    iv->min = val;
+    iv->max = val;
+    iv->integer = 1;
+}
+
+static ssize_t alsa_submit_pcm(int fd, int idx, const void *buf, size_t frames) {
+    if (idx < 0 || idx >= FBB_NUM_ALSA_DEVS) { errno = ENODEV; return -1; }
+    if (!buf && frames > 0) { errno = EFAULT; return -1; }
+    uint32_t ch = alsa_devs[idx].channels ? alsa_devs[idx].channels : 2u;
+    size_t frame_bytes = (size_t)ch * 2u;
+
+    pthread_mutex_lock(&alsa_mutex);
+    alsa_init_state_if_needed(idx);
+    alsa_advance_clock_locked(idx);
+    struct fbb_alsa_state *st = &alsa_states[idx];
+    if (st->state == SNDRV_PCM_STATE_XRUN) {
+        pthread_mutex_unlock(&alsa_mutex);
+        errno = EPIPE;
+        return -1;
+    }
+    if (st->state == SNDRV_PCM_STATE_OPEN) {
+        st->state = SNDRV_PCM_STATE_PREPARED;
+    }
+    if (frames > 0 && st->buffered_frames + frames > st->buffer_frames && st->nonblock) {
+        pthread_mutex_unlock(&alsa_mutex);
+        errno = EAGAIN;
+        return -1;
+    }
+    if (frames > 0) {
+        size_t total_bytes = frames * frame_bytes;
+        if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
+        if (original_write) {
+            /* Non-blocking push to backend FIFO for dashboard AudioWorklet streaming */
+            ssize_t _wr = original_write(fd, buf, total_bytes);
+            (void)_wr;
+        }
+        st->appl_ptr += frames;
+        st->buffered_frames += frames;
+        if (st->buffered_frames > st->buffer_frames) {
+            st->buffered_frames = st->buffer_frames;
+        }
+        if ((st->state == SNDRV_PCM_STATE_PREPARED || st->state == SNDRV_PCM_STATE_SETUP) &&
+            st->buffered_frames >= st->start_threshold) {
+            st->state = SNDRV_PCM_STATE_RUNNING;
+            st->last_ts_ns = alsa_now_ns();
+        }
+        alsa_write_stats_file(idx);
+    }
+    pthread_mutex_unlock(&alsa_mutex);
+    return (ssize_t)frames;
+}
+
+static int handle_alsa_ioctl(int fd, int idx, unsigned long request, void *argp) {
+    if (idx < 0 || idx >= FBB_NUM_ALSA_DEVS) { errno = ENODEV; return -1; }
+    const struct fbb_alsa_dev *ev = &alsa_devs[idx];
+
+    if (request == SNDRV_PCM_IOCTL_PVERSION) {
+        if (!argp) { errno = EFAULT; return -1; }
+        *(int *)argp = SNDRV_PCM_VERSION;
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_USER_PVERSION) {
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_INFO) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct snd_pcm_info *info = (struct snd_pcm_info *)argp;
+        memset(info, 0, sizeof(*info));
+        info->device = (unsigned int)idx;
+        info->subdevice = 0;
+        info->stream = SNDRV_PCM_STREAM_PLAYBACK;
+        info->card = 0;
+        snprintf((char *)info->id, sizeof(info->id), "%%s", ev->name ? ev->name : "fbb_pcm");
+        snprintf((char *)info->name, sizeof(info->name), "F-BB Virtual ALSA %%s", ev->name ? ev->name : "pcm");
+        snprintf((char *)info->subname, sizeof(info->subname), "subdevice #0");
+        info->subdevices_count = 1;
+        info->subdevices_avail = 1;
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_HW_REFINE || request == SNDRV_PCM_IOCTL_HW_PARAMS) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct snd_pcm_hw_params *hp = (struct snd_pcm_hw_params *)argp;
+        uint32_t rate = ev->sample_rate ? ev->sample_rate : 48000u;
+        uint32_t ch = ev->channels ? ev->channels : 2u;
+        uint32_t fbits = ch * 16u;
+        struct snd_mask *m_acc = &hp->masks[SNDRV_PCM_HW_PARAM_ACCESS - SNDRV_PCM_HW_PARAM_FIRST_MASK];
+        struct snd_mask *m_fmt = &hp->masks[SNDRV_PCM_HW_PARAM_FORMAT - SNDRV_PCM_HW_PARAM_FIRST_MASK];
+        struct snd_mask *m_sub = &hp->masks[SNDRV_PCM_HW_PARAM_SUBFORMAT - SNDRV_PCM_HW_PARAM_FIRST_MASK];
+        struct snd_interval *iv_ch = &hp->intervals[SNDRV_PCM_HW_PARAM_CHANNELS - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
+        struct snd_interval *iv_rt = &hp->intervals[SNDRV_PCM_HW_PARAM_RATE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
+
+        if ((m_acc->bits[0] != 0) && !alsa_mask_test(m_acc, SNDRV_PCM_ACCESS_RW_INTERLEAVED)) {
+            errno = EINVAL;
+            return -1;
+        }
+        if ((m_fmt->bits[0] != 0) && !alsa_mask_test(m_fmt, SNDRV_PCM_FORMAT_S16_LE)) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (!alsa_interval_allows(iv_ch, ch) || !alsa_interval_allows(iv_rt, rate)) {
+            errno = EINVAL;
+            return -1;
+        }
+
+        uint32_t pframes = ev->period_frames ? ev->period_frames : 512u;
+        struct snd_interval *iv_ps = &hp->intervals[SNDRV_PCM_HW_PARAM_PERIOD_SIZE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
+        if (iv_ps->min >= 64 && iv_ps->min <= 8192 && iv_ps->min == iv_ps->max) {
+            pframes = iv_ps->min;
+        }
+        uint32_t bframes = pframes * 8u;
+
+        alsa_mask_set_single(m_acc, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
+        alsa_mask_set_single(m_fmt, SNDRV_PCM_FORMAT_S16_LE);
+        alsa_mask_set_single(m_sub, SNDRV_PCM_SUBFORMAT_STD);
+        alsa_interval_set_single(&hp->intervals[SNDRV_PCM_HW_PARAM_SAMPLE_BITS - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL], 16u);
+        alsa_interval_set_single(&hp->intervals[SNDRV_PCM_HW_PARAM_FRAME_BITS - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL], fbits);
+        alsa_interval_set_single(iv_ch, ch);
+        alsa_interval_set_single(iv_rt, rate);
+        alsa_interval_set_single(&hp->intervals[SNDRV_PCM_HW_PARAM_PERIOD_SIZE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL], pframes);
+        alsa_interval_set_single(&hp->intervals[SNDRV_PCM_HW_PARAM_PERIOD_BYTES - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL], pframes * ch * 2u);
+        alsa_interval_set_single(&hp->intervals[SNDRV_PCM_HW_PARAM_PERIODS - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL], 8u);
+        alsa_interval_set_single(&hp->intervals[SNDRV_PCM_HW_PARAM_BUFFER_SIZE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL], bframes);
+        alsa_interval_set_single(&hp->intervals[SNDRV_PCM_HW_PARAM_BUFFER_BYTES - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL], bframes * ch * 2u);
+        hp->msbits = 16u;
+        hp->rate_num = rate;
+        hp->rate_den = 1u;
+        hp->fifo_size = pframes;
+
+        if (request == SNDRV_PCM_IOCTL_HW_PARAMS) {
+            pthread_mutex_lock(&alsa_mutex);
+            alsa_init_state_if_needed(idx);
+            alsa_states[idx].period_frames = pframes;
+            alsa_states[idx].buffer_frames = bframes;
+            alsa_states[idx].start_threshold = pframes;
+            alsa_states[idx].state = SNDRV_PCM_STATE_SETUP;
+            alsa_write_stats_file(idx);
+            pthread_mutex_unlock(&alsa_mutex);
+        }
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_SW_PARAMS) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct snd_pcm_sw_params *sp = (struct snd_pcm_sw_params *)argp;
+        pthread_mutex_lock(&alsa_mutex);
+        alsa_init_state_if_needed(idx);
+        if (sp->start_threshold > 0) {
+            alsa_states[idx].start_threshold = sp->start_threshold;
+        }
+        sp->boundary = alsa_states[idx].buffer_frames;
+        pthread_mutex_unlock(&alsa_mutex);
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_PREPARE || request == SNDRV_PCM_IOCTL_RESET) {
+        pthread_mutex_lock(&alsa_mutex);
+        alsa_init_state_if_needed(idx);
+        alsa_states[idx].state = SNDRV_PCM_STATE_PREPARED;
+        alsa_states[idx].buffered_frames = 0;
+        alsa_states[idx].last_ts_ns = alsa_now_ns();
+        alsa_write_stats_file(idx);
+        pthread_mutex_unlock(&alsa_mutex);
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_START) {
+        pthread_mutex_lock(&alsa_mutex);
+        alsa_init_state_if_needed(idx);
+        alsa_states[idx].state = SNDRV_PCM_STATE_RUNNING;
+        alsa_states[idx].last_ts_ns = alsa_now_ns();
+        pthread_mutex_unlock(&alsa_mutex);
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_DROP) {
+        pthread_mutex_lock(&alsa_mutex);
+        alsa_init_state_if_needed(idx);
+        alsa_states[idx].buffered_frames = 0;
+        alsa_states[idx].state = SNDRV_PCM_STATE_SETUP;
+        alsa_write_stats_file(idx);
+        pthread_mutex_unlock(&alsa_mutex);
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_DRAIN) {
+        pthread_mutex_lock(&alsa_mutex);
+        alsa_init_state_if_needed(idx);
+        alsa_advance_clock_locked(idx);
+        alsa_states[idx].buffered_frames = 0;
+        alsa_states[idx].state = SNDRV_PCM_STATE_SETUP;
+        alsa_write_stats_file(idx);
+        pthread_mutex_unlock(&alsa_mutex);
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_HW_FREE) {
+        pthread_mutex_lock(&alsa_mutex);
+        alsa_init_state_if_needed(idx);
+        alsa_states[idx].state = SNDRV_PCM_STATE_OPEN;
+        alsa_states[idx].buffered_frames = 0;
+        pthread_mutex_unlock(&alsa_mutex);
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_DELAY || request == SNDRV_PCM_IOCTL_HWSYNC) {
+        pthread_mutex_lock(&alsa_mutex);
+        alsa_init_state_if_needed(idx);
+        alsa_advance_clock_locked(idx);
+        if (request == SNDRV_PCM_IOCTL_DELAY && argp) {
+            *(snd_pcm_sframes_t *)argp = (snd_pcm_sframes_t)alsa_states[idx].buffered_frames;
+        }
+        pthread_mutex_unlock(&alsa_mutex);
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_STATUS || request == SNDRV_PCM_IOCTL_STATUS_EXT) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct snd_pcm_status *st = (struct snd_pcm_status *)argp;
+        pthread_mutex_lock(&alsa_mutex);
+        alsa_init_state_if_needed(idx);
+        alsa_advance_clock_locked(idx);
+        memset(st, 0, sizeof(*st));
+        st->state = alsa_states[idx].state;
+        st->appl_ptr = alsa_states[idx].appl_ptr;
+        st->hw_ptr = alsa_states[idx].hw_ptr;
+        st->delay = (snd_pcm_sframes_t)alsa_states[idx].buffered_frames;
+        st->avail = (alsa_states[idx].buffer_frames > alsa_states[idx].buffered_frames)
+                    ? (alsa_states[idx].buffer_frames - alsa_states[idx].buffered_frames) : 0;
+        pthread_mutex_unlock(&alsa_mutex);
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_WRITEI_FRAMES) {
+        if (!argp) { errno = EFAULT; return -1; }
+        struct snd_xferi *x = (struct snd_xferi *)argp;
+        ssize_t res = alsa_submit_pcm(fd, idx, x->buf, (size_t)x->frames);
+        if (res < 0) return -1;
+        x->result = (snd_pcm_sframes_t)res;
+        return 0;
+    }
+    if (request == SNDRV_PCM_IOCTL_TSTAMP || request == SNDRV_PCM_IOCTL_TTSTAMP) {
+        return 0;
+    }
+    errno = EINVAL;
+    return -1;
+}
 
 static int find_evdev_by_path(const char *pathname) {
     if (!pathname) return -1;
@@ -1544,6 +1938,28 @@ static int handle_open_common(int is_at, int dirfd, const char *pathname, int fl
         return fd;
     }
 
+    int al_idx = find_alsa_by_path(pathname);
+    if (al_idx >= 0) {
+        ensure_alsa_fifo(al_idx);
+        /* Open backing FIFO O_RDWR | O_NONBLOCK so FW never blocks when dashboard audio consumer is absent */
+        int fifo_flags = O_RDWR | O_NONBLOCK | (flags & O_CLOEXEC);
+        int fd = is_at ? orig_at(dirfd, alsa_devs[al_idx].stream_path, fifo_flags, 0666)
+                       : orig_plain(alsa_devs[al_idx].stream_path, fifo_flags, 0666);
+        if (fd != -1 && fd < MAX_FDS) {
+            memset(&fd_contexts[fd], 0, sizeof(FbbDeviceContext));
+            fd_contexts[fd].type = FBB_DEV_ALSA;
+            fd_contexts[fd].sub_id = al_idx;
+            fd_contexts[fd].eventfd_fd = -1;
+            fd_contexts[fd].uio_irq_stop_fd = -1;
+            pthread_mutex_lock(&alsa_mutex);
+            alsa_init_state_if_needed(al_idx);
+            alsa_states[al_idx].nonblock = (flags & O_NONBLOCK) ? 1 : 0;
+            alsa_write_stats_file(al_idx);
+            pthread_mutex_unlock(&alsa_mutex);
+        }
+        return fd;
+    }
+
     int i2c_bus_id = 0;
     if (is_i2c_device(pathname, &i2c_bus_id)) {
         int fd = is_at ? orig_at(dirfd, "/dev/null", flags, mode) : orig_plain("/dev/null", flags, mode);
@@ -1664,6 +2080,7 @@ int access(const char *pathname, int mode) {
     int chip_idx = 0;
     if (parse_gpiochip_path(pathname, &chip_idx)) return 0;
     if (find_evdev_by_path(pathname) >= 0) return 0;
+    if (find_alsa_by_path(pathname) >= 0) return 0;
     int ridx = -1;
     if (find_route_by_path(pathname, &ridx) && ridx != -1 && is_udmabuf_route(ridx)) return 0;
     char path_buf[1024];
@@ -1676,6 +2093,7 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
     int chip_idx = 0;
     if (parse_gpiochip_path(pathname, &chip_idx)) return 0;
     if (find_evdev_by_path(pathname) >= 0) return 0;
+    if (find_alsa_by_path(pathname) >= 0) return 0;
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
     return original_faccessat(dirfd, pathname, mode, flags);
@@ -1696,6 +2114,8 @@ int stat(const char *pathname, struct stat *statbuf) {
     {
         int ev_idx = find_evdev_by_path(pathname);
         if (ev_idx >= 0) return fill_virtual_evdev_stat(ev_idx, statbuf);
+        int al_idx = find_alsa_by_path(pathname);
+        if (al_idx >= 0) return fill_virtual_alsa_stat(al_idx, statbuf);
     }
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
@@ -1709,6 +2129,8 @@ int lstat(const char *pathname, struct stat *statbuf) {
     {
         int ev_idx = find_evdev_by_path(pathname);
         if (ev_idx >= 0) return fill_virtual_evdev_stat(ev_idx, statbuf);
+        int al_idx = find_alsa_by_path(pathname);
+        if (al_idx >= 0) return fill_virtual_alsa_stat(al_idx, statbuf);
     }
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
@@ -1722,6 +2144,8 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     {
         int ev_idx = find_evdev_by_path(pathname);
         if (ev_idx >= 0) return fill_virtual_evdev_stat(ev_idx, statbuf);
+        int al_idx = find_alsa_by_path(pathname);
+        if (al_idx >= 0) return fill_virtual_alsa_stat(al_idx, statbuf);
     }
     char path_buf[1024];
     pathname = redirect_sys_path(pathname, path_buf, sizeof(path_buf), NULL);
@@ -2687,6 +3111,9 @@ int ioctl(int fd, unsigned long request, ...) {
         if (ctx.type == FBB_DEV_EVDEV) {
             return handle_evdev_ioctl(ctx.sub_id, request, argp);
         }
+        if (ctx.type == FBB_DEV_ALSA) {
+            return handle_alsa_ioctl(fd, ctx.sub_id, request, argp);
+        }
     }
     return original_ioctl(fd, request, argp);
 }
@@ -2768,6 +3195,17 @@ ssize_t write(int fd, const void *buf, size_t count) {
                 udmabuf_validate_cpu_sync(fd_contexts[fd].udmabuf_name, 0);
             }
             return wr;
+        } else if (fd_contexts[fd].type == FBB_DEV_ALSA) {
+            int idx = fd_contexts[fd].sub_id;
+            uint32_t ch = (idx >= 0 && idx < FBB_NUM_ALSA_DEVS && alsa_devs[idx].channels) ? alsa_devs[idx].channels : 2u;
+            size_t frame_bytes = (size_t)ch * 2u;
+            if (frame_bytes == 0 || (count %% frame_bytes) != 0) {
+                errno = EINVAL;
+                return -1;
+            }
+            ssize_t wr_frames = alsa_submit_pcm(fd, idx, buf, count / frame_bytes);
+            if (wr_frames < 0) return -1;
+            return (ssize_t)((size_t)wr_frames * frame_bytes);
         } else if (fd_contexts[fd].type == FBB_DEV_I2C) {
             return i2c_rw_bytes(fd, (void *)buf, count, 0);
         } else if (fd_contexts[fd].type == FBB_DEV_SPI) {

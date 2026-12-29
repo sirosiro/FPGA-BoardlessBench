@@ -468,7 +468,7 @@ function DashboardInner() {
       hdmi: {
         fps: hdmiFps,
         ...(manifest?.devices?.some(d => d.type === 'evdev') ? { touch: hdmiTouchEnabled } : {}),
-        ...(hdmiAudioDeclared ? { audio: hdmiAudioEnabled } : {})
+        ...((hdmiAudioDeclared || manifest?.devices?.some(d => d.type === 'alsa')) ? { audio: hdmiAudioEnabled } : {})
       }
     };
 
