@@ -144,6 +144,7 @@ export const DashboardProvider = ({ children }) => {
   const [hdmiFps, setHdmiFps] = useState(20);
   const [hdmiTouchEnabled, setHdmiTouchEnabled] = useState(false);
   const [hdmiAudioEnabled, setHdmiAudioEnabled] = useState(false);
+  const [hdmiAudioDeclared, setHdmiAudioDeclared] = useState(false);
   const hdmiBlobUrlsRef = useRef([]);
   const normalizeHdmiFps = (raw) => {
     const n = Number(raw);
@@ -332,6 +333,8 @@ export const DashboardProvider = ({ children }) => {
             setHdmiTouchEnabled(Boolean(payload));
           } else if (type === 'SYNC_HDMI_AUDIO' && payload !== undefined) {
             setHdmiAudioEnabled(Boolean(payload));
+          } else if (type === 'SYNC_HDMI_AUDIO_DECLARED' && payload !== undefined) {
+            setHdmiAudioDeclared(Boolean(payload));
           }
         };
       }
@@ -503,10 +506,18 @@ export const DashboardProvider = ({ children }) => {
     return next;
   }, [postSyncMessage]);
 
+  const updateHdmiAudioDeclared = useCallback((declared) => {
+    const next = Boolean(declared);
+    setHdmiAudioDeclared(next);
+    postSyncMessage('SYNC_HDMI_AUDIO_DECLARED', next);
+    return next;
+  }, [postSyncMessage]);
+
   const restoreHdmiAudioEnabled = useCallback((enabled) => {
     if (enabled === undefined || enabled === null) return;
+    updateHdmiAudioDeclared(true);
     updateHdmiAudioEnabled(enabled);
-  }, [updateHdmiAudioEnabled]);
+  }, [updateHdmiAudioDeclared, updateHdmiAudioEnabled]);
 
   const sendEvdevInput = useCallback((payload) => {
     if (!payload || typeof payload !== 'object') return;
@@ -558,6 +569,8 @@ export const DashboardProvider = ({ children }) => {
     updateHdmiTouchEnabled,
     restoreHdmiTouchEnabled,
     hdmiAudioEnabled,
+    hdmiAudioDeclared,
+    updateHdmiAudioDeclared,
     updateHdmiAudioEnabled,
     restoreHdmiAudioEnabled,
     sendEvdevInput,
@@ -600,6 +613,8 @@ export const DashboardProvider = ({ children }) => {
     updateHdmiTouchEnabled,
     restoreHdmiTouchEnabled,
     hdmiAudioEnabled,
+    hdmiAudioDeclared,
+    updateHdmiAudioDeclared,
     updateHdmiAudioEnabled,
     restoreHdmiAudioEnabled,
     sendEvdevInput,

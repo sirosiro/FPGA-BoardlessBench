@@ -168,8 +168,7 @@
         },
         "hdmi": {
             "fps": 20,
-            "touch": true,
-            "audio": false
+            "touch": true
         }
     }
 }

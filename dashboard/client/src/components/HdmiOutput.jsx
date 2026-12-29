@@ -14,10 +14,12 @@ const HdmiOutput = () => {
     hdmiTouchEnabled,
     updateHdmiTouchEnabled,
     hdmiAudioEnabled,
+    hdmiAudioDeclared,
     updateHdmiAudioEnabled,
     sendEvdevInput
   } = useDashboard();
   const hasEvdev = Boolean(manifest?.devices?.some((d) => d.type === 'evdev'));
+  const showAudioToggle = Boolean(hdmiAudioDeclared);
   const [lastTouchCoord, setLastTouchCoord] = useState(null);
   const lastMoveEmitRef = useRef(0);
   const [zoom, setZoom] = useState(400); // ズーム倍率 (%) のデフォルト（Fit解除時は400%などが見やすい）
@@ -235,58 +237,64 @@ const HdmiOutput = () => {
 
         {hdmiFrame && (
           <>
-            <div style={{ width: '1px', height: '16px', background: '#30363d' }} />
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              {hasEvdev && (
-                <>
-                  <button
-                    onClick={() => updateHdmiTouchEnabled(!hdmiTouchEnabled)}
-                    title={hdmiTouchEnabled ? 'Disable evdev touch input (/dev/input/event*)' : 'Enable evdev touch input (/dev/input/event*)'}
-                    style={{
-                      background: hdmiTouchEnabled ? '#0c4a6e' : '#21262d',
-                      border: `1px solid ${hdmiTouchEnabled ? '#0284c7' : '#30363d'}`,
-                      color: hdmiTouchEnabled ? '#e0f2fe' : '#8b949e',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '3px 7px',
-                      borderRadius: '4px',
-                      fontSize: '0.72rem',
-                      fontWeight: 600
-                    }}
-                  >
-                    <Crosshair size={12} />
-                    <span>{hdmiTouchEnabled ? 'Touch: ON' : 'Touch: OFF'}</span>
-                  </button>
-                  {hdmiTouchEnabled && lastTouchCoord && (
-                    <span style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: '#38bdf8', minWidth: '58px' }}>
-                      ({lastTouchCoord.x},{lastTouchCoord.y})
-                    </span>
+            {(hasEvdev || showAudioToggle) && (
+              <>
+                <div style={{ width: '1px', height: '16px', background: '#30363d' }} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  {hasEvdev && (
+                    <>
+                      <button
+                        onClick={() => updateHdmiTouchEnabled(!hdmiTouchEnabled)}
+                        title={hdmiTouchEnabled ? 'Disable evdev touch input (/dev/input/event*)' : 'Enable evdev touch input (/dev/input/event*)'}
+                        style={{
+                          background: hdmiTouchEnabled ? '#0c4a6e' : '#21262d',
+                          border: `1px solid ${hdmiTouchEnabled ? '#0284c7' : '#30363d'}`,
+                          color: hdmiTouchEnabled ? '#e0f2fe' : '#8b949e',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 7px',
+                          borderRadius: '4px',
+                          fontSize: '0.72rem',
+                          fontWeight: 600
+                        }}
+                      >
+                        <Crosshair size={12} />
+                        <span>{hdmiTouchEnabled ? 'Touch: ON' : 'Touch: OFF'}</span>
+                      </button>
+                      {hdmiTouchEnabled && lastTouchCoord && (
+                        <span style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: '#38bdf8', minWidth: '58px' }}>
+                          ({lastTouchCoord.x},{lastTouchCoord.y})
+                        </span>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-              <button
-                onClick={() => updateHdmiAudioEnabled(!hdmiAudioEnabled)}
-                title={hdmiAudioEnabled ? 'Mute HDMI speaker output' : 'Enable HDMI speaker output (default muted for autoplay)'}
-                style={{
-                  background: hdmiAudioEnabled ? '#0c4a6e' : '#21262d',
-                  border: `1px solid ${hdmiAudioEnabled ? '#0284c7' : '#30363d'}`,
-                  color: hdmiAudioEnabled ? '#e0f2fe' : '#8b949e',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '3px 7px',
-                  borderRadius: '4px',
-                  fontSize: '0.72rem',
-                  fontWeight: 600
-                }}
-              >
-                {hdmiAudioEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
-                <span>{hdmiAudioEnabled ? 'Audio: ON' : 'Audio: OFF'}</span>
-              </button>
-            </div>
+                  {showAudioToggle && (
+                    <button
+                      onClick={() => updateHdmiAudioEnabled(!hdmiAudioEnabled)}
+                      title={hdmiAudioEnabled ? 'Mute HDMI speaker output' : 'Enable HDMI speaker output (default muted for autoplay)'}
+                      style={{
+                        background: hdmiAudioEnabled ? '#0c4a6e' : '#21262d',
+                        border: `1px solid ${hdmiAudioEnabled ? '#0284c7' : '#30363d'}`,
+                        color: hdmiAudioEnabled ? '#e0f2fe' : '#8b949e',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '3px 7px',
+                        borderRadius: '4px',
+                        fontSize: '0.72rem',
+                        fontWeight: 600
+                      }}
+                    >
+                      {hdmiAudioEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
+                      <span>{hdmiAudioEnabled ? 'Audio: ON' : 'Audio: OFF'}</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
             <div style={{ width: '1px', height: '16px', background: '#30363d' }} />
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <ZoomOut size={14} style={{ color: '#8b949e' }} />

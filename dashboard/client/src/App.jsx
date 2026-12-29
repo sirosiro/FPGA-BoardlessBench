@@ -34,6 +34,7 @@ function DashboardInner() {
     hdmiFps,
     hdmiTouchEnabled,
     hdmiAudioEnabled,
+    hdmiAudioDeclared,
     setTracerState, 
     setMonitorState, 
     setHiddenTraceKeys,
@@ -41,6 +42,7 @@ function DashboardInner() {
     restoreChaosConfig,
     restoreHdmiFps,
     restoreHdmiTouchEnabled,
+    updateHdmiAudioDeclared,
     restoreHdmiAudioEnabled
   } = useDashboard();
   const apiRef = useRef(null);
@@ -87,8 +89,15 @@ function DashboardInner() {
             restorePluginPaneStates(savedPanes || {});
             if (savedChaos) restoreChaosConfig(savedChaos);
             if (savedHdmi && savedHdmi.fps !== undefined) restoreHdmiFps(savedHdmi.fps);
+            if (savedHdmi && savedHdmi.touch !== undefined) restoreHdmiTouchEnabled(savedHdmi.touch);
+            if (savedHdmi && savedHdmi.audio !== undefined) {
+              restoreHdmiAudioEnabled(savedHdmi.audio);
+            } else {
+              updateHdmiAudioDeclared(false);
+            }
           } else {
             restorePluginPaneStates({});
+            updateHdmiAudioDeclared(false);
           }
 
           // Remap stale UART device names in saved layout to actual manifest UARTs
@@ -154,10 +163,12 @@ function DashboardInner() {
         }
         if (layoutData?._fbb_pane_state?.hdmi?.audio !== undefined) {
           restoreHdmiAudioEnabled(layoutData._fbb_pane_state.hdmi.audio);
+        } else {
+          updateHdmiAudioDeclared(false);
         }
       })
       .catch(() => {});
-  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates, restoreChaosConfig, restoreHdmiFps, restoreHdmiTouchEnabled, restoreHdmiAudioEnabled]);
+  }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates, restoreChaosConfig, restoreHdmiFps, restoreHdmiTouchEnabled, updateHdmiAudioDeclared, restoreHdmiAudioEnabled]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -454,7 +465,11 @@ function DashboardInner() {
       hiddenTraceKeys: hiddenTraceKeys,
       panes: pluginPaneStates,
       chaos: chaosConfig,
-      hdmi: { fps: hdmiFps, touch: hdmiTouchEnabled, audio: hdmiAudioEnabled }
+      hdmi: {
+        fps: hdmiFps,
+        ...(manifest?.devices?.some(d => d.type === 'evdev') ? { touch: hdmiTouchEnabled } : {}),
+        ...(hdmiAudioDeclared ? { audio: hdmiAudioEnabled } : {})
+      }
     };
 
     const layoutUrl = screenParam && screenParam !== 'main' && screenParam !== 'default'
