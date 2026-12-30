@@ -728,6 +728,23 @@ F-BBは、コアとなる透過エミュレーション層に加えて、開発�
 - **波形デバッグサポート**: シミュレーション中の全信号を VCD 形式で出力。GTKWave 等の波形ビューアを用いて、ハードウェア内部のタイミング詳細をデバッグ可能です。
   ![GTKWave Waveform](docs/assets/gtkwave.png)
 
+## 関連プラグイン一覧 (Ecosystem Plugins)
+
+F-BB 本体を改変することなく、`fbb plugin install`（またはローカル開発時は `fbb plugin link`）と PPA / DPPA 機構で接続できる独立プラグイン群です。
+
+| プラグイン | 概要 | 主な利用境界 / 特徴 |
+| :--- | :--- | :--- |
+| **[SoundLab-FBB](https://github.com/sirosiro/SoundLab-FBB)** | Verilog RTL で実装した 48 kHz ステレオ固定小数点 Audio DSP フィルタ（Drive / 1 次 IIR LPF / Bitcrusher / Delay / 非破壊 Bypass）を実機透過 FW から制御し、定量・聴感の両面で評価するプラグイン。 | `u-dma-buf`, PG021 AXI DMA, 最小 `ALSA` → `AudioWorklet`, Bode 線図 / スイープ / SQNR・THD 計測, Ollama 解析 |
+| **[GridAligner-FBB](https://github.com/sirosiro/GridAligner-FBB)** | レンズ補正先行（Brown-Conrady `k1/k2/k3`）・キーストーン・`9×9` メッシュ・双線形補間・非破壊バイパスを `256×256` Verilator RTL 上で実行する画像幾何補正プラグイン。 | `u-dma-buf`, PG021 AXI DMA, `evdev` タッチ入力, メッシュエディタ DPPA ペイン |
+| **[SpaceGuidance-FBB](https://github.com/sirosiro/SpaceGuidance-FBB)** | 2D / 3D 軌道追従から 6-DoF ドッキング・外乱復帰までを扱う自律宇宙探査・軌道ガイダンス制御プラグイン（全 5 ステージ＋FDIR スコアカード）。 | `FbbPlantBridge`, 3D WebGL Orbit Viewer（Three.js）, コードエディタ & Ollama 連携 |
+| **[RetroCoreTracer-FBB](https://github.com/sirosiro/RetroCoreTracer-FBB)** | Z80 CPU RTL の命令実行をバックステップ付きで可視化するビジュアルトレーサー・プラグイン（バス活動強調、レジスタ / スタック / メモリ / ブレークポイント監視）。 | `raw_pins` PPA デーモン, 複数 DPPA デバッグペイン（`Bus Glow` / ステップ実行） |
+
+```bash
+# 例: GitHub から導入して一覧確認
+fbb plugin install https://github.com/sirosiro/SoundLab-FBB
+fbb plugin list
+```
+
 ## プラグイン開発ガイド (PPA & DPPA Plugin Guide)
 
 F-BB は、ハードウェア側（ペリフェラルエミュレータ）と UI 側（Web ダッシュボードペイン）の双方において、**既存コードを1行も改変せず、ダッシュボードの再ビルド（`npm run build`）も一切行わずに機能拡張できる「完全なプラグ＆プレイ（Zero-Touch / リビルド不要）」** アーキテクチャを標準搭載しています。
