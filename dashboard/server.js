@@ -831,6 +831,7 @@ let alsaWatcherTimer = null;
 let alsaStatsTimer = null;
 let alsaOpenFds = new Map();
 let alsaLastStats = new Map();
+let alsaRemainders = new Map();
 
 function closeAlsaWatchers() {
     if (alsaWatcherTimer) { clearInterval(alsaWatcherTimer); alsaWatcherTimer = null; }
@@ -840,6 +841,7 @@ function closeAlsaWatchers() {
     }
     alsaOpenFds.clear();
     alsaLastStats.clear();
+    alsaRemainders.clear();
 }
 
 function setupAlsaWatcher() {
@@ -879,18 +881,28 @@ function setupAlsaWatcher() {
                 try {
                     const n = fs.readSync(fd, readBuf, 0, readBuf.length, null);
                     if (n <= 0) break;
-                    const usable = n - (n % frameBytes);
-                    if (usable <= 0) break;
+                    const prevRem = alsaRemainders.get(streamPath);
+                    const chunk = (prevRem && prevRem.length > 0)
+                        ? Buffer.concat([prevRem, readBuf.subarray(0, n)])
+                        : readBuf.subarray(0, n);
+                    const usable = chunk.length - (chunk.length % frameBytes);
+                    if (chunk.length > usable) {
+                        alsaRemainders.set(streamPath, Buffer.from(chunk.subarray(usable)));
+                    } else if (prevRem) {
+                        alsaRemainders.delete(streamPath);
+                    }
+                    if (usable <= 0) continue;
                     io.emit('audio:pcm', {
                         device: dev.path || '/dev/snd/pcmC0D0p',
                         sample_rate: rate,
                         channels: ch,
-                        pcm: Buffer.from(readBuf.subarray(0, usable)),
+                        pcm: Buffer.from(chunk.subarray(0, usable)),
                     });
                 } catch (e) {
                     if (e && (e.code === 'EAGAIN' || e.code === 'EWOULDBLOCK')) break;
                     try { fs.closeSync(fd); } catch (_) {}
                     alsaOpenFds.delete(streamPath);
+                    alsaRemainders.delete(streamPath);
                     break;
                 }
             }
@@ -3250,7 +3262,7 @@ app.get('/api/ai/status', (req, res) => {
 
 app.post('/api/ai/chat', (req, res) => {
     try {
-        const { model, messages, stream = true, options } = req.body || {};
+        const { model, messages, stream = true, options, think, keep_alive } = req.body || {};
         if (!model || typeof model !== 'string') {
             return res.status(400).json({ error: 'Valid model name is required' });
         }
@@ -3267,6 +3279,8 @@ app.post('/api/ai/chat', (req, res) => {
             model: model.trim(),
             messages: sanitizedMessages,
             stream: Boolean(stream),
+            ...(typeof think === 'boolean' ? { think } : {}),
+            ...(typeof keep_alive === 'string' && keep_alive.trim() ? { keep_alive: keep_alive.trim() } : {}),
             ...(options && typeof options === 'object' ? { options } : {})
         });
 

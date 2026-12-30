@@ -168,15 +168,34 @@ export const DashboardProvider = ({ children }) => {
                 class FbbPcmPlayer extends AudioWorkletProcessor {
                   constructor() {
                     super();
-                    this.cap = 48000 * 2;
+                    this.cap = 48000;
+                    this.prebuf = 4096;    // ~85ms jitter cushion before starting playback
+                    this.target = 8192;    // ~170ms steady-state trim target
+                    this.maxBuf = 16384;   // ~341ms cap to prevent unbounded drift latency
+                    this.fadeLen = 64;     // ~1.3ms anti-click fade-in on start/resume
                     this.ringL = new Float32Array(this.cap);
                     this.ringR = new Float32Array(this.cap);
                     this.rIdx = 0;
                     this.wIdx = 0;
                     this.avail = 0;
+                    this.primed = false;
+                    this.lastL = 0;
+                    this.lastR = 0;
+                    this.fadeIn = 0;
                     this.port.onmessage = (e) => {
                       const d = e.data;
-                      if (!d || !d.left) return;
+                      if (!d) return;
+                      if (d.cmd === 'reset') {
+                        this.rIdx = 0;
+                        this.wIdx = 0;
+                        this.avail = 0;
+                        this.primed = false;
+                        this.lastL = 0;
+                        this.lastR = 0;
+                        this.fadeIn = 0;
+                        return;
+                      }
+                      if (!d.left) return;
                       const len = d.left.length;
                       for (let i = 0; i < len; i++) {
                         if (this.avail >= this.cap) {
@@ -188,6 +207,17 @@ export const DashboardProvider = ({ children }) => {
                         this.wIdx = (this.wIdx + 1) % this.cap;
                         this.avail++;
                       }
+                      // Guard against clock drift / background-tab bursts accumulating multi-second delay
+                      if (this.avail > this.maxBuf) {
+                        const drop = this.avail - this.target;
+                        this.rIdx = (this.rIdx + drop) % this.cap;
+                        this.avail = this.target;
+                        this.fadeIn = 0;
+                      }
+                      if (!this.primed && this.avail >= this.prebuf) {
+                        this.primed = true;
+                        this.fadeIn = 0;
+                      }
                     };
                   }
                   process(inputs, outputs) {
@@ -196,14 +226,30 @@ export const DashboardProvider = ({ children }) => {
                     const outL = out[0];
                     const outR = out.length > 1 ? out[1] : null;
                     for (let i = 0; i < outL.length; i++) {
-                      if (this.avail > 0) {
-                        outL[i] = this.ringL[this.rIdx];
-                        if (outR) outR[i] = this.ringR[this.rIdx];
+                      if (this.primed && this.avail > 0) {
+                        let sL = this.ringL[this.rIdx];
+                        let sR = this.ringR[this.rIdx];
+                        if (this.fadeIn < this.fadeLen) {
+                          const g = this.fadeIn / this.fadeLen;
+                          sL = this.lastL + (sL - this.lastL) * g;
+                          sR = this.lastR + (sR - this.lastR) * g;
+                          this.fadeIn++;
+                        }
+                        this.lastL = sL;
+                        this.lastR = sR;
+                        outL[i] = sL;
+                        if (outR) outR[i] = sR;
                         this.rIdx = (this.rIdx + 1) % this.cap;
                         this.avail--;
                       } else {
-                        outL[i] = 0;
-                        if (outR) outR[i] = 0;
+                        // Smooth anti-click decay on underrun; re-prime before resuming
+                        if (this.primed && this.avail === 0) {
+                          this.primed = false;
+                        }
+                        this.lastL = Math.abs(this.lastL) < 1e-4 ? 0 : this.lastL * 0.96;
+                        this.lastR = Math.abs(this.lastR) < 1e-4 ? 0 : this.lastR * 0.96;
+                        outL[i] = this.lastL;
+                        if (outR) outR[i] = this.lastR;
                       }
                     }
                     return true;
@@ -227,6 +273,9 @@ export const DashboardProvider = ({ children }) => {
         }
       })();
     } else if (!hdmiAudioEnabled && audioCtxRef.current && audioCtxRef.current.state === 'running') {
+      if (audioNodeRef.current) {
+        audioNodeRef.current.port.postMessage({ cmd: 'reset' });
+      }
       audioCtxRef.current.suspend().catch(() => {});
     }
   }, [hdmiAudioEnabled, hasAlsa]);
