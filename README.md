@@ -33,7 +33,7 @@ F-BBは、FPGA開発のすべてを代替する万能ツールではありませ
 | **DTS / GTR 分離** | **実装済み**: 標準 DT 構文の `config.dts` と独自仮想レジスタ契約の `config.gtr` を分離し、`gen_vfpga.py` から C-Shim / RTL / Rust PAC を生成します。 |
 | **AXI DMA / CDMA** | **`20_dma_cdma`**: PG034 Simple-Mode のレジスタ制御を再現する C++ 機能エミュレーション（`process_simple_cdma()` / `memmove()` ベース。`DMAIntErr`/`DMADecErr` 区別・完了/エラー IRQ・W1C に対応。AXI4 RTL・SG モードは対象外）。**`20b_mcore_cdma`**: FW 側 `memcpy` を用いる簡易モデル。**`20c_axi_dma_stream`**: PG021 AXI DMA Simple-Mode 機能モデルと Verilator 上の AXI4-Stream RTL（RGB・回転・歪み補正・台形補正・シャープネス・モザイク。RTL 入力側 `s_axis_tready` の 1/4 周期バックプレッシャー付き。S2MM 側 `m_axis_tready` は同期バースト中常時 `1`）を接続した画像検証。**`20d_udmabuf_dma_stream`**: `ikwzm/u-dma-buf` 最小版（静的 DTS 予約・`/sys/class/u-dma-buf/*`・境界検証付き `open`/`mmap`）＋軽量キャッシュ同期検証（`sync_for_device` / `sync_for_cpu` 漏れ・方向誤り・範囲不整合検知、`Transaction Logger` 可視化、`O_SYNC` / `dma-coherent` 抑止）。 |
 | **`evdev` タッチ入力** | **`24_hdmi_evdev_touch`**: USB タッチ付き HDMI ディスプレイや I2C/SPI タッチパネルが Linux アプリ層で収束する `/dev/input/event*` の最小エミュレーション（名前付き FIFO + 最小 `ioctl` + `poll()`/`read()`/`O_NONBLOCK`）。`HDMI Output` の `Touch: ON` 入力は単一の `input:evdev` 経路で 24 バイト `struct input_event` へ変換して配送（旧 DPPA `hdmiPointer` / `SYNC_HDMI_POINTER` は廃止）。 |
-| **`ALSA` PCM 再生** | **`25_alsa_audio_pcm`**: `<sound/asound.h>` 準拠の再生専用最小境界（`/dev/snd/pcmC0D0p`、固定 `48 kHz / S16_LE / 2ch`、最小 `ioctl` / `write()`、実時間消費ベースの `XRUN (EPIPE)` 検知）。`server.js` のバイナリ `audio:pcm` 配信とブラウザ `AudioWorklet`（`HDMI Output` `Audio: OFF / ON` 連動）により追加パッケージゼロで音声再生を検証。 |
+| **`ALSA` PCM 再生** | **`25_alsa_audio_pcm`**: `<sound/asound.h>` 準拠の再生専用最小境界（`/dev/snd/pcmC0D0p`、固定 `48 kHz / S16_LE / 2ch`、最小 `ioctl` / `write()`、端数累積 `frac_rem` によるドリフト除去済み実時間消費ベースの `XRUN (EPIPE)` 検知、起動/停止時 FIFO ドレイン）。`server.js` のバイナリ `audio:pcm` 配信・FW 再起動検知とブラウザ `AudioWorklet`（`HDMI Output` `Audio: OFF / ON` 連動・`audioPlayerStats` 公開・再起動時自動リセット）により追加パッケージゼロで音声再生を検証。 |
 | **回帰テスト / UI 検証 / 隔離** | **実装済み**: `tests/regression_test.py`（バッチ回帰・`--ui`・`--ui-lab`）、`tests/ui_smoke/check_dashboard.py`（`fbb_layout.json` 自動導出＋`README.md` 埋め込み `<!-- fbb-ui-expect -->`）、`scripts/verify_plugin_isolation.sh`（プラグイン隔離リンター）。 |
 | **実機比較エビデンス** | **今後の課題**: 現在はホスト上の論理・回帰検証が中心で、同一 FW を実機ボードと F-BB で比較した継続的ベンチマーク／ログ比較データは未整備です。 |
 
@@ -55,7 +55,7 @@ F-BBは、FPGA開発のすべてを代替する万能ツールではありませ
 評価ボード・オシロスコープ・JTAG機器なしで、実機Linux/RTOS/FPGA協調設計の実務水準の開発技術を修得できる **[組み込み・FPGA技術研修ソリューション提案書](./docs/architecture/AddInfo_Technical_Training_Proposal.md)** を公開しています。
 
 **初学者向けステップアップ学習ロードマップ**  
-「まずはレジスタを動かしてみる」から「周辺機器通信」「高速DMA」「マルチコア・RTOS」まで、全39本のテストシナリオを通して無理なく段階的に学べる **[ステップアップ学習プラン](./docs/architecture/AddInfo_Learning_Roadmap.md)** を用意しています。
+「まずはレジスタを動かしてみる」から「周辺機器通信」「高速DMA」「マルチコア・RTOS」まで、全42本のテストシナリオを通して無理なく段階的に学べる **[ステップアップ学習プラン](./docs/architecture/AddInfo_Learning_Roadmap.md)** を用意しています。
 
 ---
 [Scenario S01: C++ LFSR シーケンサー・ショーケース](tests/scenarios/S01_cpp_lfsr_sequencer/)
@@ -716,7 +716,7 @@ F-BBは、コアとなる透過エミュレーション層に加えて、開発�
 
 - **マルチデバイス・マルチバス対応**: 複数のI2Cバスの個別識別や、UART通信のPTYリダイレクト（TCPブリッジ経由でのコンソール対話）、SoC規模（最大118本、DTS の `ngpios` / `xlnx,gpio-width` 指定に応じた動的 UI 表示対応）の双方向GPIOエミュレーション、および車載 SocketCAN 透過通信をサポートします。
 - **RTL統合シミュレーション**: [Verilator](./docs/architecture/AddInfo_verilator.md) を用いた高速なRTLシミュレーション（`rtl.f` ファイルリスト対応、`: WO` ストローブ自動クリア、非ゼロRTLリセット同期）をサポートし、共有メモリ経由でレジスタ値を同期します。さらに汎用 **Plant-in-the-Loop ブリッジ**（`FbbPlantBridge` / `/tmp/fbb_plant_io.sock`、`plant_pwm_o` / `plant_out_bus` / `plant_in_bus` ポートの SFINAE 自動検出）および C-Shim の `mmap64` インターセプトにより、外部物理プラントプロセスとサイクル同期して動作します。
-- **Webダッシュボード**: Webベースのインターフェース（ポート 8080）を介して、レジスタやGPIOの入出力状態をリアルタイムで監視・操作できます（他レジスタと競合しないアトミックな4バイト局所書き込みにより、ファームウェア実行中も非侵襲にGPIO入力注入が可能。また `mmio:write` による外部プラグイン・シミュレータからの汎用MMIO書き込みブリッジを完備）。VS Codeライクなドッキングレイアウト（Dockview）を採用し、閉じたペインを個別復元できる **`+ Add Pane` プルダウンメニュー** や、ペリフェラル未接続時の **`Virtual Peripheral View` スタンバイ画面**、レジスタの変化履歴を可視化する **Register State Tracer**、GTRサブグループ定義（`/* Control */`, `/* Registers */`）に基づく論理カード分割と二重スクロールを排除したレスポンシブな **Register Monitor**、車載通信を可視化・操作する **CAN Bus Analyzer**、および `fbb-plugin.json` / `board.svg` に基づく **汎用ペリフェラルビュー (`GenericPeripheralPane`)** を備えています。デフォルトで 1:1 実基板ベクター画像 (`[PCB Board]`) を表示し、50%〜400% のズーム操作時にマウスのクリック＆ドラッグによる自由な視点移動（パンニング）に対応しています。（※提供される全15種類のペインの詳細な機能・操作方法・キーボードショートカットは、[dashboard/README.md](dashboard/README.md#デフォルトペイン一覧操作リファレンス-built-in-panes-reference) を参照してください）。
+- **Webダッシュボード**: Webベースのインターフェース（ポート 8080）を介して、レジスタやGPIOの入出力状態をリアルタイムで監視・操作できます（他レジスタと競合しないアトミックな4バイト局所書き込みにより、ファームウェア実行中も非侵襲にGPIO入力注入が可能。また `mmio:write` による外部プラグイン・シミュレータからの汎用MMIO書き込みブリッジを完備）。VS Codeライクなドッキングレイアウト（Dockview）を採用し、閉じたペインの復元や外部プラグインペインの選択ができる **2 階層アコーディオン型 `+ Add Pane` メニュー（`Built-in` / `Local / Scenario` / `Plugins`、フィルタ検索・`ACTIVE` バッジ・`Save Layout` 展開状態永続化対応）** や、ペリフェラル未接続時の **`Virtual Peripheral View` スタンバイ画面**、レジスタの変化履歴を可視化する **Register State Tracer**、GTRサブグループ定義（`/* Control */`, `/* Registers */`）に基づく論理カード分割と二重スクロールを排除したレスポンシブな **Register Monitor**、車載通信を可視化・操作する **CAN Bus Analyzer**、および `fbb-plugin.json` / `board.svg` に基づく **汎用ペリフェラルビュー (`GenericPeripheralPane`)** を備えています。デフォルトで 1:1 実基板ベクター画像 (`[PCB Board]`) を表示し、50%〜400% のズーム操作時にマウスのクリック＆ドラッグによる自由な視点移動（パンニング）に対応しています。（※提供される全15種類のペインの詳細な機能・操作方法・キーボードショートカットは、[dashboard/README.md](dashboard/README.md#デフォルトペイン一覧操作リファレンス-built-in-panes-reference) を参照してください）。
   さらに最新の **DPPA (Dashboard Pane Plugin Architecture)** と **ハイブリッド・マルチスクリーン構成** により、以下の高度なマルチモニタコックピット機能を提供します：
   * **ワンクリック・ポップアウト (Pop-out to separate window)**: 各タブ右上の切り離しアイコンから、React 19 `createPortal` を介して子ウィンドウへ瞬時にペインを切り離し可能。親画面のステートやダークテーマスタイルを完全維持したまま別モニタへ配置できます。
   * **マルチモニタ別レイアウト永続化 (`?screen=<id>`)**: サブモニタ専用 URL（例: `http://localhost:8080/?screen=monitor2`）により、モニタごとに独立したペイン配置（`fbb_layout_<screen>.json`）を保存・自動復元。
@@ -962,7 +962,7 @@ export default function CustomMonitorPane() {
 ```
 
 #### ③ 動作確認
-ブラウザでダッシュボード（`http://localhost:8080`）を開いてリロードするだけで、「+ Add Pane」メニューの `Add-ons & Robotics` カテゴリに `Custom Monitor Pane` が自動出現します。
+ブラウザでダッシュボード（`http://localhost:8080`）を開いてリロードするだけで、「+ Add Pane」メニューの `Plugins`（または `Local / Scenario`）セクションに `Custom Monitor Pane` が自動出現します。
 ※ Dockview のマルチ画面ポップアウト（`createPortal`）や別モニタへの子ウィンドウ切り離しも自動でサポートされます。
 
 ---
@@ -998,31 +998,31 @@ F-BBは、ハードウェア記述言語（RTL）から、低レイヤーのシ�
 
 ビルド成果物（`build`, `dist`, `obj_dir`）、外部パッケージ（`node_modules`）、自動生成ファイル（`src/rtl`, `src/shim`, `src/sim`）、および一時ファイルを除外し、`./tests/run_tests.sh --clean --cleanall` によって動的取得される外部 RTOS・スケジューラ（FreeRTOS, ThreadX, CMSIS_5, simple-functions-scheduler 等）を除外したリポジトリ全体の静的ソースコードを `cloc` (Count Lines of Code v1.90) にて計測した結果です。
 
-F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 63,813 行 (約 63.8k LOC)**、総行数 **79,703 行**（全 470 ファイル）で構成されています。
+F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 64,734 行 (約 64.7k LOC)**、総行数 **80,684 行**（全 471 ファイル）で構成されています。
 
 > **Project Scale Summary (`cloc` 計測値):**
-> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall`・生成物 `src/{rtl,shim,sim}` 除外時):** **63,813 Lines of Code** *(総行数 79,703行 / 470ファイル / コメント 5,276行 / 空行 10,614行)*
-> - **主要言語構成:** *(Markdown/Doc: ~15.3k LOC, C/C++: ~14.5k LOC (全シナリオFW/PPA/シミュレータ基盤), JSX: ~9.8k LOC, JSON: ~8.2k LOC, Python: ~7.5k LOC, JavaScript: ~3.7k LOC, Verilog: ~1.6k LOC)*
+> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall`・生成物 `src/{rtl,shim,sim}` 除外時):** **64,734 Lines of Code** *(総行数 80,684行 / 471ファイル / コメント 5,295行 / 空行 10,655行)*
+> - **主要言語構成:** *(Markdown/Doc: ~15.4k LOC, C/C++: ~14.5k LOC (全シナリオFW/PPA/シミュレータ基盤), JSX: ~10.3k LOC, JSON: ~8.4k LOC, Python: ~7.5k LOC, JavaScript: ~3.9k LOC, Verilog: ~1.6k LOC)*
 
 | 言語分類 (cloc) | 拡張子 | ファイル数 | 空行 (Blank) | コメント (Comment) | 実コード (Pure LOC) | 総行数 (Total Lines) | 主な構成要素と役割 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Markdown** | `.md` | 143 | 5,397 | 0 | **15,348行** | **20,745行** | システム仕様書、ADR、初学者学習ロードマップ、全42シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
-| **JSX** | `.jsx` | 23 | 758 | 310 | **9,750行** | **10,818行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx`, `PersistentPanelHost.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx` 同一ウィンドウ最大化, Recharts, AMR 4特化型コックピットペイン, `TransactionLoggerPane.jsx` 各種診断ペイン, HDMI `evdev` Touch 入力・`AudioWorklet` 再生トグル） |
+| **Markdown** | `.md` | 143 | 5,401 | 0 | **15,363行** | **20,764行** | システム仕様書、ADR、初学者学習ロードマップ、全42シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
+| **JSX** | `.jsx` | 23 | 789 | 328 | **10,338行** | **11,455行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx` 階層化 `+ Add Pane`, `PersistentPanelHost.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx` 同一ウィンドウ最大化, Recharts, AMR 4特化型コックピットペイン, `TransactionLoggerPane.jsx` 各種診断ペイン, HDMI `evdev` Touch 入力・`AudioWorklet` 再生トグル＆`audioPlayerStats` 公開） |
 | **C** | `.c` | 42 | 1,038 | 658 | **6,813行** | **8,509行** | 全シナリオ FW（SFS 連携 M コア・`20c`・`20d`・`24`・`25` 含む）、エミュレータデーモン |
-| **JSON / Manifest** | `.json` | 39 | 0 | 0 | **8,224行** | **8,224行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
+| **JSON / Manifest** | `.json` | 40 | 0 | 0 | **8,412行** | **8,412行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
 | **C++** | `.cpp` | 24 | 939 | 976 | **5,909行** | **7,824行** | PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
 | **Python** | `.py` / CLI | 28 | 1,188 | 2,182 | **7,473行** | **10,843行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成（`u-dma-buf`・`evdev`・`ALSA` 対応含む）、GDB 拡張自動生成、PPA プラグイン自動起動、ローカル LLM 連携 (`fbb_ollama.py`)、Playwright UI 検証 |
-| **JavaScript** | `.js` / `.mjs` | 5 | 353 | 143 | **3,725行** | **4,221行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO・SHM バイナリ I/O (`GET /api/shm/read`, `POST /api/shm/write`)・`input:evdev` 入力中継・`audio:pcm`/`audio:stats` 配信・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API、Ollama MCP ブリッジ (`scripts/ollama_chat_mcp.mjs`) |
+| **JavaScript** | `.js` / `.mjs` | 5 | 359 | 144 | **3,855行** | **4,358行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO・SHM バイナリ I/O (`GET /api/shm/read`, `POST /api/shm/write`)・`input:evdev` 入力中継・`audio:pcm`/`audio:stats` 配信（FW 再起動検知含む）・プラグインメタデータ配信・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API、Ollama MCP ブリッジ (`scripts/ollama_chat_mcp.mjs`) |
 | **C/C++ Header** | `.h` / `.hpp` | 46 | 241 | 350 | **1,776行** | **2,367行** | 統一 CLI パーサー (`cli_helper.hpp`)、デバイス共通ヘッダー、レジスタ定義、SFINAE特性 (`sim_traits.h`)、Shimマクロ、Mコア BSP、hardware_interface 互換層 |
 | **Verilog** | `.v` / `.sv` | 26 | 176 | 257 | **1,583行** | **2,016行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, AXI4-Stream 画像フィルタ/幾何変換・XOR IP, タッチ/音声状態レジスタ IP, PWM/QEI/E-STOP回路含む) |
 | **Bourne Shell** | `.sh` | 45 | 223 | 212 | **1,280行** | **1,715行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
 | **CMake** | `CMakeLists.txt` / `.cmake` | 27 | 135 | 70 | **913行** | **1,118行** | マルチターゲットビルド設定（シナリオ・PPA・カーネル・ハードウェア抽象化層） |
 | **Other / Rust** | `.rs` / `.css` / 他 | 22 | 166 | 118 | **1,019行** | **1,303行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
-| **合計 (SUM Total)** | **-** | **470** | **10,614** | **5,276** | **63,813行** | **79,703行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
+| **合計 (SUM Total)** | **-** | **471** | **10,655** | **5,295** | **64,734行** | **80,684行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
 
 
 > **コード生成エンジンによる動的コード**
-> 上記の静的コードに加えて、GTR/DTSを読み込んだ際に Python スクリプトが、外部テンプレート `libfpgashim.c.template`（`u-dma-buf`・`evdev`・`ALSA` 含む約 3,820 行）を基にして **C言語 Shim (`src/shim/libfpgashim.c` / 約 3,820 行)** を動的生成するほか、**C++ シミュレーションラッパー (`src/sim/sim_main.cpp` / 約 1,470 行)**、**Verilog スケルトン (`src/rtl/vfpga_top.v` / 約 40 行)**、**Rust PAC (`fbb_pac.rs` / 約 80 行)**、**GDB 拡張スクリプト (`fbb_gdb.py` / 約 250 行)** および **`.gdbinit`** などをビルド・デバッグ時に自動生成します。
+> 上記の静的コードに加えて、GTR/DTSを読み込んだ際に Python スクリプトが、外部テンプレート `libfpgashim.c.template`（`u-dma-buf`・`evdev`・`ALSA` 含む約 3,890 行）を基にして **C言語 Shim (`src/shim/libfpgashim.c` / 約 3,890 行)** を動的生成するほか、**C++ シミュレーションラッパー (`src/sim/sim_main.cpp` / 約 1,470 行)**、**Verilog スケルトン (`src/rtl/vfpga_top.v` / 約 40 行)**、**Rust PAC (`fbb_pac.rs` / 約 80 行)**、**GDB 拡張スクリプト (`fbb_gdb.py` / 約 250 行)** および **`.gdbinit`** などをビルド・デバッグ時に自動生成します。
 
 ### アーキテクチャにおける各言語の役割
 - **Verilog (RTL)**: テスト対象となるFPGA内の回路ロジック。
