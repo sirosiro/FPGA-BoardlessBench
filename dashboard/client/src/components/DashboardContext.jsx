@@ -146,6 +146,14 @@ export const DashboardProvider = ({ children }) => {
   const [hdmiAudioEnabled, setHdmiAudioEnabled] = useState(false);
   const [hdmiAudioDeclared, setHdmiAudioDeclared] = useState(false);
   const [audioStats, setAudioStats] = useState(null);
+  const [audioPlayerStats, setAudioPlayerStats] = useState({
+    avail: 0,
+    primed: false,
+    underruns: 0,
+    trims: 0,
+    drops: 0,
+    sampleRate: 48000,
+  });
   const [audioPcmCount, setAudioPcmCount] = useState(0);
   const audioCtxRef = useRef(null);
   const audioNodeRef = useRef(null);
@@ -182,6 +190,10 @@ export const DashboardProvider = ({ children }) => {
                     this.lastL = 0;
                     this.lastR = 0;
                     this.fadeIn = 0;
+                    this.underruns = 0;
+                    this.trims = 0;
+                    this.drops = 0;
+                    this.statTick = 0;
                     this.port.onmessage = (e) => {
                       const d = e.data;
                       if (!d) return;
@@ -193,6 +205,19 @@ export const DashboardProvider = ({ children }) => {
                         this.lastL = 0;
                         this.lastR = 0;
                         this.fadeIn = 0;
+                        this.underruns = 0;
+                        this.trims = 0;
+                        this.drops = 0;
+                        this.statTick = 0;
+                        this.port.postMessage({
+                          type: 'stats',
+                          avail: 0,
+                          primed: false,
+                          underruns: 0,
+                          trims: 0,
+                          drops: 0,
+                          sampleRate
+                        });
                         return;
                       }
                       if (!d.left) return;
@@ -201,6 +226,7 @@ export const DashboardProvider = ({ children }) => {
                         if (this.avail >= this.cap) {
                           this.rIdx = (this.rIdx + 1) % this.cap;
                           this.avail--;
+                          this.drops++;
                         }
                         this.ringL[this.wIdx] = d.left[i];
                         this.ringR[this.wIdx] = d.right ? d.right[i] : d.left[i];
@@ -213,6 +239,7 @@ export const DashboardProvider = ({ children }) => {
                         this.rIdx = (this.rIdx + drop) % this.cap;
                         this.avail = this.target;
                         this.fadeIn = 0;
+                        this.trims++;
                       }
                       if (!this.primed && this.avail >= this.prebuf) {
                         this.primed = true;
@@ -245,12 +272,26 @@ export const DashboardProvider = ({ children }) => {
                         // Smooth anti-click decay on underrun; re-prime before resuming
                         if (this.primed && this.avail === 0) {
                           this.primed = false;
+                          this.underruns++;
                         }
                         this.lastL = Math.abs(this.lastL) < 1e-4 ? 0 : this.lastL * 0.96;
                         this.lastR = Math.abs(this.lastR) < 1e-4 ? 0 : this.lastR * 0.96;
                         outL[i] = this.lastL;
                         if (outR) outR[i] = this.lastR;
                       }
+                    }
+                    this.statTick += outL.length;
+                    if (this.statTick >= 24000) {
+                      this.statTick = 0;
+                      this.port.postMessage({
+                        type: 'stats',
+                        avail: this.avail,
+                        primed: this.primed,
+                        underruns: this.underruns,
+                        trims: this.trims,
+                        drops: this.drops,
+                        sampleRate
+                      });
                     }
                     return true;
                   }
@@ -261,6 +302,25 @@ export const DashboardProvider = ({ children }) => {
               await ctx.audioWorklet.addModule(blobUrl);
               URL.revokeObjectURL(blobUrl);
               const node = new AudioWorkletNode(ctx, 'fbb-pcm-player', { outputChannelCount: [2] });
+              node.port.onmessage = (ev) => {
+                const st = ev.data;
+                if (!st || st.type !== 'stats') return;
+                setAudioPlayerStats(prev => (
+                  prev.avail === st.avail &&
+                  prev.primed === st.primed &&
+                  prev.underruns === st.underruns &&
+                  prev.trims === st.trims &&
+                  prev.drops === st.drops &&
+                  prev.sampleRate === st.sampleRate
+                ) ? prev : {
+                  avail: st.avail,
+                  primed: st.primed,
+                  underruns: st.underruns,
+                  trims: st.trims,
+                  drops: st.drops,
+                  sampleRate: st.sampleRate || 48000,
+                });
+              };
               node.connect(ctx.destination);
               audioNodeRef.current = node;
             }
@@ -276,6 +336,9 @@ export const DashboardProvider = ({ children }) => {
       if (audioNodeRef.current) {
         audioNodeRef.current.port.postMessage({ cmd: 'reset' });
       }
+      setAudioPlayerStats(prev => (
+        prev.avail === 0 && !prev.primed && prev.underruns === 0 && prev.trims === 0 && prev.drops === 0
+      ) ? prev : { avail: 0, primed: false, underruns: 0, trims: 0, drops: 0, sampleRate: prev.sampleRate || 48000 });
       audioCtxRef.current.suspend().catch(() => {});
     }
   }, [hdmiAudioEnabled, hasAlsa]);
@@ -736,6 +799,7 @@ export const DashboardProvider = ({ children }) => {
     hdmiAudioDeclared,
     hasAlsa,
     audioStats,
+    audioPlayerStats,
     audioPcmCount,
     lastAudioPcmRef,
     updateHdmiAudioDeclared,
@@ -784,6 +848,7 @@ export const DashboardProvider = ({ children }) => {
     hdmiAudioDeclared,
     hasAlsa,
     audioStats,
+    audioPlayerStats,
     audioPcmCount,
     updateHdmiAudioDeclared,
     updateHdmiAudioEnabled,

@@ -204,6 +204,7 @@ struct fbb_alsa_state {
     uint64_t buffer_frames;
     uint64_t start_threshold;
     uint64_t last_ts_ns;
+    uint64_t frac_rem; /* Fractional sample accumulator in [0, 1e9) to eliminate clock drift */
     int nonblock;
     int initialized;
 };
@@ -291,13 +292,17 @@ static void alsa_advance_clock_locked(int idx) {
         return;
     }
     uint64_t elapsed_ns = now - st->last_ts_ns;
+    st->last_ts_ns = now;
     if (st->state == SNDRV_PCM_STATE_RUNNING || st->state == SNDRV_PCM_STATE_DRAINING) {
         uint64_t rate = alsa_devs[idx].sample_rate ? alsa_devs[idx].sample_rate : 48000u;
-        uint64_t consumed = (uint64_t)((__uint128_t)elapsed_ns * rate / 1000000000ULL);
+        __uint128_t accum = (__uint128_t)elapsed_ns * rate + st->frac_rem;
+        uint64_t consumed = (uint64_t)(accum / 1000000000ULL);
+        st->frac_rem = (uint64_t)(accum %% 1000000000ULL);
         if (consumed > 0) {
             if (consumed >= st->buffered_frames) {
                 st->hw_ptr += st->buffered_frames;
                 st->buffered_frames = 0;
+                st->frac_rem = 0;
                 if (st->state == SNDRV_PCM_STATE_DRAINING) {
                     st->state = SNDRV_PCM_STATE_SETUP;
                 } else {
@@ -309,10 +314,55 @@ static void alsa_advance_clock_locked(int idx) {
                 st->hw_ptr += consumed;
                 st->buffered_frames -= consumed;
             }
-            st->last_ts_ns = now;
         }
     } else {
-        st->last_ts_ns = now;
+        st->frac_rem = 0;
+    }
+}
+
+/* Write complete stereo frames to non-blocking backing FIFO without leaving partial frames */
+static void alsa_write_fifo_frames(int fd, const void *buf, size_t total_bytes, size_t frame_bytes) {
+    if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
+    if (!original_write || total_bytes == 0 || frame_bytes == 0) return;
+
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t max_chunk = 4096u;
+    if (frame_bytes <= max_chunk) {
+        max_chunk -= (max_chunk %% frame_bytes);
+    } else {
+        max_chunk = frame_bytes;
+    }
+
+    size_t off = 0;
+    while (off < total_bytes) {
+        size_t chunk = total_bytes - off;
+        if (chunk > max_chunk) chunk = max_chunk;
+        ssize_t w = original_write(fd, p + off, chunk);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            /* EAGAIN / EWOULDBLOCK on aligned boundary: drop whole remaining frames cleanly */
+            break;
+        }
+        if (w == 0) break;
+        size_t rem = (size_t)w %% frame_bytes;
+        if (rem != 0) {
+            /* Complete the rest of the split frame to preserve L/R channel alignment */
+            size_t need = frame_bytes - rem;
+            size_t foff = off + (size_t)w;
+            for (int tries = 0; tries < 20 && need > 0 && foff < total_bytes; tries++) {
+                ssize_t fw = original_write(fd, p + foff, need);
+                if (fw > 0) {
+                    foff += (size_t)fw;
+                    need -= (size_t)fw;
+                } else if (fw < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+                    break;
+                }
+            }
+            off = foff;
+            break;
+        }
+        off += (size_t)w;
+        if ((size_t)w < chunk) break;
     }
 }
 
@@ -365,12 +415,8 @@ static ssize_t alsa_submit_pcm(int fd, int idx, const void *buf, size_t frames) 
     }
     if (frames > 0) {
         size_t total_bytes = frames * frame_bytes;
-        if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
-        if (original_write) {
-            /* Non-blocking push to backend FIFO for dashboard AudioWorklet streaming */
-            ssize_t _wr = original_write(fd, buf, total_bytes);
-            (void)_wr;
-        }
+        /* Non-blocking, frame-aligned push to backend FIFO for dashboard AudioWorklet streaming */
+        alsa_write_fifo_frames(fd, buf, total_bytes, frame_bytes);
         st->appl_ptr += frames;
         st->buffered_frames += frames;
         if (st->buffered_frames > st->buffer_frames) {
@@ -380,6 +426,7 @@ static ssize_t alsa_submit_pcm(int fd, int idx, const void *buf, size_t frames) 
             st->buffered_frames >= st->start_threshold) {
             st->state = SNDRV_PCM_STATE_RUNNING;
             st->last_ts_ns = alsa_now_ns();
+            st->frac_rem = 0;
         }
         alsa_write_stats_file(idx);
     }
@@ -493,6 +540,7 @@ static int handle_alsa_ioctl(int fd, int idx, unsigned long request, void *argp)
         alsa_states[idx].state = SNDRV_PCM_STATE_PREPARED;
         alsa_states[idx].buffered_frames = 0;
         alsa_states[idx].last_ts_ns = alsa_now_ns();
+        alsa_states[idx].frac_rem = 0;
         alsa_write_stats_file(idx);
         pthread_mutex_unlock(&alsa_mutex);
         return 0;
@@ -502,6 +550,7 @@ static int handle_alsa_ioctl(int fd, int idx, unsigned long request, void *argp)
         alsa_init_state_if_needed(idx);
         alsa_states[idx].state = SNDRV_PCM_STATE_RUNNING;
         alsa_states[idx].last_ts_ns = alsa_now_ns();
+        alsa_states[idx].frac_rem = 0;
         pthread_mutex_unlock(&alsa_mutex);
         return 0;
     }
@@ -509,6 +558,7 @@ static int handle_alsa_ioctl(int fd, int idx, unsigned long request, void *argp)
         pthread_mutex_lock(&alsa_mutex);
         alsa_init_state_if_needed(idx);
         alsa_states[idx].buffered_frames = 0;
+        alsa_states[idx].frac_rem = 0;
         alsa_states[idx].state = SNDRV_PCM_STATE_SETUP;
         alsa_write_stats_file(idx);
         pthread_mutex_unlock(&alsa_mutex);
@@ -519,6 +569,7 @@ static int handle_alsa_ioctl(int fd, int idx, unsigned long request, void *argp)
         alsa_init_state_if_needed(idx);
         alsa_advance_clock_locked(idx);
         alsa_states[idx].buffered_frames = 0;
+        alsa_states[idx].frac_rem = 0;
         alsa_states[idx].state = SNDRV_PCM_STATE_SETUP;
         alsa_write_stats_file(idx);
         pthread_mutex_unlock(&alsa_mutex);
@@ -529,6 +580,7 @@ static int handle_alsa_ioctl(int fd, int idx, unsigned long request, void *argp)
         alsa_init_state_if_needed(idx);
         alsa_states[idx].state = SNDRV_PCM_STATE_OPEN;
         alsa_states[idx].buffered_frames = 0;
+        alsa_states[idx].frac_rem = 0;
         pthread_mutex_unlock(&alsa_mutex);
         return 0;
     }
