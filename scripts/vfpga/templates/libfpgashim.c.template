@@ -320,6 +320,17 @@ static void alsa_advance_clock_locked(int idx) {
     }
 }
 
+/* Non-blockingly drain any stale unread bytes left in the backing FIFO (e.g. from a prior FW run) */
+static void alsa_drain_fifo(int fd) {
+    if (!original_read) original_read = dlsym(RTLD_NEXT, "read");
+    if (!original_read || fd < 0) return;
+    uint8_t discard[4096];
+    for (int i = 0; i < 32; i++) {
+        ssize_t n = original_read(fd, discard, sizeof(discard));
+        if (n <= 0) break;
+    }
+}
+
 /* Write complete stereo frames to non-blocking backing FIFO without leaving partial frames */
 static void alsa_write_fifo_frames(int fd, const void *buf, size_t total_bytes, size_t frame_bytes) {
     if (!original_write) original_write = dlsym(RTLD_NEXT, "write");
@@ -560,6 +571,7 @@ static int handle_alsa_ioctl(int fd, int idx, unsigned long request, void *argp)
         alsa_states[idx].buffered_frames = 0;
         alsa_states[idx].frac_rem = 0;
         alsa_states[idx].state = SNDRV_PCM_STATE_SETUP;
+        alsa_drain_fifo(fd);
         alsa_write_stats_file(idx);
         pthread_mutex_unlock(&alsa_mutex);
         return 0;
@@ -2006,6 +2018,7 @@ static int handle_open_common(int is_at, int dirfd, const char *pathname, int fl
             pthread_mutex_lock(&alsa_mutex);
             alsa_init_state_if_needed(al_idx);
             alsa_states[al_idx].nonblock = (flags & O_NONBLOCK) ? 1 : 0;
+            alsa_drain_fifo(fd);
             alsa_write_stats_file(al_idx);
             pthread_mutex_unlock(&alsa_mutex);
         }

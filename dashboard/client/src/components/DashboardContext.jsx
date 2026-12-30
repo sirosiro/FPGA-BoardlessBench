@@ -159,6 +159,7 @@ export const DashboardProvider = ({ children }) => {
   const audioNodeRef = useRef(null);
   const audioEnabledRef = useRef(false);
   const lastAudioPcmRef = useRef(null);
+  const lastAlsaApplPtrRef = useRef(null);
   const hdmiBlobUrlsRef = useRef([]);
   const hasAlsa = Boolean(manifest?.devices?.some((d) => d.type === 'alsa'));
   useEffect(() => {
@@ -325,6 +326,9 @@ export const DashboardProvider = ({ children }) => {
               audioNodeRef.current = node;
             }
           }
+          if (audioNodeRef.current) {
+            audioNodeRef.current.port.postMessage({ cmd: 'reset' });
+          }
           if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
             await audioCtxRef.current.resume();
           }
@@ -447,7 +451,24 @@ export const DashboardProvider = ({ children }) => {
       }
     };
     const handleAudioStats = (st) => {
-      if (st && typeof st === 'object') setAudioStats(st);
+      if (!st || typeof st !== 'object') return;
+      const curAppl = typeof st.appl_ptr === 'number' ? st.appl_ptr : null;
+      const prevAppl = lastAlsaApplPtrRef.current;
+      const restarted = Boolean(st.restarted) || (curAppl !== null && prevAppl !== null && curAppl < prevAppl);
+      if (curAppl !== null) {
+        lastAlsaApplPtrRef.current = curAppl;
+      }
+      if (restarted) {
+        // Clear stale PCM residue from previous FW session inside AudioWorklet and scope ref
+        lastAudioPcmRef.current = null;
+        if (audioNodeRef.current) {
+          audioNodeRef.current.port.postMessage({ cmd: 'reset' });
+        }
+        setAudioPlayerStats(prev => (
+          prev.avail === 0 && !prev.primed && prev.underruns === 0 && prev.trims === 0 && prev.drops === 0
+        ) ? prev : { avail: 0, primed: false, underruns: 0, trims: 0, drops: 0, sampleRate: prev.sampleRate || 48000 });
+      }
+      setAudioStats(st);
     };
     socket.on('audio:pcm', handleAudioPcm);
     socket.on('audio:stats', handleAudioStats);

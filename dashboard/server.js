@@ -831,6 +831,7 @@ let alsaWatcherTimer = null;
 let alsaStatsTimer = null;
 let alsaOpenFds = new Map();
 let alsaLastStats = new Map();
+let alsaLastApplPtr = new Map();
 let alsaRemainders = new Map();
 
 function closeAlsaWatchers() {
@@ -841,6 +842,7 @@ function closeAlsaWatchers() {
     }
     alsaOpenFds.clear();
     alsaLastStats.clear();
+    alsaLastApplPtr.clear();
     alsaRemainders.clear();
 }
 
@@ -915,14 +917,25 @@ function setupAlsaWatcher() {
             : [];
         for (const dev of curDevs) {
             const alBase = path.basename(dev.path || 'pcmC0D0p');
-            const statsPath = `${dev.stream_path || `/tmp/fbb_alsa_${alBase}`}.stats`;
+            const streamPath = dev.stream_path || `/tmp/fbb_alsa_${alBase}`;
+            const statsPath = `${streamPath}.stats`;
             if (!fs.existsSync(statsPath)) continue;
             try {
                 const raw = fs.readFileSync(statsPath, 'utf8').trim();
                 if (!raw || raw === alsaLastStats.get(statsPath)) continue;
                 alsaLastStats.set(statsPath, raw);
                 const parsed = JSON.parse(raw);
-                io.emit('audio:stats', { device: dev.path || '/dev/snd/pcmC0D0p', ...parsed });
+                const curAppl = typeof parsed.appl_ptr === 'number' ? parsed.appl_ptr : null;
+                const prevAppl = alsaLastApplPtr.get(statsPath);
+                const restarted = (curAppl !== null && prevAppl !== undefined && curAppl < prevAppl);
+                if (curAppl !== null) {
+                    alsaLastApplPtr.set(statsPath, curAppl);
+                }
+                if (restarted) {
+                    // FW restarted cleanly: drop any leftover partial-frame bytes from previous session
+                    alsaRemainders.delete(streamPath);
+                }
+                io.emit('audio:stats', { device: dev.path || '/dev/snd/pcmC0D0p', ...parsed, ...(restarted ? { restarted: true } : {}) });
             } catch (e) {}
         }
     }, 150);
