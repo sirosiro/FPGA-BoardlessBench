@@ -200,6 +200,11 @@ export function registerCustomPane(descriptor) {
     category: PANE_CATEGORIES.EXTENSIONS,
     icon: Monitor,
     defaultParams: {},
+    source: 'local',
+    pluginId: null,
+    pluginName: null,
+    pluginVersion: null,
+    isActiveScenario: false,
     ...descriptor
   });
 }
@@ -246,7 +251,12 @@ export async function loadExternalPanes(onLoaded) {
           icon: iconComponent,
           category: p.category || module.category || PANE_CATEGORIES.EXTENSIONS,
           component: Component,
-          defaultParams: p.defaultParams || module.defaultParams || {}
+          defaultParams: p.defaultParams || module.defaultParams || {},
+          source: p.source || 'local',
+          pluginId: p.pluginId || null,
+          pluginName: p.pluginName || p.pluginId || null,
+          pluginVersion: p.pluginVersion || null,
+          isActiveScenario: Boolean(p.isActiveScenario)
         });
         loadedCount++;
         console.log(`[DPPA] Successfully loaded external runtime pane: ${p.id} (${p.title})`);
@@ -392,13 +402,7 @@ export function getDockviewComponentsMap() {
   });
 }
 
-/**
- * Extract available panes grouped by category for the "+ Add Pane" dropdown menu
- * Dynamically resolves DTS peripherals and UARTs from the active board manifest
- * @param {Object} manifest
- * @returns {Array} Categories array with items
- */
-export function getGroupedPanesForMenu(manifest) {
+function buildCoreMenuGroups(manifest) {
   // Observability & Control items
   const observabilityItems = [
     BUILTIN_PANES.registerMonitor,
@@ -522,8 +526,8 @@ export function getGroupedPanesForMenu(manifest) {
       }))
     : [{ id: 'uartTerminal_default', component: 'uartTerminal', title: 'UART Console', params: { deviceName: 'default' }, icon: Terminal }];
 
-  // Extension Add-on items
-  const extensionItems = [
+  // Built-in Extension Add-on items (e.g. ROS 2)
+  const builtinExtensionItems = [
     BUILTIN_PANES.ros2ControlStatus,
     BUILTIN_PANES.ros2JointWaveform,
     BUILTIN_PANES.ros2TeleopConsole,
@@ -535,6 +539,165 @@ export function getGroupedPanesForMenu(manifest) {
     icon: p.icon,
     params: p.defaultParams || {}
   }));
+
+  return { observabilityItems, peripheralItems, uartItems, builtinExtensionItems };
+}
+
+/**
+ * Extract hierarchical pane tree for the "+ Add Pane" accordion menu
+ * Separates F-BB built-in categories from scenario/local panes and installed plugins.
+ * @param {Object} manifest
+ * @returns {{ builtIn: Array, local: Array, plugins: Array }}
+ */
+export function getHierarchicalPanesForMenu(manifest) {
+  const { observabilityItems, peripheralItems, uartItems, builtinExtensionItems } = buildCoreMenuGroups(manifest);
+
+  const builtIn = [
+    {
+      id: 'builtin:observability',
+      label: PANE_CATEGORIES.OBSERVABILITY,
+      isAddon: false,
+      items: observabilityItems
+    },
+    {
+      id: 'builtin:peripherals',
+      label: PANE_CATEGORIES.PERIPHERALS,
+      isAddon: false,
+      items: peripheralItems
+    },
+    {
+      id: 'builtin:serial',
+      label: PANE_CATEGORIES.SERIAL,
+      isAddon: false,
+      items: uartItems
+    },
+    {
+      id: 'builtin:extensions',
+      label: PANE_CATEGORIES.EXTENSIONS,
+      isAddon: true,
+      items: builtinExtensionItems
+    }
+  ];
+
+  const scenarioItems = [];
+  const localItems = [];
+  const pluginGroups = new Map();
+
+  customPanes.forEach(p => {
+    const item = {
+      id: p.id,
+      component: p.id,
+      title: p.title,
+      icon: p.icon,
+      params: p.defaultParams || {}
+    };
+
+    if (p.source === 'plugin' && p.pluginId) {
+      if (!pluginGroups.has(p.pluginId)) {
+        pluginGroups.set(p.pluginId, {
+          id: `plugin:${p.pluginId}`,
+          pluginId: p.pluginId,
+          label: p.pluginName || p.pluginId,
+          version: p.pluginVersion || null,
+          isActiveScenario: Boolean(p.isActiveScenario),
+          items: []
+        });
+      }
+      const group = pluginGroups.get(p.pluginId);
+      if (p.isActiveScenario) group.isActiveScenario = true;
+      if (!group.version && p.pluginVersion) group.version = p.pluginVersion;
+      group.items.push(item);
+    } else if (p.source === 'scenario') {
+      scenarioItems.push(item);
+    } else {
+      localItems.push(item);
+    }
+  });
+
+  const local = [];
+  if (scenarioItems.length > 0) {
+    local.push({
+      id: 'source:scenario',
+      label: 'Scenario Panes',
+      isActiveScenario: true,
+      items: scenarioItems
+    });
+  }
+  if (localItems.length > 0) {
+    local.push({
+      id: 'source:local',
+      label: 'Local Panes',
+      isActiveScenario: false,
+      items: localItems
+    });
+  }
+
+  const plugins = Array.from(pluginGroups.values()).sort((a, b) => {
+    if (a.isActiveScenario !== b.isActiveScenario) {
+      return a.isActiveScenario ? -1 : 1;
+    }
+    return a.label.localeCompare(b.label);
+  });
+
+  return { builtIn, local, plugins };
+}
+
+/**
+ * Compute default accordion expansion map from active scenario & open layout panels.
+ * @param {{ builtIn: Array, local: Array, plugins: Array }} hierarchy
+ * @param {Set<string>|Array<string>} openComponentIds
+ * @returns {Object<string, boolean>}
+ */
+export function computeDefaultAddPaneExpanded(hierarchy, openComponentIds) {
+  const openSet = openComponentIds instanceof Set ? openComponentIds : new Set(openComponentIds || []);
+  const expanded = {};
+
+  const hasActiveExternalPlugin = hierarchy.plugins.some(p => p.isActiveScenario);
+  const hasScenarioLocalPanes = hierarchy.local.some(g => g.isActiveScenario);
+
+  const builtInGroupHasOpenPanel = (group) => group.items.some(item => openSet.has(item.component) || openSet.has(item.id));
+  const anyBuiltInOpen = hierarchy.builtIn.some(builtInGroupHasOpenPanel);
+
+  // Built-in section: expand when running a core scenario OR when the active scenario uses built-in panes
+  expanded['section:builtin'] = (!hasActiveExternalPlugin && !hasScenarioLocalPanes) || anyBuiltInOpen;
+
+  hierarchy.builtIn.forEach(group => {
+    if (group.isAddon) {
+      // Built-in add-ons (e.g. ROS 2) only auto-expand if the scenario uses them
+      expanded[group.id] = builtInGroupHasOpenPanel(group);
+    } else if (!hasActiveExternalPlugin && !hasScenarioLocalPanes) {
+      expanded[group.id] = true;
+    } else {
+      expanded[group.id] = builtInGroupHasOpenPanel(group);
+    }
+  });
+
+  if (hierarchy.local.length > 0) {
+    expanded['section:local'] = true;
+    hierarchy.local.forEach(group => {
+      expanded[group.id] = Boolean(group.isActiveScenario) || builtInGroupHasOpenPanel(group);
+    });
+  }
+
+  if (hierarchy.plugins.length > 0) {
+    expanded['section:plugins'] = true;
+    hierarchy.plugins.forEach(plugin => {
+      expanded[plugin.id] = Boolean(plugin.isActiveScenario);
+    });
+  }
+
+  return expanded;
+}
+
+/**
+ * Extract available panes grouped by category for the "+ Add Pane" dropdown menu
+ * Dynamically resolves DTS peripherals and UARTs from the active board manifest
+ * @param {Object} manifest
+ * @returns {Array} Categories array with items
+ */
+export function getGroupedPanesForMenu(manifest) {
+  const { observabilityItems, peripheralItems, uartItems, builtinExtensionItems } = buildCoreMenuGroups(manifest);
+  const extensionItems = [...builtinExtensionItems];
 
   customPanes.forEach(p => {
     extensionItems.push({

@@ -2,7 +2,7 @@
  * @intent:responsibility Dockview ベースのウィンドウマネージャー：?screen=/?pane= 解釈、外部ペイン読込、レイアウト保存/復元、Pop-out 管理
  */
 import React, { Component, useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { Box, Plus, ChevronDown } from 'lucide-react';
+import { Box, Plus, ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import { DockviewReact } from 'dockview-react';
 import { DashboardProvider, useDashboard } from './components/DashboardContext';
 import MemoryErrorModal from './components/MemoryErrorModal';
@@ -15,8 +15,9 @@ import {
   wrapDockviewComponentsWithPersistentHost
 } from './components/PersistentPanelHost';
 import {
+  computeDefaultAddPaneExpanded,
   getDockviewComponentsMap,
-  getGroupedPanesForMenu,
+  getHierarchicalPanesForMenu,
   getPaneDefinition,
   loadExternalPanes
 } from './panes/paneRegistry';
@@ -52,10 +53,49 @@ function DashboardInner() {
   const { destroyHost, destroyAllHosts } = usePersistentPanel();
   const [saveStatus, setSaveStatus] = useState('Save Layout');
   const [isAddPaneOpen, setIsAddPaneOpen] = useState(false);
+  const [addPaneFilter, setAddPaneFilter] = useState('');
+  const [savedAddPaneExpanded, setSavedAddPaneExpanded] = useState({});
+  const [manualAddPaneExpanded, setManualAddPaneExpanded] = useState({});
+  const [openComponentIds, setOpenComponentIds] = useState(() => new Set());
   const [poppedOutPanels, setPoppedOutPanels] = useState([]);
   const [components, setComponents] = useState(() => getDockviewComponentsMap());
   const dockComponents = useMemo(() => wrapDockviewComponentsWithPersistentHost(components), [components]);
   const dropdownRef = useRef(null);
+  const lastScenarioDirRef = useRef(undefined);
+
+  const sanitizeExpandedMap = useCallback((raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    Object.entries(raw).forEach(([k, v]) => {
+      if (typeof v === 'boolean') out[k] = v;
+    });
+    return out;
+  }, []);
+
+  const syncOpenComponents = useCallback((layoutPanelsOverride = null) => {
+    const ids = new Set();
+    try {
+      const panelsObj = layoutPanelsOverride || apiRef.current?.toJSON?.()?.panels || {};
+      Object.values(panelsObj).forEach(p => {
+        const comp = p?.contentComponent || p?.params?._componentName || p?.id?.split?.('_')[0];
+        if (!comp) return;
+        ids.add(comp);
+        const resolved = getPaneDefinition(comp);
+        if (resolved?.id) ids.add(resolved.id);
+      });
+    } catch (_) {}
+    poppedOutIdsRef.current.forEach(panelId => {
+      const popped = poppedOutPanels.find(p => p.id === panelId);
+      const comp = popped?.component || panelId.split('_')[0];
+      if (comp) {
+        ids.add(comp);
+        const resolved = getPaneDefinition(comp);
+        if (resolved?.id) ids.add(resolved.id);
+      }
+    });
+    setOpenComponentIds(ids);
+    return ids;
+  }, [poppedOutPanels]);
 
   useEffect(() => {
     poppedOutIdsRef.current = new Set(poppedOutPanels.map(p => p.id));
@@ -82,7 +122,15 @@ function DashboardInner() {
         if (layoutData && Object.keys(layoutData).length > 0) {
           // Restore pane selection / display states if present
           if (layoutData._fbb_pane_state) {
-            const { tracer, monitor, hiddenTraceKeys: savedHidden, panes: savedPanes, chaos: savedChaos, hdmi: savedHdmi } = layoutData._fbb_pane_state;
+            const {
+              tracer,
+              monitor,
+              hiddenTraceKeys: savedHidden,
+              panes: savedPanes,
+              chaos: savedChaos,
+              hdmi: savedHdmi,
+              addPaneMenu: savedAddPaneMenu
+            } = layoutData._fbb_pane_state;
             if (tracer) setTracerState(prev => ({ ...prev, ...tracer }));
             if (monitor) setMonitorState(prev => ({ ...prev, ...monitor }));
             if (savedHidden) setHiddenTraceKeys(savedHidden);
@@ -95,9 +143,11 @@ function DashboardInner() {
             } else {
               updateHdmiAudioDeclared(false);
             }
+            setSavedAddPaneExpanded(sanitizeExpandedMap(savedAddPaneMenu?.expandedGroups));
           } else {
             restorePluginPaneStates({});
             updateHdmiAudioDeclared(false);
+            setSavedAddPaneExpanded({});
           }
 
           // Remap stale UART device names in saved layout to actual manifest UARTs
@@ -116,6 +166,7 @@ function DashboardInner() {
             });
           }
           api.fromJSON(layoutData);
+          syncOpenComponents(layoutData.panels || null);
           return true;
         }
       }
@@ -127,6 +178,13 @@ function DashboardInner() {
 
   // DPPA: Load zero-rebuild external ESM panes at startup or scenario change
   useEffect(() => {
+    const scenarioDir = manifest?.scenario_dir;
+    if (lastScenarioDirRef.current !== undefined && lastScenarioDirRef.current !== scenarioDir) {
+      setSavedAddPaneExpanded({});
+      setManualAddPaneExpanded({});
+    }
+    lastScenarioDirRef.current = scenarioDir;
+
     loadExternalPanes(async () => {
       setComponents(getDockviewComponentsMap());
       if (apiRef.current) {
@@ -170,16 +228,26 @@ function DashboardInner() {
       .catch(() => {});
   }, [paneParam, screenParam, manifest?.scenario_dir, restorePluginPaneStates, restoreChaosConfig, restoreHdmiFps, restoreHdmiTouchEnabled, updateHdmiAudioDeclared, restoreHdmiAudioEnabled]);
 
-  // Close dropdown on outside click
+  // Close dropdown on outside click or Escape key
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setIsAddPaneOpen(false);
       }
     };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && isAddPaneOpen) {
+        event.stopPropagation();
+        setIsAddPaneOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isAddPaneOpen]);
 
   // Multi-Screen: Popout event listener (triggered by DockHeaderActions or custom events)
   useEffect(() => {
@@ -255,7 +323,9 @@ function DashboardInner() {
     // 2. Restore saved layout (or fallback to initLayout)
     const restored = await restoreSavedLayout(api);
     if (!restored) {
+      setSavedAddPaneExpanded({});
       initLayout(api);
+      syncOpenComponents();
     }
   };
 
@@ -428,17 +498,21 @@ function DashboardInner() {
     poppingOutIdsRef.current.clear();
     poppedOutIdsRef.current.clear();
     setPoppedOutPanels([]);
+    setManualAddPaneExpanded({});
     destroyAllHosts();
     const restored = await restoreSavedLayout(apiRef.current);
     if (!restored) {
       restorePluginPaneStates({});
+      setSavedAddPaneExpanded({});
       initLayout(apiRef.current);
+      syncOpenComponents();
     }
   };
 
   // 単体ペインの追加・アクティブ化ハンドラー
   const handleAddPane = (id, component, title, params = {}) => {
     setIsAddPaneOpen(false);
+    setAddPaneFilter('');
     if (!apiRef.current) return;
     const existing = apiRef.current.getPanel(id);
     if (existing) {
@@ -450,21 +524,60 @@ function DashboardInner() {
         title,
         params: { ...params, _componentName: component },
       });
+      syncOpenComponents();
     }
   };
+
+  // Dynamically resolve hierarchical pane groups from DPPA registry
+  const paneHierarchy = useMemo(
+    () => getHierarchicalPanesForMenu(manifest),
+    [manifest, components]
+  );
+
+  const defaultAddPaneExpanded = useMemo(
+    () => computeDefaultAddPaneExpanded(paneHierarchy, openComponentIds),
+    [paneHierarchy, openComponentIds]
+  );
+
+  const effectiveAddPaneExpanded = useMemo(() => ({
+    ...defaultAddPaneExpanded,
+    ...savedAddPaneExpanded,
+    ...manualAddPaneExpanded
+  }), [defaultAddPaneExpanded, savedAddPaneExpanded, manualAddPaneExpanded]);
+
+  const toggleAddPaneGroup = useCallback((groupId) => {
+    setManualAddPaneExpanded(prev => {
+      const current = prev[groupId] !== undefined
+        ? prev[groupId]
+        : (savedAddPaneExpanded[groupId] !== undefined
+          ? savedAddPaneExpanded[groupId]
+          : Boolean(defaultAddPaneExpanded[groupId]));
+      return { ...prev, [groupId]: !current };
+    });
+  }, [defaultAddPaneExpanded, savedAddPaneExpanded]);
 
   // @intent:rationale 現在の Dockview のペイン配置情報をシリアライズし、バックエンド経由で保存します。?screen=<id> 指定時は画面固有のファイルへ保存されます。
   const handleSaveLayout = async () => {
     if (!apiRef.current) return;
     const layoutData = apiRef.current.toJSON();
+    const liveOpenIds = syncOpenComponents(layoutData.panels || {});
+    const liveDefaults = computeDefaultAddPaneExpanded(paneHierarchy, liveOpenIds);
+    const expandedToSave = {
+      ...liveDefaults,
+      ...savedAddPaneExpanded,
+      ...manualAddPaneExpanded
+    };
 
-    // Preserve Registers, Tracer, Chaos, HDMI, and DPPA plugin display states
+    // Preserve Registers, Tracer, Chaos, HDMI, Add Pane accordion state, and DPPA plugin display states
     layoutData._fbb_pane_state = {
       tracer: tracerState,
       monitor: monitorState,
       hiddenTraceKeys: hiddenTraceKeys,
       panes: pluginPaneStates,
       chaos: chaosConfig,
+      addPaneMenu: {
+        expandedGroups: expandedToSave
+      },
       hdmi: {
         fps: hdmiFps,
         ...(manifest?.devices?.some(d => d.type === 'evdev') ? { touch: hdmiTouchEnabled } : {}),
@@ -486,6 +599,8 @@ function DashboardInner() {
       });
 
       if (response.ok) {
+        setSavedAddPaneExpanded(expandedToSave);
+        setManualAddPaneExpanded({});
         setSaveStatus('Saved!');
         setTimeout(() => setSaveStatus('Save Layout'), 2000);
       } else {
@@ -520,8 +635,196 @@ function DashboardInner() {
     }
   }
 
-  // Dynamically resolve grouped pane items from DPPA registry
-  const standardPaneCategories = getGroupedPanesForMenu(manifest);
+  // Filter hierarchical pane menu items (non-destructive: never mutates saved accordion state)
+  const normalizedFilter = addPaneFilter.trim().toLowerCase();
+  const isFiltering = normalizedFilter.length > 0;
+  const filterGroups = (groups) => {
+    if (!isFiltering) return groups;
+    return groups
+      .map(group => {
+        const groupMatches = group.label.toLowerCase().includes(normalizedFilter);
+        const items = groupMatches
+          ? group.items
+          : group.items.filter(item =>
+              (item.title || '').toLowerCase().includes(normalizedFilter) ||
+              (item.id || '').toLowerCase().includes(normalizedFilter)
+            );
+        return items.length > 0 ? { ...group, items } : null;
+      })
+      .filter(Boolean);
+  };
+
+  const filteredBuiltIn = filterGroups(paneHierarchy.builtIn);
+  const filteredLocal = filterGroups(paneHierarchy.local);
+  const filteredPlugins = filterGroups(paneHierarchy.plugins);
+  const totalBuiltInCount = filteredBuiltIn.reduce((sum, g) => sum + g.items.length, 0);
+  const totalLocalCount = filteredLocal.reduce((sum, g) => sum + g.items.length, 0);
+  const hasAnyMenuMatch = filteredBuiltIn.length > 0 || filteredLocal.length > 0 || filteredPlugins.length > 0;
+
+  const renderAccordionSection = (sectionId, sectionLabel, groups, badgeText, options = {}) => {
+    if (groups.length === 0) return null;
+    const isSectionExpanded = isFiltering ? true : Boolean(effectiveAddPaneExpanded[sectionId]);
+
+    return (
+      <div
+        key={sectionId}
+        style={{
+          borderTop: options.withDivider ? '1px solid #30363d' : 'none',
+          paddingTop: options.withDivider ? '6px' : '2px',
+          marginTop: options.withDivider ? '6px' : '0'
+        }}
+      >
+        <button
+          type="button"
+          className="add-pane-section-toggle"
+          data-group-id={sectionId}
+          aria-expanded={isSectionExpanded}
+          onClick={() => toggleAddPaneGroup(sectionId)}
+          style={{
+            width: '100%',
+            background: 'transparent',
+            border: 'none',
+            padding: '4px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            cursor: 'pointer',
+            color: '#8b949e',
+            fontSize: '0.67rem',
+            fontWeight: 700,
+            textTransform: 'uppercase',
+            letterSpacing: '0.6px'
+          }}
+        >
+          <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+            {isSectionExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+            {sectionLabel}
+          </span>
+          <span
+            style={{
+              fontSize: '0.63rem',
+              color: '#8b949e',
+              background: '#21262d',
+              border: '1px solid #30363d',
+              borderRadius: '10px',
+              padding: '0 6px',
+              lineHeight: '1.4',
+              fontWeight: 600
+            }}
+          >
+            {badgeText}
+          </span>
+        </button>
+
+        {isSectionExpanded && (
+          <div style={{ paddingBottom: '2px' }}>
+            {groups.map(group => {
+              const isGroupExpanded = isFiltering ? true : Boolean(effectiveAddPaneExpanded[group.id]);
+              return (
+                <div key={group.id} style={{ marginTop: '1px' }}>
+                  <button
+                    type="button"
+                    className="add-pane-group-toggle"
+                    data-group-id={group.id}
+                    aria-expanded={isGroupExpanded}
+                    title={group.version ? `${group.label} v${group.version}` : group.label}
+                    onClick={() => toggleAddPaneGroup(group.id)}
+                    style={{
+                      width: '100%',
+                      background: 'transparent',
+                      border: 'none',
+                      padding: '5px 10px 5px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '6px',
+                      cursor: 'pointer',
+                      color: group.isActiveScenario ? '#58a6ff' : '#c9d1d9',
+                      fontSize: '0.77rem',
+                      fontWeight: 600,
+                      textAlign: 'left',
+                      transition: 'background 0.15s'
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#21262d'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+                      {isGroupExpanded
+                        ? <ChevronDown size={12} style={{ flexShrink: 0, color: '#8b949e' }} />
+                        : <ChevronRight size={12} style={{ flexShrink: 0, color: '#8b949e' }} />}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {group.label}
+                      </span>
+                      {group.isActiveScenario && (
+                        <span
+                          style={{
+                            flexShrink: 0,
+                            fontSize: '0.58rem',
+                            fontWeight: 700,
+                            color: '#58a6ff',
+                            background: 'rgba(56, 139, 253, 0.16)',
+                            border: '1px solid rgba(56, 139, 253, 0.45)',
+                            borderRadius: '4px',
+                            padding: '0 4px',
+                            letterSpacing: '0.3px',
+                            lineHeight: '1.45'
+                          }}
+                        >
+                          ACTIVE
+                        </span>
+                      )}
+                    </span>
+                    <span style={{ flexShrink: 0, fontSize: '0.66rem', color: '#8b949e', fontWeight: 500 }}>
+                      {group.items.length}
+                    </span>
+                  </button>
+
+                  {isGroupExpanded && (
+                    <div>
+                      {group.items.map(item => {
+                        const ItemIcon = item.icon || Box;
+                        return (
+                          <div
+                            key={item.id}
+                            className="add-pane-item"
+                            data-pane-id={item.id}
+                            onClick={() => handleAddPane(item.id, item.component, item.title, item.params || {})}
+                            style={{
+                              padding: '5px 12px 5px 30px',
+                              fontSize: '0.78rem',
+                              color: '#c9d1d9',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              cursor: 'pointer',
+                              transition: 'background 0.15s, color 0.15s'
+                            }}
+                            onMouseEnter={(e) => {
+                              e.currentTarget.style.backgroundColor = '#21262d';
+                              e.currentTarget.style.color = '#58a6ff';
+                            }}
+                            onMouseLeave={(e) => {
+                              e.currentTarget.style.backgroundColor = 'transparent';
+                              e.currentTarget.style.color = '#c9d1d9';
+                            }}
+                          >
+                            <ItemIcon size={13} style={{ color: '#8b949e', flexShrink: 0 }} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {item.title}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="dashboard-container" style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden' }}>
@@ -554,7 +857,13 @@ function DashboardInner() {
           <div ref={dropdownRef} style={{ position: 'relative' }}>
             <button
               className="add-pane-btn"
-              onClick={() => setIsAddPaneOpen(!isAddPaneOpen)}
+              onClick={() => {
+                setIsAddPaneOpen(prev => {
+                  const next = !prev;
+                  if (next) syncOpenComponents();
+                  return next;
+                });
+              }}
               style={{
                 backgroundColor: '#1f6feb',
                 color: '#ffffff',
@@ -576,61 +885,91 @@ function DashboardInner() {
             </button>
 
             {isAddPaneOpen && (
-              <div 
+              <div
                 className="add-pane-dropdown"
                 style={{
                   position: 'absolute',
                   top: 'calc(100% + 6px)',
                   right: 0,
-                  width: '260px',
+                  width: '296px',
                   background: '#161b22',
                   border: '1px solid #30363d',
                   borderRadius: '8px',
                   boxShadow: '0 8px 24px rgba(0,0,0,0.6)',
-                  padding: '8px 0',
                   zIndex: 1000,
                   userSelect: 'none',
                   maxHeight: '80vh',
-                  overflowY: 'auto'
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflow: 'hidden'
                 }}
               >
-                {standardPaneCategories.map((cat, idx) => (
-                  <div key={idx} style={{ marginBottom: '6px' }}>
-                    <div style={{ padding: '4px 12px', fontSize: '0.68rem', fontWeight: 700, color: '#8b949e', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                      {cat.category}
-                    </div>
-                    {cat.items.map(item => {
-                      const ItemIcon = item.icon || Box;
-                      return (
-                        <div
-                          key={item.id}
-                          onClick={() => handleAddPane(item.id, item.component, item.title, item.params || {})}
-                          style={{
-                            padding: '6px 14px',
-                            fontSize: '0.8rem',
-                            color: '#c9d1d9',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '10px',
-                            cursor: 'pointer',
-                            transition: 'background 0.15s, color 0.15s'
-                          }}
-                          onMouseEnter={(e) => {
-                            e.currentTarget.style.backgroundColor = '#21262d';
-                            e.currentTarget.style.color = '#58a6ff';
-                          }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.backgroundColor = 'transparent';
-                            e.currentTarget.style.color = '#c9d1d9';
-                          }}
-                        >
-                          <ItemIcon size={14} style={{ color: '#8b949e' }} />
-                          {item.title}
-                        </div>
-                      );
-                    })}
+                <div style={{ padding: '8px 8px 6px', borderBottom: '1px solid #30363d', flexShrink: 0 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      background: '#0d1117',
+                      border: '1px solid #30363d',
+                      borderRadius: '6px',
+                      padding: '4px 8px'
+                    }}
+                  >
+                    <Search size={13} style={{ color: '#8b949e', flexShrink: 0 }} />
+                    <input
+                      type="text"
+                      className="add-pane-filter-input"
+                      placeholder="Filter panes..."
+                      value={addPaneFilter}
+                      onChange={(e) => setAddPaneFilter(e.target.value)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        background: 'transparent',
+                        border: 'none',
+                        outline: 'none',
+                        color: '#c9d1d9',
+                        fontSize: '0.76rem'
+                      }}
+                    />
+                    {isFiltering && (
+                      <button
+                        type="button"
+                        aria-label="Clear filter"
+                        onClick={() => setAddPaneFilter('')}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#8b949e',
+                          cursor: 'pointer',
+                          padding: 0,
+                          display: 'flex',
+                          alignItems: 'center'
+                        }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
                   </div>
-                ))}
+                </div>
+
+                <div style={{ overflowY: 'auto', padding: '6px 0' }}>
+                  {renderAccordionSection('section:builtin', 'Built-in', filteredBuiltIn, totalBuiltInCount)}
+                  {renderAccordionSection('section:local', 'Local / Scenario', filteredLocal, totalLocalCount, { withDivider: filteredBuiltIn.length > 0 })}
+                  {renderAccordionSection(
+                    'section:plugins',
+                    'Plugins',
+                    filteredPlugins,
+                    filteredPlugins.length,
+                    { withDivider: filteredBuiltIn.length > 0 || filteredLocal.length > 0 }
+                  )}
+                  {!hasAnyMenuMatch && (
+                    <div style={{ padding: '14px 12px', textAlign: 'center', fontSize: '0.76rem', color: '#8b949e' }}>
+                      No matching panes
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

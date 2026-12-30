@@ -2224,37 +2224,133 @@ app.get('/api/file', (req, res) => {
 // =============================================================================
 // DPPA (Dashboard Pane Plugin Architecture) - Dynamic Pane Loader API
 // =============================================================================
+function safeRealpath(targetPath) {
+    try {
+        return fs.realpathSync(targetPath);
+    } catch (e) {
+        return '';
+    }
+}
+
+function readJsonFileSafe(filePath) {
+    try {
+        if (!fs.existsSync(filePath)) return null;
+        return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch (e) {
+        return null;
+    }
+}
+
+function buildManifestPaneMetaMap(pluginDir, pluginMeta) {
+    const byId = new Map();
+    const byRelEntry = new Map();
+    if (!Array.isArray(pluginMeta?.panes)) {
+        return { byId, byRelEntry };
+    }
+    for (const p of pluginMeta.panes) {
+        if (!p || typeof p !== 'object') continue;
+        if (typeof p.id === 'string' && p.id) {
+            byId.set(p.id, p);
+        }
+        if (typeof p.entry === 'string' && p.entry) {
+            const norm = path.posix.normalize(p.entry.replace(/\\/g, '/'));
+            byRelEntry.set(norm, p);
+        }
+    }
+    return { byId, byRelEntry };
+}
+
 function discoverDynamicPanes() {
     const panes = [];
     const os = require('os');
-    const searchDirs = [];
+    const searchEntries = [];
+
+    const activeScnDir = getActiveScenarioDir();
+    const realActiveScnDir = activeScnDir && fs.existsSync(activeScnDir) ? safeRealpath(activeScnDir) : '';
 
     // 1. Active scenario panes: <scenario_dir>/panes
-    const scnDir = getActiveScenarioDir();
-    if (scnDir) {
-        searchDirs.push(path.join(scnDir, 'panes'));
+    if (activeScnDir) {
+        searchEntries.push({
+            dir: path.join(activeScnDir, 'panes'),
+            source: 'scenario',
+            pluginDir: null,
+            pluginId: null,
+            pluginName: null,
+            pluginVersion: null,
+            isActiveScenario: true,
+            manifestPaneMeta: { byId: new Map(), byRelEntry: new Map() }
+        });
     }
 
     // 2. Project local: <project_root>/.fbb/panes
     const projRoot = manifest.project_root || path.join(__dirname, '..');
-    searchDirs.push(path.join(projRoot, '.fbb/panes'));
+    searchEntries.push({
+        dir: path.join(projRoot, '.fbb/panes'),
+        source: 'local',
+        pluginDir: null,
+        pluginId: null,
+        pluginName: null,
+        pluginVersion: null,
+        isActiveScenario: false,
+        manifestPaneMeta: { byId: new Map(), byRelEntry: new Map() }
+    });
 
-    // 3. User global: ~/.fbb/panes and ~/.fbb/plugins/*/pane
+    // 3. User global: ~/.fbb/panes and ~/.fbb/plugins/*/{pane,panes}
     const userFbbPanes = path.join(os.homedir(), '.fbb/panes');
-    searchDirs.push(userFbbPanes);
+    searchEntries.push({
+        dir: userFbbPanes,
+        source: 'local',
+        pluginDir: null,
+        pluginId: null,
+        pluginName: null,
+        pluginVersion: null,
+        isActiveScenario: false,
+        manifestPaneMeta: { byId: new Map(), byRelEntry: new Map() }
+    });
 
     const userPluginsDir = path.join(os.homedir(), '.fbb/plugins');
     if (fs.existsSync(userPluginsDir)) {
         try {
-            const entries = fs.readdirSync(userPluginsDir);
+            const entries = fs.readdirSync(userPluginsDir).sort();
             for (const entry of entries) {
-                const subPaneDir = path.join(userPluginsDir, entry, 'pane');
+                const pluginDir = path.join(userPluginsDir, entry);
+                const realPluginDir = safeRealpath(pluginDir);
+                const pluginMeta = readJsonFileSafe(path.join(pluginDir, 'fbb-plugin.json'));
+                const pluginId = (typeof pluginMeta?.name === 'string' && pluginMeta.name.trim()) ? pluginMeta.name.trim() : entry;
+                const pluginName = pluginId;
+                const pluginVersion = (typeof pluginMeta?.version === 'string' && pluginMeta.version.trim()) ? pluginMeta.version.trim() : null;
+                const isActiveScenario = Boolean(
+                    realActiveScnDir &&
+                    realPluginDir &&
+                    (realActiveScnDir === realPluginDir || realActiveScnDir.startsWith(realPluginDir + path.sep))
+                );
+                const manifestPaneMeta = buildManifestPaneMetaMap(pluginDir, pluginMeta);
+
+                const subPaneDir = path.join(pluginDir, 'pane');
                 if (fs.existsSync(subPaneDir)) {
-                    searchDirs.push(subPaneDir);
+                    searchEntries.push({
+                        dir: subPaneDir,
+                        source: 'plugin',
+                        pluginDir,
+                        pluginId,
+                        pluginName,
+                        pluginVersion,
+                        isActiveScenario,
+                        manifestPaneMeta
+                    });
                 }
-                const subPanesDir = path.join(userPluginsDir, entry, 'panes');
+                const subPanesDir = path.join(pluginDir, 'panes');
                 if (fs.existsSync(subPanesDir)) {
-                    searchDirs.push(subPanesDir);
+                    searchEntries.push({
+                        dir: subPanesDir,
+                        source: 'plugin',
+                        pluginDir,
+                        pluginId,
+                        pluginName,
+                        pluginVersion,
+                        isActiveScenario,
+                        manifestPaneMeta
+                    });
                 }
             }
         } catch (e) { }
@@ -2262,51 +2358,55 @@ function discoverDynamicPanes() {
 
     const seenIds = new Set();
 
-    for (const sDir of searchDirs) {
+    const lookupManifestPane = (searchEntry, paneId, fullEntryPath) => {
+        if (!searchEntry.pluginDir) return null;
+        const { byId, byRelEntry } = searchEntry.manifestPaneMeta;
+        if (byId.has(paneId)) return byId.get(paneId);
+        const rel = path.posix.normalize(path.relative(searchEntry.pluginDir, fullEntryPath).replace(/\\/g, '/'));
+        return byRelEntry.get(rel) || null;
+    };
+
+    for (const searchEntry of searchEntries) {
+        const sDir = searchEntry.dir;
         if (!fs.existsSync(sDir)) continue;
         try {
             // Check if sDir itself has a pane.json
-            let dirPaneMeta = null;
-            const dirPaneJson = path.join(sDir, 'pane.json');
-            if (fs.existsSync(dirPaneJson)) {
-                try {
-                    dirPaneMeta = JSON.parse(fs.readFileSync(dirPaneJson, 'utf8'));
-                } catch (e) { }
-            }
+            const dirPaneMeta = readJsonFileSafe(path.join(sDir, 'pane.json'));
 
             const entries = fs.readdirSync(sDir, { withFileTypes: true });
             for (const entry of entries) {
                 if (entry.isDirectory()) {
                     const subDir = path.join(sDir, entry.name);
-                    const paneJsonPath = path.join(subDir, 'pane.json');
-                    let paneMeta = null;
-                    if (fs.existsSync(paneJsonPath)) {
-                        try {
-                            paneMeta = JSON.parse(fs.readFileSync(paneJsonPath, 'utf8'));
-                        } catch (e) { }
-                    }
+                    const paneMeta = readJsonFileSafe(path.join(subDir, 'pane.json'));
                     const jsFile = paneMeta?.entry || (fs.existsSync(path.join(subDir, 'index.js')) ? 'index.js' : null);
                     if (jsFile && fs.existsSync(path.join(subDir, jsFile))) {
                         const paneId = paneMeta?.id || entry.name;
                         if (!seenIds.has(paneId)) {
                             seenIds.add(paneId);
+                            const mfPane = lookupManifestPane(searchEntry, paneId, path.join(subDir, jsFile));
                             panes.push({
                                 id: paneId,
-                                title: paneMeta?.title || entry.name,
-                                iconName: paneMeta?.icon || 'Monitor',
-                                category: paneMeta?.category || 'Add-ons & Robotics',
+                                title: paneMeta?.title || mfPane?.title || entry.name,
+                                iconName: paneMeta?.icon || mfPane?.icon || 'Monitor',
+                                category: paneMeta?.category || mfPane?.category || 'Add-ons & Robotics',
                                 scriptUrl: `/api/plugins/panes/${encodeURIComponent(paneId)}/${encodeURIComponent(jsFile)}`,
                                 baseDir: subDir,
-                                entryFile: jsFile
+                                entryFile: jsFile,
+                                source: searchEntry.source,
+                                pluginId: searchEntry.pluginId,
+                                pluginName: searchEntry.pluginName,
+                                pluginVersion: searchEntry.pluginVersion,
+                                isActiveScenario: searchEntry.isActiveScenario
                             });
                         }
                     }
                 } else if (entry.isFile() && entry.name.endsWith('.js') && !entry.name.endsWith('.test.js')) {
                     const baseName = entry.name.replace('.js', '');
                     const paneId = (dirPaneMeta && (dirPaneMeta.entry === entry.name || !dirPaneMeta.entry) && dirPaneMeta.id) || baseName;
-                    const paneTitle = (dirPaneMeta && (dirPaneMeta.entry === entry.name || !dirPaneMeta.entry) && dirPaneMeta.title) || baseName.replace(/([A-Z])/g, ' $1').trim();
-                    const iconName = (dirPaneMeta && (dirPaneMeta.entry === entry.name || !dirPaneMeta.entry) && dirPaneMeta.icon) || 'Monitor';
-                    const category = (dirPaneMeta && (dirPaneMeta.entry === entry.name || !dirPaneMeta.entry) && dirPaneMeta.category) || 'Add-ons & Robotics';
+                    const mfPane = lookupManifestPane(searchEntry, paneId, path.join(sDir, entry.name));
+                    const paneTitle = (dirPaneMeta && (dirPaneMeta.entry === entry.name || !dirPaneMeta.entry) && dirPaneMeta.title) || mfPane?.title || baseName.replace(/([A-Z])/g, ' $1').trim();
+                    const iconName = (dirPaneMeta && (dirPaneMeta.entry === entry.name || !dirPaneMeta.entry) && dirPaneMeta.icon) || mfPane?.icon || 'Monitor';
+                    const category = (dirPaneMeta && (dirPaneMeta.entry === entry.name || !dirPaneMeta.entry) && dirPaneMeta.category) || mfPane?.category || 'Add-ons & Robotics';
 
                     if (!seenIds.has(paneId)) {
                         seenIds.add(paneId);
@@ -2317,7 +2417,12 @@ function discoverDynamicPanes() {
                             category: category,
                             scriptUrl: `/api/plugins/panes/${encodeURIComponent(paneId)}/${encodeURIComponent(entry.name)}`,
                             baseDir: sDir,
-                            entryFile: entry.name
+                            entryFile: entry.name,
+                            source: searchEntry.source,
+                            pluginId: searchEntry.pluginId,
+                            pluginName: searchEntry.pluginName,
+                            pluginVersion: searchEntry.pluginVersion,
+                            isActiveScenario: searchEntry.isActiveScenario
                         });
                     }
                 }
@@ -2339,7 +2444,12 @@ app.get('/api/plugins/panes', (req, res) => {
             title: p.title,
             iconName: p.iconName,
             category: p.category,
-            scriptUrl: p.scriptUrl
+            scriptUrl: p.scriptUrl,
+            source: p.source,
+            pluginId: p.pluginId,
+            pluginName: p.pluginName,
+            pluginVersion: p.pluginVersion,
+            isActiveScenario: Boolean(p.isActiveScenario)
         })));
     } catch (e) {
         res.status(500).json({ error: e.message });
