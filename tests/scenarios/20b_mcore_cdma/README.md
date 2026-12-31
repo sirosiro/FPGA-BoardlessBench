@@ -5,7 +5,7 @@ Stage 4（マルチコア & RTOS）の総仕上げです！
 Linuxのような大きなOSは、画面描画やネットワーク処理で忙しく、ミリ秒以下の正確なタイミングでDMA転送を開始することが難しい場合があります。
 そこで、**「リアルタイムマイコン（Mコア）が直接FPGAのDMAコントローラを操作してデータを転送する」** という高度な協調設計を行います。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) M-Core AXI CDMA Dashboard](assets/dashboard.gif)
 
 ---
 

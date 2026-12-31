@@ -16,7 +16,7 @@ FPGA-BoardlessBench (F-BB) の中心的なエンジンです。**DTSファイル
 ### 生成されるファイルと役割
 - **`src/include/vfpga_system_config.h`**: 共有メモリサイズ、レジスタ数、ソケットパスなどを含む、F-BBシステムシミュレーション用のCヘッダー。
 - **`vfpga_device_config.h`**: シナリオ固有の論理デバイスパス定義（`main.c` 等のファームウェアがインクルード）を含むCヘッダー。
-- **`src/shim/libfpgashim.c`**: UIO（`eventfd` 直接 FD 返却による `poll`/`select`/`epoll`・`O_NONBLOCK`・mask/unmask 対応を含む）, I2C, UART, `/dev/mem` 等のアクセスをフックし、シミュレータへリダイレクトする Shim ライブラリ。`/sys/class/uio/...`、仮想 `remoteproc` の API 制御パス (`/sys/class/remoteproc/...`)、およびファームウェア配置パス (`/lib/firmware/...`) の `/tmp/fbb` へのリダイレクトも自動生成されます。
+- **`src/shim/libfpgashim.c`**: UIO（`eventfd` 直接 FD 返却による `poll`/`select`/`epoll`・`O_NONBLOCK`・mask/unmask 対応を含む）, I2C, UART, `/dev/mem`, **`u-dma-buf`**（`/dev/udmabuf*`, `/sys/class/u-dma-buf/*/sync_for_*`, キャッシュ同期違反検証）, **仮想 `evdev`**（`/dev/input/event*` タッチ入力）, **最小 `ALSA` PCM 再生**（`/dev/snd/pcmC*D*p`, ドリフト低減アキュムレータ `frac_rem`, `alsa_drain_fifo`, `alsa_write_fifo_frames`）等のアクセスをフックし、シミュレータへリダイレクトする Shim ライブラリ。`/sys/class/uio/...`、仮想 `remoteproc` の API 制御パス (`/sys/class/remoteproc/...`)、およびファームウェア配置パス (`/lib/firmware/...`) の `/tmp/fbb` へのリダイレクトも自動生成されます。
 - **`src/rtl/vfpga_top.v`**: DTSの定義に基づいた **118ピン標準インターフェース** を備えた Verilog のトップモジュール・スケルトン。
 - **`src/sim/sim_main.cpp`**: Verilator 用の C++ ラッパー。共有メモリと RTL 信号の同期を司るブリッジエンジン。
 - **`dashboard/data/board_manifest.json`**: ダッシュボードがデバイス構成やレジスタ一覧、およびHDMIプレビュー用出力パス（`hdmi_output_path`）を把握するためのメタデータファイル。
@@ -35,7 +35,7 @@ scripts/
   ├── fbb_completion.bash             # fbb CLI 用 Bash 補完スクリプト
   ├── verify_plugin_isolation.sh      # F-BB コアへのプラグイン固有識別子混入検査スクリプト
   ├── test_gen_vfpga.py               # ジェネレータ層ユニットテスト
-  ├── tests/                          # Python パーサー / インポーター / カオス / PlantBridge / Ollama / GDB テスト群
+  ├── tests/                          # Python パーサー / インポーター / カオス / PlantBridge / Ollama / GDB / ALSA / evdev / u-dma-buf テスト群
   └── vfpga/                          # コア・ロジック・パッケージ
         ├── __init__.py               # パッケージ初期化ファイル
         ├── models.py                 # データモデルの定義 (Device, Register, BoardModel 等)
@@ -57,6 +57,7 @@ scripts/
   * **`Device`**: 各デバイスノード（uio, i2c, uart 等）の属性情報（ベースアドレス、サイズ、レジスタ群など）を保持。
   * **`Register`**: メモリマップドレジスタの名前、オフセット、方向、論理名などを定義。
   * **`I2CSlave`**: I2Cバス上にネスト定義されたスレーブデバイス（EEPROM等）のエミュレーション属性を保持。
+  * **`SPISlave`**: SPIバス上にネスト定義されたスレーブデバイス（Flash/ADC等）のエミュレーション属性を保持。
   * **`BoardModel`**: ボード全体のデバイスリストとメタデータを包括する最上位モデル。
 * **`vfpga/parser.py`**: DTS ファイルを読み込んで構文解析を行い、`BoardModel` を動的に構築する解析器です。ルートノードのパース、ネストされた子ノード（I2Cスレーブ）の再帰的パース、プロパティのマスク処理（親プロパティの上書き防止）などのパーサー論理がここに集中しています。また、構文事前検証（`validate_syntax_precheck`）により、C言語スタイルコメント（`// ...`）を安全に除去した上でプロパティ末尾のセミコロン欠落や波括弧の不整合を行番号・スニペット付きで事前検出し、開発者に親切な `DTSParserError` を出力します。
 * **`vfpga/generator_base.py`**: すべてのコード生成クラスの基底となる `BaseGenerator` と、共有メモリの最適サイズ計算および構成ヘッダー（`vfpga_system_config.h`）の生成を担当する `SystemConfigGenerator`、およびデバイスパス定義ヘッダー（`vfpga_device_config.h`）の生成を担当する `DeviceConfigGenerator` が定義されています。
@@ -65,7 +66,7 @@ scripts/
   * **`SimulatorGenerator`**: Verilator モデルを実行し、共有メモリとRTLレジスタ間で双方向同期を行うC++シミュレータメインコード（`sim_main.cpp`）を生成します。118 ピン標準インターフェースに対しては C++17 SFINAE トレイト `has_l_pins_i<T>` を介して型安全な 4 ワード一括代入コードを出力し、さらに `: WO` ストローブ自動クリア、Simple-mode CDMA 転送、`has_mcore_irq_out<T>` による Mコア割り込み通知、`AxiStallEngine` バス遅延注入、および `FbbPlantBridge`（`/tmp/fbb_plant_io.sock`、Start-Gate・`commit` ロックステップ同期含む）を SFINAE ポート検出により自動結合します。
   * **`ManifestGenerator`**: ダッシュボード UI が動的にデバイス構成やレジスタ情報をリロードして描画するために必要な JSON マニフェスト（`board_manifest.json`）を生成します（GPIO の `ngpios` / `xlnx,gpio-width` による `pin_count` / `channel_pins` 出力を含む、最大 118 本対応）。
   * **`RustPACGenerator`**: Embedded Rust で検証を行うシナリオ向けに、DTS定義と同期した安全なアクセスライブラリ（`fbb_pac.rs`）を自動生成します。
-* **`vfpga/generator_shim.py` & `templates/libfpgashim.c.template`**: Aコアアプリケーション（ファームウェア）のシステムコール（`open`, `mmap`, `mmap64`, `ioctl` 等、`/dev/gpiochip*` v1/v2 `ioctl` や `I2C_SLAVE`・半二重 SPI `read`/`write` 含む）をインターセプトし、仮想的なデバイスファイルへのアクセスを共有メモリや UNIX ソケットへ安全にルーティングする C Shim（`libfpgashim.c`）の生成を行います。C言語としての複雑なロジック記述は、`templates/libfpgashim.c.template` として外出しされているため、**C言語のシンタックスハイライト、コード補完、フォーマッタが有効な状態で安全に Shim の開発や拡張が行える**設計になっています。さらに、本テンプレートには **決定論的カオス・障害注入エンジン**（`FBB_CHAOS_MODE`, `FBB_CHAOS_SEED`, `FBB_CHAOS_RATE`, `FBB_CHAOS_TARGETS`）が組み込まれており、無効時は条件分岐1回のみの極小オーバーヘッドに抑えつつ、有効時は `xorshift128+`（SplitMix64 初期化）PRNG による決定論的シード再現性をもって I2C, SPI, UIO, CDMA, SocketCAN, AXI Stall（`axi_stall` レイテンシ遅延）へリアルタイムに障害（NACK、ビット反転、タイムアウト、パケット欠落、DecErr、遅延ジッター）を注入します。
+* **`vfpga/generator_shim.py` & `templates/libfpgashim.c.template`**: Aコアアプリケーション（ファームウェア）のシステムコール（`open`, `mmap`, `mmap64`, `ioctl` 等、`/dev/gpiochip*` v1/v2 `ioctl`・`I2C_SLAVE`・半二重 SPI `read`/`write`・`u-dma-buf` キャッシュ同期検証・仮想 `evdev` タッチ入力・最小 `ALSA` PCM 再生（`frac_rem`, `alsa_drain_fifo`, `alsa_write_fifo_frames`）含む）をインターセプトし、仮想的なデバイスファイルへのアクセスを共有メモリや UNIX ソケットへ安全にルーティングする C Shim（`libfpgashim.c`）の生成を行います。C言語としての複雑なロジック記述は、`templates/libfpgashim.c.template` として外出しされているため、**C言語のシンタックスハイライト、コード補完、フォーマッタが有効な状態で安全に Shim の開発や拡張が行える**設計になっています。さらに、本テンプレートには **決定論的カオス・障害注入エンジン**（`FBB_CHAOS_MODE`, `FBB_CHAOS_SEED`, `FBB_CHAOS_RATE`, `FBB_CHAOS_TARGETS`）が組み込まれており、無効時は条件分岐1回のみの極小オーバーヘッドに抑えつつ、有効時は `xorshift128+`（SplitMix64 初期化）PRNG による決定論的シード再現性をもって I2C, SPI, UIO, CDMA, SocketCAN, AXI Stall（`axi_stall` レイテンシ遅延）へリアルタイムに障害（NACK、ビット反転、タイムアウト、パケット欠落、DecErr、遅延ジッター）を注入します。
 
 ### データフロー図
 ```mermaid
@@ -134,6 +135,11 @@ python3 -m unittest scripts/tests/test_plant_bridge.py
 # Ollama /api/chat ヘルパー・GDB 拡張生成のユニットテスト
 python3 -m unittest scripts/tests/test_fbb_ollama.py
 python3 -m unittest scripts/tests/test_gdb_generator.py
+
+# 仮想 ALSA / evdev / u-dma-buf のユニットテスト
+python3 -m unittest scripts/tests/test_alsa.py
+python3 -m unittest scripts/tests/test_evdev.py
+python3 -m unittest scripts/tests/test_udmabuf.py
 ```
 
 ## 4. uart_bridge.py (The Bridge)

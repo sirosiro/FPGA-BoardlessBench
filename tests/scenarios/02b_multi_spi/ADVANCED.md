@@ -40,7 +40,7 @@ graph TD
 
 ## 2. デバイスツリー (`config.dts`) & UIO レジスタマップ (`config.gtr`)
 
-`config.dts` では SPI バスに加えてインタラクティブモード用の UART と UIO レジスタバンクが定義されており、`VFPGA_INTERACTIVE` 有効時（[main.cpp](main.cpp#L148-L228)）に ADC の読み取り結果を通知・可視化します。
+`config.dts` では SPI バスに加えてインタラクティブモード用の UART と UIO レジスタバンクが定義されており、`VFPGA_INTERACTIVE` 有効時（[main.cpp](main.cpp#L164-L243)）に ADC の読み取り結果を通知・可視化します。
 
 | ノード名 (`config.dts`) | デバイスパス | ベースアドレス | 用途 |
 | :--- | :--- | :--- | :--- |

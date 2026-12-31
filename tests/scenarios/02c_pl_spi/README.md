@@ -49,7 +49,7 @@ graph TD
     subgraph Peripherals["F-BB Peripheral & Dashboard"]
         Bridge <-->|UNIX Domain Socket: /tmp/fbb_spi_b1_c0| ADC["Virtual SPI ADC (fbb_spi_adc)"]
         GPIO -.->|"DATA @ 0x00 / TRI @ 0x04"| DashGPIO["Dashboard gpioPanel"]
-        UART -.->|/dev/ttyUL0| DashUART["Dashboard uartTerminal"]
+        UART -.->|/dev/ttyUL0| DashUART["Dashboard UART: serial (uartTerminal_serial)"]
     end
 ```
 

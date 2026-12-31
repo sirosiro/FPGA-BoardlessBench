@@ -5,7 +5,7 @@
 
 Webダッシュボードを開くと、実際に画面上でLEDの数字がカウントアップしたり、OLEDにグラフィックが描画される様子がリアルタイムに確認できます。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) HT16K33 7-Segment & OLED I2C Dashboard](assets/dashboard.gif)
 
 ---
 

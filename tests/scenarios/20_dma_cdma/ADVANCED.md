@@ -1,31 +1,30 @@
 # Scenario 20: Zynq AXI CDMA - 詳細設計 & アーキテクチャ解説
 
-本ドキュメントは、Xilinx AXI CDMA IP (`xlnx,axi-cdma-1.00.a`) のエミュレーション、アライメント検査 (`DMADecErr`)、バッファアンダーラン/オーバーラン検出、および実機ポーティングに関する詳細仕様書です。
+本ドキュメントは、Xilinx AXI CDMA IP (`xlnx,axi-cdma-1.00.a`) の PG034 Simple-Mode 機能エミュレーション、各種エラー検知（`DMADecErr` / `DMAIntErr`）、割り込み・W1C クリア、および実機ポーティングに関する詳細仕様書です。
 
 ---
 
 ## 1. AXI CDMA 転送パイプラインアーキテクチャ
 
-Test 1〜4 の [main.c](main.c#L50-L89)（`execute_cdma_transfer()`）では、`libfpgashim.so`（C-Shim）が `/dev/mem` への `open()` / `mmap()` を POSIX 共有メモリ（SHM）へリダイレクトし、アライメント検証・`memcpy`・`CDMASR` 更新・`CDMA_BTT_OFFSET`（`0x28`）書込みを同期検証しています。さらに Test 5 の [test_hw_cdma_auto_transfer_and_irq()](main.c#L238-L293) では、FW 側の `memcpy` を行わずに `/dev/uio0` 上の `CDMACR`（`IOC_IrqEn`）・`SA`・`DA`・`BTT` を設定することで、Verilator シミュレータ（`sim_main.cpp`）側の Simple-mode ハードウェア DMA 自動転送と完了 IRQ 通知・`CDMASR` bit 12 W1C クリアを結合検証しています。
+[main.c](main.c) の全 6 テスト（`Test 1〜6`）は、FW 側の `memcpy()` や `CDMASR` ステータス直書きを一切行わず、`cdma_soft_reset()` および `cdma_kick_and_poll()`（[main.c](main.c#L50-L88)）を介して `CDMACR` / `SA` / `DA` / `BTT` レジスタのみを操作します。`BTT` (`0x28`) への書き込みをトリガーとして、Verilator シミュレータ（`sim_main.cpp`）側の `process_simple_cdma()` 機能モデルが転送・境界検査・エラービット更新・割り込み通知（`eventfd`）を一貫して処理します。
 
 ```mermaid
 flowchart TD
     FW["Firmware Application (main.c)"]
 
     FW -->|"1. open('/dev/mem') / mmap()"| SHIM["libfpgashim.so (C-Shim)\n物理アドレスを POSIX SHM へマップ"]
-    FW -->|"2. execute_cdma_transfer()\nCDMASR / SA / DA 設定"| CHK{"3. 32-bit アライメント検査\n(sa % 4 == 0 && da % 4 == 0)"}
+    FW -->|"2. cdma_soft_reset()\nCDMACR.Reset (bit 2) → Idle 待ち"| SIM["sim_main.cpp\nprocess_simple_cdma()"]
+    FW -->|"3. CDMACR / SA / DA / BTT(0x28) 書込み"| SIM
 
-    CHK -->|"Unaligned"| FAIL["CDMASR = CDMASR_DMADEC_ERR (Bit 6)\nBTT 書込みせず早期リターン"]
-    CHK -->|"Aligned"| SIZE{"4. flush_dcache_range()\nbtt > alloc_size 判定"}
+    SIM --> ALIGN{"4. 32-bit アライメント検査\n(sa % 4 == 0 && da % 4 == 0)"}
+    ALIGN -->|"Unaligned"| E_INT["CDMASR.DMAIntErr (bit 4) = 1\n(Err_IrqEn 時 Err_Irq bit 14)"]
+    ALIGN -->|"Aligned"| MAP{"5. SA/DA マップ範囲検査"}
+    MAP -->|"Unmapped (例: 0xDEADC000)"| E_DEC["CDMASR.DMADecErr (bit 6) = 1\n(Err_IrqEn 時 Err_Irq bit 14)"]
+    MAP -->|"Valid"| COPY["memmove(dst, src, btt)\nCDMASR.Idle (bit 1) = 1\n(IOC_IrqEn 時 IOC_Irq bit 12 + UIO IRQ)"]
 
-    SIZE -->|"btt <= alloc_size"| COPY_OK["memcpy(dst_buf, src_buf, btt)\nCDMASR = CDMASR_IDLE"]
-    SIZE -->|"btt > alloc_size"| COPY_OVR["memcpy(dst_buf, src_buf, alloc_size)\nCDMASR = CDMASR_IDLE | CDMASR_OVERRUN_ERR"]
-
-    COPY_OK --> BTT["5. invalidate_dcache_range()\nCDMA_BTT_OFFSET (0x28) へ btt 書込み"]
-    COPY_OVR --> BTT
-
-    FAIL --> SHM["POSIX Shared Memory (SHM)\n- SRC (0x40000000) / DST (0x40003000)\n- CDMA Regs (0x40002000) / GPIO (0x40001000)"]
-    BTT --> SHM
+    E_INT --> SHM["POSIX Shared Memory (SHM)"]
+    E_DEC --> SHM
+    COPY --> SHM
     SHM --> DASH["Web Dashboard (Registers / Tracer / UART / GPIO)"]
 ```
 
@@ -35,27 +34,27 @@ flowchart TD
 
 ```text
 ベースアドレス : 0x40002000 (サイズ: 4KB)
-デバイスノード : /dev/uio0 (main.c では /dev/mem 経由で mmap)
+デバイスノード : /dev/uio0 (main.c では MMIO を /dev/mem、IRQ 待機を /dev/uio0 で利用)
 ```
 
-| オフセット | レジスタ名 | 属性 | 機能説明 |
+| オフセット | レジスタ名 | 主なビット・属性 | 機能説明 |
 | :--- | :--- | :--- | :--- |
-| `0x00` | `CDMACR` | R/W | CDMA 制御レジスタ (`bit 2`: リセット) |
-| `0x04` | `CDMASR` | R/W | CDMA ステータスレジスタ (`bit 1`: Idle, `bit 5`: OVERRUN_ERR, `bit 6`: DMADecErr) ※ |
+| `0x00` | `CDMACR` | `bit 2`: Reset（自己クリア）<br>`bit 12`: `IOC_IrqEn`<br>`bit 14`: `Err_IrqEn` | CDMA 制御レジスタ |
+| `0x04` | `CDMASR` | `bit 1`: `Idle` (RO)<br>`bit 4`: `DMAIntErr` (RO)<br>`bit 5`: `DMASlvErr` (RO)<br>`bit 6`: `DMADecErr` (RO)<br>`bit 12`: `IOC_Irq` (W1C)<br>`bit 14`: `Err_Irq` (W1C) | CDMA ステータスレジスタ（PG034 準拠） |
 | `0x18` | `SA` | R/W | 転送元ソース物理アドレス (Source Address: 32-bit) |
 | `0x20` | `DA` | R/W | 転送先デスティネーション物理アドレス (Destination Address: 32-bit) |
-| `0x28` | `BTT` | R/W | 転送バイト数 (Bytes to Transfer) |
-
-> ※ 実機 AXI CDMA 仕様では `CDMASR` のステータスビットは読み取り専用（または W1C）ですが、F-BB の [config.gtr](config.gtr#L9) では Test 1〜4 の FW 側エミュレーションのために読み取り専用属性を省略しているため（生成される GDB 拡張 `fbb_gdb.py` でも `RW` として定義）、[main.c](main.c#L52) から直接ステータス値を書き込んで更新しています（Test 5 ではシミュレータ側が `CDMASR` bit 12 をセットし、FW 側から W1C でクリアします）。
+| `0x28` | `BTT` | R/W | 転送バイト数 (Bytes To Transfer、書き込みで転送開始) |
 
 ---
 
-## 3. エラー検出ロジック
+## 3. 検証テスト一覧（Test 1〜6）とエラー検出ロジック
 
-1. **DMADecErr (非アライメントエラー: Bit 6)**:
-   [main.c](main.c#L57-L60) にて `SA` または `DA` が 4 バイト境界（`sa % 4 != 0 || da % 4 != 0`）にない場合、転送を中止して `CDMASR` に `CDMASR_DMADEC_ERR`（Bit 6: `0x40`）をセットし、`CDMA_BTT_OFFSET` を書き込まずにリターンします（`test_alignment_error()` で検証）。
-2. **バッファオーバーラン (OVERRUN_ERR: Bit 5)**:
-   [main.c](main.c#L70-L73) にて `btt > alloc_size` の転送が要求された場合、`alloc_size` バイトのみコピーして超過分を切り捨て、`CDMASR` に `CDMASR_IDLE | CDMASR_OVERRUN_ERR`（`0x22`）をセットします。`test_overrun_truncation()`（[main.c](main.c#L207-L234)）では `alloc_size = 1024`（1KB）に対して `btt = 2048` を指定してこの動作を検証しています。
+1. **Test 1 — 通常ハードウェア自動転送 (`test_normal_transfer`)**: `SRC_MEM_ADDR` (`0x40000000`) → `DST_MEM_ADDR` (`0x40003000`) へ `1024 B` を転送し、データ一致・`Idle=1`・エラービット 0 を確認。
+2. **Test 2 — デコードエラー (`test_decode_error`)**: 未マップアドレス `SA = 0xDEADC000` を指定し、`CDMASR.DMADecErr`（**Bit 6: `0x40`**）セットと `DST[0]` 非破壊を確認。
+3. **Test 3 — 部分転送 (`test_partial_transfer`)**: `1024 B` バッファへ `256 B` のみ転送し、先頭 `256 B` 更新と残り領域の既存データ保持を確認。
+4. **Test 4 — 非アライメントエラー (`test_alignment_error`)**: `SA + 3` および `DA + 2` を指定し、`CDMASR.DMAIntErr`（**Bit 4: `0x10`**）セットと `DST[0]` 非破壊を確認。
+5. **Test 5 — 完了割り込み＆ W1C (`test_hw_cdma_auto_transfer_and_irq`)**: `CDMACR.IOC_IrqEn`（Bit 12）を有効化して `512 B` 転送を実行。`/dev/uio0` の `poll()` / `read()` で完了 IRQ を捕捉し、`CDMASR.IOC_Irq`（Bit 12）への `1` 書き込み（W1C）でクリアされることを確認。
+6. **Test 6 — エラー割り込み＆ W1C (`test_error_irq_and_w1c`)**: `CDMACR.Err_IrqEn`（Bit 14）を有効化して未マップアドレス `SA = 0xDEADC000` を実行。`/dev/uio0` のエラー IRQ、`DMADecErr`（Bit 6）＋ `Err_Irq`（Bit 14）セット、および `Err_Irq` W1C クリアを確認。
 
 ---
 
@@ -112,10 +111,10 @@ F-BB（x86）上ではメモリバリアを書き忘れても偶然テストが�
    regs[BTT / 4] = len;
    ```
 
-2. **転送完了待ち後のメモリバリアとキャッシュ無効化（実機ハードウェア移植時の作法例）**:
-   実機ハードウェア上で DMA がデータをメモリに書き込んだ後、CPU がそのデータを読み出す際にもバリアとキャッシュ無効化が必要です。（※本シナリオの現在の [main.c](main.c#L66-L84) では C コード内で同期 `memcpy` と `CDMASR` 更新を行うため以下のポーリングループは存在せず、キャッシュ保守として `flush_dcache_range()` / `invalidate_dcache_range()` を使用しています。）
+2. **転送完了待ち後のメモリバリアとキャッシュ無効化**:
+   実機ハードウェア上で DMA がデータをメモリに書き込んだ後、CPU がそのデータを読み出す際にもバリアとキャッシュ無効化が必要です。
    ```c
-   // 1. 実機ハードウェアでの CDMA 完了ステータス待ち例
+   // 1. CDMA 完了ステータス待ち (CDMASR.Idle または /dev/uio0 割り込み待機)
    while (!(regs[CDMASR / 4] & 0x02));
 
    // 2. メモリ読み出し前のバリア (DMAの書き込みをCPUから正しく観測する)

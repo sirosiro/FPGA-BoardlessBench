@@ -95,7 +95,7 @@ cd tests/scenarios/22_ros2_control_minimal
 実行後、ターミナル上に全 6 項目の `[ PASS ]` と `>>> ALL 6 CRITERIA PASSED! Scenario 22 Verification SUCCESS. <<<` が出力されます。
 
 ### ② 全体回帰テストでの一括実行
-F-BB の全 38 シナリオの一括回帰テストに含まれており、以下のコマンドでまとめて検証可能です：
+F-BB の全 42 シナリオの一括回帰テストに含まれており、以下のコマンドでまとめて検証可能です：
 
 ```bash
 fbb test

@@ -3,7 +3,7 @@
 ## 概要
 シナリオ `06c_hub75_matrix_daisy_chain` は、`generic_hub75_matrix64x64` プラグインアーキテクチャを使用した**複数パネルのデイジーチェーン接続（128x64 高解像度構成）**のエミュレーション環境を提供します。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) HUB75 128x64 Daisy-Chain LED Matrix Dashboard](assets/dashboard.gif)
 
 2枚の HUB75 64x64 パネルが高速シフトレジスタ経由で水平方向にデイジーチェーン接続され、単一の SoC/FPGA コントローラによって駆動される 128x64 解像度の大型 LED ウォールを構成します。
 

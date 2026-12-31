@@ -4,7 +4,7 @@
 
 Webダッシュボードを開くと、まるで本物の有機ELパネルが光っているかのように、幾何学模様やアニメーションがリアルタイムに描画されます。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) OLED I2C Dashboard](assets/dashboard.gif)
 
 ---
 

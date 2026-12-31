@@ -58,32 +58,33 @@ DTS の論理構造を抽象化したデータモデル。
 `GeneratorOrchestrator` が `BoardModel` を各 `BaseGenerator` 実装へと配布し、一貫性のあるファイルセットを出力する。
 - **SystemConfigGenerator**: F-BBシステム構成ヘッダー (`vfpga_system_config.h`) を生成
 - **DeviceConfigGenerator**: シナリオ固有のデバイス定義ヘッダー (`vfpga_device_config.h`) を生成。`FBB_DEV_PATH_<NAME>` に加え、互換マクロ `FBB_DEV_PATH_<NAME>_0` を自動出力して既存ファームウェアとの後方互換性を保証する。
-- **ShimGenerator**: Shimライブラリ (`libfpgashim.c`) を生成。通常の UIO/GPIO/UART/I2C/SPI のラップ（C/C++・Rust・Python から言語非依存で `/dev/uio*` を透過マップする `mmap` / `mmap64` / `munmap` フック、`eventfd` 直接返却による `poll`/`select`/`epoll`・`O_NONBLOCK` 対応、`/sys/class/uio/*` sysfs リダイレクト、`/dev/gpiochip*` v1/v2 同期 `ioctl`、および `I2C_SLAVE`・半二重 SPI の `read`/`write` 透過中継を含む）、非対称マルチコア（AMP）開発用の **VirtIO/RPMsg 仮想デバイススタック**、および `xorshift128+` / SplitMix64 による**決定論的カオス障害注入エンジン**（I2C, SPI, UIO, CAN, CDMA, AXI Stall (`axi_stall`) への確率的障害・遅延注入と無効時ゼロオーバーヘッド動作）を自動生成する。
+- **ShimGenerator**: Shimライブラリ (`libfpgashim.c`) を生成。通常の UIO/GPIO/UART/I2C/SPI のラップ（C/C++・Rust・Python から言語非依存で `/dev/uio*` を透過マップする `mmap` / `mmap64` / `munmap` フック、`eventfd` 直接返却による `poll`/`select`/`epoll`・`O_NONBLOCK` 対応、`/sys/class/uio/*` sysfs リダイレクト、`/dev/gpiochip*` v1/v2 同期 `ioctl`、および `I2C_SLAVE`・半二重 SPI の `read`/`write` 透過中継を含む）、**`u-dma-buf` エミュレーション**（`/dev/udmabuf*`, `/sys/class/u-dma-buf/*/sync_for_*`, キャッシュ同期違反検知）、**仮想 `evdev` タッチ入力**（`/dev/input/event*`, `/tmp/fbb_evdev_*`）、**最小 `ALSA` PCM 再生**（`/dev/snd/pcmC*D*p`, ドリフト低減アキュムレータ `frac_rem`, `alsa_drain_fifo`, `alsa_write_fifo_frames`, `.stats` 出力）、非対称マルチコア（AMP）開発用の **VirtIO/RPMsg 仮想デバイススタック**、および `xorshift128+` / SplitMix64 による**決定論的カオス障害注入エンジン**（I2C, SPI, UIO, CAN, CDMA, AXI Stall (`axi_stall`) への確率的障害・遅延注入と無効時ゼロオーバーヘッド動作）を自動生成する。
 - **RTLGenerator**: Verilog トップモジュール (`vfpga_top.v`) を生成
-- **SimulatorGenerator**: Verilator 用 C++ ラッパー (`sim_main.cpp`) を生成。共有メモリとRTLレジスタ間の同期（`: WO` 属性レジスタへの書込み検知・RTL 反映直後の自動ストローブクリアを含む）および DMA デバイスノード向け Simple モード自動 `memmove` 転送（`BTT` 書込みトリガー＋境界検証＋UIO 完了 IRQ 通知）を行うとともに、仮想IPI（`TRIG`）レジスタへの書き込み検知時にAコアへシグナル（`SIGUSR2`）を自動中継。また `has_mcore_irq_out<T>` SFINAE トレイトを介して RTL 側の `mcore_irq_out` 立ち上がりエッジを検知し、起動中の M コアプロセス（`remoteproc0/pid`）へ実機透過のハードウェア割り込みシグナル（`SIGUSR1`）をリレーする。さらに 118 ピン標準インターフェース（`l_pins_i` [117:0]）向けに C++17 SFINAE トレイト `has_l_pins_i<T>` を介した型安全な 4 ワード一括代入を生成し、AXI Master ポート（`m_axi_*`）を検知した場合、`AxiStallEngine` と C++17 SFINAE トレイト（`sim_traits.h`）を連携させ、サイクル精度でのバス競合・ランダムストール注入（Chaos Engine）をゼロオーバーヘッド・バイパス付きで自動生成する。加えて、Plant-in-the-Loop 標準ポート（`plant_pwm_o`, `plant_out_bus`, `plant_in_bus`）を SFINAE トレイトで検知した場合、汎用 UNIX ドメインソケット（`/tmp/fbb_plant_io.sock`）経由の同期を行う `FbbPlantBridge`（ADR #018）および、ステップ直後の即時 RTL→SHM フラッシュ・`FBB_PLANT_START_GATE`（`auto|write|off`）・汎用 `: WO` コミットストローブ同期（`fbb,plant-sync-reg` / `FBB_PLANT_SYNC_MODE=commit`、ADR #019）を自動生成する。
+- **SimulatorGenerator**: Verilator 用 C++ ラッパー (`sim_main.cpp`) を生成。共有メモリとRTLレジスタ間の同期（`: WO` 属性レジスタへの書込み検知・RTL 反映直後の自動ストローブクリアを含む）および DMA デバイスノード向け Simple モード自動 `memmove` 転送（`BTT` 書込みトリガー＋境界検証＋UIO 完了 IRQ 通知、および AXI4-Stream トレイト `has_s_axis_*` / `has_m_axis_*` による PG021 Simple-Mode RTL ブリッジ対応）を行うとともに、仮想IPI（`TRIG`）レジスタへの書き込み検知時にAコアへシグナル（`SIGUSR2`）を自動中継。また `has_mcore_irq_out<T>` SFINAE トレイトを介して RTL 側の `mcore_irq_out` 立ち上がりエッジを検知し、起動中の M コアプロセス（`remoteproc0/pid`）へ実機透過のハードウェア割り込みシグナル（`SIGUSR1`）をリレーする。さらに 118 ピン標準インターフェース（`l_pins_i` [117:0]）向けに C++17 SFINAE トレイト `has_l_pins_i<T>` を介した型安全な 4 ワード一括代入を生成し、AXI Master ポート（`m_axi_*`）を検知した場合、`AxiStallEngine` と C++17 SFINAE トレイト（`sim_traits.h`）を連携させ、サイクル精度でのバス競合・ランダムストール注入（Chaos Engine）をゼロオーバーヘッド・バイパス付きで自動生成する。加えて、Plant-in-the-Loop 標準ポート（`plant_pwm_o`, `plant_out_bus`, `plant_in_bus`）を SFINAE トレイトで検知した場合、汎用 UNIX ドメインソケット（`/tmp/fbb_plant_io.sock`）経由の同期を行う `FbbPlantBridge`（ADR #018）および、ステップ直後の即時 RTL→SHM フラッシュ・`FBB_PLANT_START_GATE`（`auto|write|off`）・汎用 `: WO` コミットストローブ同期（`fbb,plant-sync-reg` / `FBB_PLANT_SYNC_MODE=commit`、ADR #019）を自動生成する。
 - **ManifestGenerator**: Webダッシュボード用メタデータ (`board_manifest.json`) を生成
 - **RustPACGenerator**: Embedded Rust 検証シナリオ向けに、DTS/GTR 定義と同期した安全なアクセスライブラリ（`fbb_pac.rs`）を生成（`scripts/vfpga/generator_rtl.py` 内）
 - **GdbExtensionGenerator**: GDB / LLDB 用 Python デバッガ拡張スクリプト (`fbb_gdb.py` および `.gdbinit`) を生成。DTS 由来のレジスタ名、オフセット、アクセス属性、仮想デバイス情報、`FBB_SHM_BASE_ADDR` 基準のマルチデバイス SHM オフセット計算を埋め込み、デバッグコンソールから直感的なレジスタ監視・書き込み・ライブ `fd_contexts` 検査（`fbb-regs`, `fbb-write`, `fbb-fds`, `fbb-info`）を可能にする。
-
-### 3.5 支援・検証・ローカル AI 連携スクリプト群
-- **`scripts/v2gtr.py`**: HDL 静的解析・GTR 抽出パイプラインの CLI エントリポイント（`fbb import` と連携）。
-- **`scripts/fbb_ollama.py`**: Ollama 純正 `/api/chat`（既定 `think: false`）を用いた Context Offloading 用 CLI（コミットメッセージ生成・ログ要約・ファイル翻訳）。
-- **`scripts/ollama_chat_mcp.mjs`**: Antigravity IDE 連携向けのゼロ依存 stdio MCP サーバー（純正 `/api/chat` 統一）。
-- **`scripts/verify_plugin_isolation.sh`**: F-BB コア 20 パスに対するプラグイン固有具象名の混入検査リンター。
-- **`scripts/fbb_completion.bash`**: `bin/fbb` の全サブコマンドおよび主要オプション向けの Bash 補完定義。
-- **`scripts/uart_bridge.py`**: 仮想 PTY とローカル TCP ソケットを中継するスタンドアロンブリッジ（通常運用は `vlogic_controller.py` へ統合済み）。
-- **`scripts/tests/`**: `test_dts_parser.py`, `test_v2gtr.py`, `test_axi_chaos.py`, `test_plant_bridge.py`, `test_fbb_ollama.py`, `test_gdb_generator.py` による単体テストスイート。
 
 ### 3.4 HDL 静的解析・仕様抽出層 (`v2gtr` / `fbb import`)
 外部の既存 Verilog HDL ソースコードや IP コアから、F-BB 標準の `config.dts` および `config.gtr` を自動生成するリバースエンジニアリングパイプライン。
 - **VerilogImporter (`scripts/vfpga/importer_verilog.py`)**: Verilog ソースを静的構文解析し、`case (addr)` や `if (addr == ...)` によるアドレスデコード、`assign r_data = ... ? ... : ...` による三項演算子読出しマルチプレクサ、パラメータ定数、およびインラインコメント注記からレジスタ名・オフセット・アクセス属性（RW/RO/WO）を抽出して `Device` / `Register` 抽象モデルを構築する。
 - **GtrEmitter (`scripts/vfpga/emitter_gtr.py`)**: 抽出されたモデルから Linux upstream カーネル完全準拠の純粋な `config.dts` と、ノード参照結合（`&node { registers = ...; };`）形式の仮想ハードウェア定義 `config.gtr` を対として出力する。
 
+### 3.5 支援・検証・ローカル AI 連携スクリプト群
+- **`scripts/v2gtr.py`**: HDL 静的解析・GTR 抽出パイプラインの CLI エントリポイント（`fbb import` と連携）。
+- **`scripts/fbb_ollama.py`**: Ollama 純正 `/api/chat`（既定 `think: false`）を用いた Context Offloading 用 CLI（コミットメッセージ生成・ログ要約・ファイル翻訳）。
+- **`scripts/ollama_chat_mcp.mjs`**: Antigravity IDE 連携向けのゼロ依存 stdio MCP サーバー（純正 `/api/chat` 統一）。
+- **`scripts/verify_plugin_isolation.sh`**: F-BB コア 19 パスに対するプラグイン固有具象名の混入検査リンター。
+- **`scripts/fbb_completion.bash`**: `bin/fbb` の全サブコマンドおよび主要オプション向けの Bash 補完定義。
+- **`scripts/uart_bridge.py`**: 仮想 PTY とローカル TCP ソケットを中継するスタンドアロンブリッジ（通常運用は `vlogic_controller.py` へ統合済み）。
+- **`scripts/tests/`**: `test_dts_parser.py`, `test_v2gtr.py`, `test_axi_chaos.py`, `test_plant_bridge.py`, `test_fbb_ollama.py`, `test_gdb_generator.py`, `test_alsa.py`, `test_evdev.py`, `test_udmabuf.py` の全 9 ファイルによる単体テストスイート。
+
 ## 4. クラス構造概略 (Class Diagram)
 
 ```mermaid
 classDiagram
     class DTSParser {
+        +validate_syntax_precheck(content, file_path)
         +preprocess_includes(content, base_dir) String
         +find_matching_braces(text, start_pos) Tuple
         +parse(dts_path) BoardModel
@@ -91,6 +92,11 @@ classDiagram
     class BoardModel {
         +devices List~Device~
         +get_uio_device() Device
+        +get_uio_devices() List~Device~
+        +get_udmabuf_devices() List~Device~
+        +get_evdev_devices() List~Device~
+        +get_alsa_devices() List~Device~
+        +get_uart_devices() List~Device~
     }
     class Device {
         +name String

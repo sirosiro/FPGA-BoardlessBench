@@ -39,6 +39,7 @@ flowchart TD
 | **2-2** | [02e_ht16k33_7seg_i2c](../../tests/scenarios/02e_ht16k33_7seg_i2c/README.md)<br>[02d_oled_i2c](../../tests/scenarios/02d_oled_i2c/README.md) | ディスプレイ制御 | I2Cを使って実際に7セグメントLEDやOLED画面に文字・数値を出す（Webダッシュボードで視覚的に確認できて達成感が大きい）。 |
 | **2-3** | [02b_multi_spi](../../tests/scenarios/02b_multi_spi/README.md)<br>[02c_pl_spi](../../tests/scenarios/02c_pl_spi/README.md) | SPI通信の基本・PLカスタムSPI | I2Cより高速なSPI通信、およびFPGA内部（PL側）ロジック主導のSPIブリッジ構成を学ぶ。 |
 | **2-4** | [03_uart_console](../../tests/scenarios/03_uart_console/README.md)<br>[08_multi_uart](../../tests/scenarios/08_multi_uart/README.md) | シリアルコンソール (UART) | デバッグログの出力やコマンド受信、さらに複数ポート（3000/3001）の同時ルーティングを理解する。 |
+| **2-5** | [24_hdmi_evdev_touch](../../tests/scenarios/24_hdmi_evdev_touch/README.md)<br>[25_alsa_audio_pcm](../../tests/scenarios/25_alsa_audio_pcm/README.md) | 仮想入力 (`evdev`)・音声再生 (`ALSA`) | Linux 標準の `/dev/input/event*` タッチ入力および `/dev/snd/pcmC0D0p`（`48 kHz / S16_LE / 2ch` → ブラウザ `AudioWorklet`）の最小境界を体験する。 |
 | *(選択)* | [06b_hub75_matrix_64x64](../../tests/scenarios/06b_hub75_matrix_64x64/README.md)<br>[06c_hub75_matrix_daisy_chain](../../tests/scenarios/06c_hub75_matrix_daisy_chain/README.md) | LEDマトリクス表示 | ハードウェアの高速リフレッシュおよびデイジーチェーン（128x64）描画の応用体験。 |
 
 ---
@@ -49,7 +50,7 @@ flowchart TD
 | 順番 | シナリオ名 | 学ぶこと | なぜこの順番か |
 | :--- | :--- | :--- | :--- |
 | **3-1** | [01c_protocol_assertion](../../tests/scenarios/01c_protocol_assertion/README.md) | ハードウェアの自動検証 | 回路がプロトコル違反（おかしな動き）をしていないかを自動で検知するテスト手法。 |
-| **3-2** | [20_dma_cdma](../../tests/scenarios/20_dma_cdma/README.md) | DMA転送 (AXI CDMA) | CPUが1個ずつコピーするのではなく、専用ハードウェア（DMA）にメモリ間転送をオフロード（委譲）する高速化技術を学ぶ。 |
+| **3-2** | [20_dma_cdma](../../tests/scenarios/20_dma_cdma/README.md)<br>[20c_axi_dma_stream](../../tests/scenarios/20c_axi_dma_stream/README.md)<br>[20d_udmabuf_dma_stream](../../tests/scenarios/20d_udmabuf_dma_stream/README.md) | DMA転送 (AXI CDMA / AXI DMA / `u-dma-buf`) | CPUが1個ずつコピーするのではなく、専用ハードウェア（DMA）にメモリ間・ストリーム転送をオフロードする高速化技術、および `u-dma-buf` キャッシュ同期検証を学ぶ。 |
 | **3-3** | [21_can_socketcan_ecu](../../tests/scenarios/21_can_socketcan_ecu/README.md) | 車載CAN通信 & OBD-II | 自動車や産業機械の標準ネットワーク（CAN）と、LinuxのSocketCANスタックを体験する。 |
 | **3-4** | [01d_chaos_fault_injection](../../tests/scenarios/01d_chaos_fault_injection/README.md)<br>[01e_axi_contention_audio](../../tests/scenarios/01e_axi_contention_audio/README.md) | 決定論的カオス・AXIバス競合 | 通信エラーやビット反転、およびAXIバス遅延・メモリストールに対する耐障害性とデッドライン設計を検証する。 |
 | **3-5** | [19_acore_sd](../../tests/scenarios/19_acore_sd/README.md) | 仮想SDカード (ブロックデバイス) | Linux Aコアにおける `mount`/`umount` フックと仮想SDカードファイルの透過的アクセス・プレビューを体験する。 |

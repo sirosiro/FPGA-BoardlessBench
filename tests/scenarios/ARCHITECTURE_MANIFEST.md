@@ -30,8 +30,8 @@
 - **原則 2: Linux標準DTSの完全維持と仮想レジスタ契約GTRの分離 (Pure DTS & GTR Contract Separation)**
   - Linux標準準拠のベースハードウェア定義は `config.dts` に、独自FPGAの仮想レジスタ仕様は `/include/ "config.dts"` を含む `config.gtr` に分離記述し、そこからShimやスケルトンコードを一貫して自動生成する。なお、標準Linuxペリフェラル（I2C/UART/SD/標準GPIO等）のみを使用し独自レジスタを持たないシナリオでは、`config.gtr` を配置せず `config.dts` 単体で動作させる（テンプレートである `07_minimum_template` を除く）。
 - **原則 3: シナリオの自律性と可搬性 (Scenario Autonomy & Portability)**
-  - 各シナリオフォルダは、単体で「ビルド (`Makefile`)」「実行 (`run.sh`)」「解説 (`README.md`)」を完結させる。
-  - `Makefile` 内では `CC ?= gcc` のように標準的な環境変数を尊重し、実機環境（PetaLinuxのSDKなど）でそのままクロスコンパイルできるように設計する。
+  - 各シナリオフォルダは、単体で「ビルド (`CMakeLists.txt`)」「実行 (`run.sh`)」「解説 (`README.md`)」を完結させる。
+  - `CMakeLists.txt` 内では標準的な環境変数・コンパイラ指定を尊重し、実機環境（PetaLinux の SDK 等）へも移行しやすい構成とする。
 - **原則 4: 学習者視点の徹底と内部ロジックの隠蔽 (Learner-Centric Purity)**
   - シナリオ配下には、学習の対象となる本質的なファイル（RTLモック、DTS、FW）のみを配置し、F-BB特有の内部ロジックや一時的な `/tmp` のディレクトリ作成ロジック（`mkdir`）といった「ノイズ」となるファイルを配置してはならない。
 - **原則 5: 実機メモリモデルを意識したバリア規約 (Memory Barrier Awareness)**
@@ -43,6 +43,7 @@
 - **F-BBインフラロジックの配置禁止**: シミュレータのC++ドライバやPythonの自動生成エンジンなど、F-BBの内部インフラをシナリオ配下に配置すること。
 - **エラー隠蔽（False Positive）の禁止**: ビルドやVerilatorシミュレータでエラーが発生した際、それを無視して古いバイナリでテストを継続させること。エラー時は即座に `exit 1` して終了しなければならない。
 - **RTL内部レジスタの直接操作の禁止**: `sim_main.cpp` 内でRTLの内部レジスタ（`top->RST` 等）を直接操作すること。必ず汎用バスアクセス（`addr`, `w_data`, `w_en`）を介して通信すること。
+- **プラグイン完全隔離原則の遵守**: 外部プラグインや個別シナリオの具象名を F-BB コア（`dashboard/server.js`, `start_lab.sh`, `src/controller/vlogic_controller.py`, `scripts/` 等）へ記述せず、プロセス管理は `/tmp/fbb_app.pid` による PGID 隔離、テレメトリ配信は `/tmp/fbb_scenario_telemetry.json` 等の抽象契約に限定する（`./scripts/verify_plugin_isolation.sh` で常時検証）。
 
 ### 3. 各テストシナリオの意図と役割 (Scenarios Intent & Responsibility)
 
@@ -152,8 +153,8 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
   - **意図**: Aコア（Linux環境）アプリケーションにおける仮想SDカード（ブロックデバイス）マウントおよびファイルアクセス検証。
   - **役割**: システムコールフック（`mount`/`umount`）を用いた仮想SDの透過的リダイレクト、およびダッシュボード上でのマウント状態・ファイルツリー探索・Text/HEXプレビュー切り替え機能の検証。
 * **`20_dma_cdma`**
-  - **意図**: Zynq AXI CDMA (`xlnx,axi-cdma-1.00.a`) のエミュレーションとメモリ間高速転送・境界エラー・Simple-mode ハードウェア自動 DMA 転送＋完了 IRQ の検証。
-  - **役割**: ホスト PC メモリ帯域を活用した FW 同期転送、アライメントエラー（`DMADecErr`）、バッファアンダーラン（Stale Data 残留）、オーバーラン（データ切捨て）の検証（Test 1〜4）に加え、Verilator シミュレータ（`sim_main.cpp`）による Simple-mode ハードウェア `BTT` トリガー自動転送＋`IOC_IrqEn` `eventfd` 完了 IRQ 検証（Test 5）、および Web ダッシュボード（`GpioPanel` / `Register Monitor` / `UartConsole`）での対話テストと一括バッチ回帰テストの両立検証。
+  - **意図**: Zynq AXI CDMA (`xlnx,axi-cdma-1.00.a`) の PG034 Simple-Mode 機能エミュレーションと、メモリ間高速転送・境界エラー・割り込み（`IOC_Irq` / `Err_Irq`）の検証。
+  - **役割**: 全 6 テスト（`Test 1〜6`）で `sim_main.cpp` 側の `process_simple_cdma()` ハードウェア機能モデル（`BTT` 書込みトリガー）を使用し、通常転送・未マップアドレスエラー（`DMADecErr` bit 6）・ソフトリセット・非アライメントエラー（`DMAIntErr` bit 4）・完了 IRQ (`IOC_IrqEn`/`IOC_Irq` W1C)・エラー IRQ (`Err_IrqEn`/`Err_Irq` W1C) を検証するとともに、Web ダッシュボード（`GpioPanel` / `Register Monitor` / `UartConsole`）での対話テストと一括バッチ回帰テストを両立する。
 * **`20b_mcore_cdma`**
   - **意図**: AMP 構成において Mコア（RTOS/ベアメタル）から Zynq AXI CDMA IP をオフロード駆動する検証。
   - **役割**: Aコアからの `remoteproc` ライフサイクル管理のもと、Mコアファームウェア（`mcore_cdma.c`）が `0x40002000` の CDMA レジスタを直接 MMIO 制御し、共有 DRAM メモリ間の DMA 転送・境界エラー検証（GPIO 対話およびバッチ回帰）を実行する。
@@ -162,13 +163,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
   - **役割**: PG021 レジスタ制御（`MM2S_*` / `S2MM_*`）の C++ 機能モデルと、Verilator 上の Verilog AXI4-Stream 画像フィルタ・幾何変換回路（RGB・回転・歪み補正・台形補正・シャープネス・モザイク、入力側 `s_axis_tready` 1/4 周期バックプレッシャー付き）を接続し、64×64 画像の全ピクセル一致、完了 IRQ と W1C、エラー検知（`DMADecErr` / `DMAIntErr`）、MCP3208 8ch スライダー連動、および `/tmp/hdmi_output.bmp` を介した HDMI Before/After 並列表示を検証する。
 * **`20d_udmabuf_dma_stream`**
   - **意図**: 実機 Zynq Linux で広く使われる **`ikwzm/u-dma-buf`**（`/dev/udmabuf*` + `/sys/class/u-dma-buf/<name>/*`）API の透過エミュレーションと、DMA 前後の軽量なキャッシュ同期検証を最小構成で評価する。
-  - **役割**: 16 KiB の送受信 `u-dma-buf` 2 領域（`udmabuf0` / `udmabuf1`）と PG021 AXI DMA + AXI4-Stream 32-bit XOR RTL を接続し、`sysfs` による `phys_addr` / `size` 取得、範囲外 `mmap` 拒否、正常キャッシュ同期でのビット完全一致（違反 0 件）、ならびに 5 種類の同期ミス（`missing_sync_for_device` / `wrong_direction` / `range_not_covered` / `sync_range_overflow` / `missing_sync_for_cpu` [連続上書き・`munmap`]）の `/tmp/fbb_protocol_violations.log` 記録および `O_SYNC` コヒーレントモード時の誤検知ゼロを検証する。
-* **`24_hdmi_evdev_touch`**
-  - **意図**: USB タッチ付き HDMI モニターや I2C/SPI タッチパネルが Linux アプリ層で収束する **`evdev`（`/dev/input/event0`）** API の最小エミュレーションを検証する。
-  - **役割**: `access()` / `stat()`、`EVIOCGVERSION` / `EVIOCGID` / `EVIOCGNAME` / `EVIOCGBIT` / `EVIOCGABS`、空キューでの `O_NONBLOCK` `EAGAIN`、`down` → `move` → `up` の `poll()` / `read()` 復号、`dup()` / `close()` ライフサイクル（バッチ 8 項目）、および対話モードでの `HDMI Output (Touch: ON)` → `/dev/input/event0` → `touch_ctrl0` レジスタ・クロスヘア BMP 更新を検証する。
-* **`25_alsa_audio_pcm`**
-  - **意図**: HDMI 音声・I2S DAC・USB オーディオが Linux アプリ層で収束する **`ALSA` PCM 再生（`/dev/snd/pcmC0D0p`）** API の最小エミュレーションを検証する。
-  - **役割**: `<sound/asound.h>` 直接利用による `access()` / `stat()`、`PVERSION` / `INFO`、`HW_PARAMS`（`48 kHz / S16_LE / 2ch` 受理 & 不正レート `EINVAL` 拒否）、`SW_PARAMS` / `PREPARE`、`WRITEI_FRAMES`、`write()` 互換、`DELAY` / `STATUS` と実時間消費による `XRUN (EPIPE)` 発生・復旧、`DRAIN` / `DROP` / `dup()` / `close()`（バッチ 8 項目）、および対話モードでの `HDMI Output (Audio: ON)` + `AudioWorklet` 連続再生を検証する。
+  - **役割**: `u-dma-buf` 3 領域（`udmabuf0` / `udmabuf1`、および DTS `dma-coherent` 属性付き `udmabuf2`）と PG021 AXI DMA + AXI4-Stream 32-bit XOR RTL を接続し、`sysfs` による `phys_addr` / `size` 取得、範囲外 `mmap` 拒否、正常キャッシュ同期でのビット完全一致（違反 0 件）、同期ミス検知（`missing_sync_for_device` / `wrong_direction` / `range_not_covered` / `sync_range_overflow` / `missing_sync_for_cpu`）・誤検知ゼロ確認（`Test 9〜13`: `mmap()` 直後 `close(fd)`、`DMA_BIDIRECTIONAL`、非ゼロオフセット部分同期、3 連続ラウンドトリップ、正常 `munmap()`）・`dma-coherent` 抑止（`Test 14`）の全 15 テスト（`Test 7b` 含む）、および対話モード（`B0〜B7` / UART `1〜8`）を検証する。
 * **`21_can_socketcan_ecu`**
   - **意図**: 車載 ECU ゲートウェイおよび Linux 標準 SocketCAN (`AF_CAN`) API の完全透過エミュレーションと OBD-II / UDS 診断応答の検証。
   - **役割**: C-Shim における `socket(AF_CAN, SOCK_RAW, CAN_RAW)`, `bind()`, `setsockopt(CAN_RAW_FILTER)`, `ioctl(SIOCGIFINDEX)` のインターセプト、仲介デーモン不要のマルチキャスト通信、ロックフリー共有メモリリングバッファ、Web ダッシュボード CAN Bus Analyzer ペイン連携、および対話型 UART コンソールメニューと自動回帰テストの両立検証。
@@ -178,6 +173,12 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
 * **`23_amp_mcore_sfs`**
   - **意図**: 単一ループのベアメタル（`09`）とプリエンプティブ RTOS（`10`/`11`）の中間を埋める、Zynq 実務向けの依存ゼロ C89 協調型スケジューラ（`simple-functions-scheduler`）統合およびハードウェアタイマー割り込み駆動の検証。
   - **役割**: `vfpga_timer@40000000`（純粋な FPGA タイマー IP、`mcore_irq_out` 出力）と `amp_shared_mem@40001000`（OCM/AXI BRAM 相当の AMP 共有メモリ）の 2 ノード分離、リンク時多態 BSP（`sigaction` / `sigprocmask`）による `pthread` 不使用の実機透過タイマー割り込み（`FRCC` 駆動）、SFS 全 5 コンポーネント（SFS / FRCC / FIFO / Matrix 状態機械 / Ring Buffer）の協調動作、および UART 対話コンソール＋ `Register State Tracer` による Time-Travel Debugging 観察の両立検証。
+* **`24_hdmi_evdev_touch`**
+  - **意図**: USB タッチ付き HDMI モニターや I2C/SPI タッチパネルが Linux アプリ層で収束する **`evdev`（`/dev/input/event0`）** API の最小エミュレーションを検証する。
+  - **役割**: `access()` / `stat()`、`EVIOCGVERSION` / `EVIOCGID` / `EVIOCGNAME` / `EVIOCGBIT` / `EVIOCGABS`、空キューでの `O_NONBLOCK` `EAGAIN`、`down` → `move` → `up` の `poll()` / `read()` 復号、`dup()` / `close()` ライフサイクル（バッチ 8 項目）、および対話モードでの `HDMI Output (Touch: ON)` → `/dev/input/event0` → `touch_ctrl0` レジスタ・クロスヘア BMP 更新を検証する。
+* **`25_alsa_audio_pcm`**
+  - **意図**: HDMI 音声・I2S DAC・USB オーディオが Linux アプリ層で収束する **`ALSA` PCM 再生（`/dev/snd/pcmC0D0p`）** API の最小エミュレーションを検証する。
+  - **役割**: `<sound/asound.h>` 直接利用による `access()` / `stat()`、`PVERSION` / `INFO`、`HW_PARAMS`（`48 kHz / S16_LE / 2ch` 受理 & 不正レート `EINVAL` 拒否）、`SW_PARAMS` / `PREPARE`、`WRITEI_FRAMES`、`write()` 互換、`DELAY` / `STATUS` と実時間消費による `XRUN (EPIPE)` 発生・復旧、`DRAIN` / `DROP` / `dup()` / `close()`（バッチ 8 項目）、および対話モードでの `HDMI Output (Audio: ON)` + `AudioWorklet` 連続再生を検証する。
 * **`P01_frdmIMX`**
   - **意図**: 車載画像処理SoC（i.MX95/8MP）を模擬した高度なハードウェア/ソフトウェア協調デバッグ。
   - **役割**: Mesa OpenGL ESを使用した4カメラ歪み補正・バードアイ合成、およびSoCモデル自動検知（compatible/model）、極性反転設計（TRI = ~GDIR）の検証。
@@ -244,7 +245,7 @@ F-BB のテストシナリオは、将来の拡張性と責務分離（SoC/ベ�
   - **Rationale**: FW 内部状態のレジスタを FPGA RTL に混入させず実機準拠の HW/SW 境界を保つとともに、ホスト疑似タイマースレッド（`pthread`）や FW 内の `/tmp/fbb/...` 依存を排除した 100% 実機透過なタイマー割り込み駆動（リンク時多態 BSP：`sigaction` / `sigprocmask`）を実現するため。
 - **2026-12-15: ADR-SCN #003（旧 #016） `P01` / `P02` の内蔵シナリオ維持方針と外部プラグインへのオンボーディング導線位置づけ**
   - **Decision**: 専用コックピットペイン（`ros2*`）や異種 SoC HAL を含む `P01_frdmIMX` および `P02_robot_amr_ros2` について、外部プラグインリポジトリへ切り出さず `tests/scenarios/` 配下のビルトイン実践シナリオとして維持することを明文化した。ただし今後の新規ドメイン特化型アプリ（専用 UI ペイン群や独自外部プラントを伴う大型プロジェクト）は、原則として PPA / 外部 ESM DPPA を用いた独立プラグインリポジトリとして開発・配布する。
-  - **Rationale**: 歴史的には外部 ESM DPPA 確立前の過渡期に F-BB コア側へ組み込まれた経緯があるものの、外部プラグインを一つも導入していない初期ユーザーにとって「要素技術 (`01`〜`23`) → 純粋ショーケース (`S01`) → 内蔵応用体験 (`P02` / `P01`) → 外部プラグイン導入」という明確な体験導線となり、プラグイン拡張の価値を直感的に伝える役割を果たしているため。
+  - **Rationale**: 歴史的には外部 ESM DPPA 確立前の過渡期に F-BB コア側へ組み込まれた経緯があるものの、外部プラグインを一つも導入していない初期ユーザーにとって「要素技術 (`01`〜`25`) → 純粋ショーケース (`S01`) → 内蔵応用体験 (`P02` / `P01`) → 外部プラグイン導入」という明確な体験導線となり、プラグイン拡張の価値を直感的に伝える役割を果たしているため。
 
 ### 5. シナリオ別 UI レイアウト規約 (fbb_layout.json Specification & Invariants)
 

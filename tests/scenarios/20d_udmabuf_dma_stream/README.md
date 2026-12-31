@@ -47,7 +47,7 @@ FW（[main.c](./main.c)）にはシミュレータ固有の条件分岐（`#ifde
 ```bash
 fbb lab 20d
 ```
-`VFPGA_INTERACTIVE=1` 時は自動終了せず待機します。**`GPIO / Pin Array` の `B0〜B7` トグル** または **UART コンソール（`1〜8`, `h`, `q`）** から以下を実行し、`Transaction Logger` の **`CACHE VIOLATION`** バッジをリアルタイム確認できます。
+`FBB_INTERACTIVE=1`（後方互換: `VFPGA_INTERACTIVE=1`）時は自動終了せず待機します。**`GPIO / Pin Array` の `B0〜B7` トグル** または **UART コンソール（`1〜8`, `h`, `q`）** から以下を実行し、`Transaction Logger` の **`CACHE VIOLATION`** バッジをリアルタイム確認できます。
 - `B0` / `1`: 正常同期（違反 0 件）
 - `B1` / `2`: `missing_sync_for_device` 注入
 - `B2` / `3`: `wrong_direction` 注入（両方向）

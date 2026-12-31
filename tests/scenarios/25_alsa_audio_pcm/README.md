@@ -16,11 +16,28 @@
 7. `DELAY` / `STATUS`（`RUNNING`）および枯渇後の `XRUN (EPIPE)` 発生・`PREPARE` 復旧
 8. `DRAIN` / `DROP` / `dup()` / `close()` ライフサイクルと `audio_ctrl0` レジスタ更新
 
+## デバイスツリー・レジスタ構成 (`config.dts` / `config.gtr`)
+
+| ノード / パス | アドレス | レジスタ / プロパティ |
+| :--- | :--- | :--- |
+| `audio_out` (`/dev/snd/pcmC0D0p`) | - | `fbb,sample-rate = <48000>`, `fbb,channels = <2>`, `fbb,period-frames = <512>` |
+| `gpio0` (`/dev/uio1`) | `0x40004000` | `DATA @ 0x00:RW`, `TRI @ 0x04:RW` |
+| `uart0` (`/dev/ttyPS0`) | `0x40006000` | 対話コンソール |
+| `audio_ctrl0` (`/dev/uio0`) | `0x40007000` | `TONE_FREQ @ 0x00:RW`, `XRUN_CNT @ 0x04:RW`, `FRAMES_SENT @ 0x08:RW`, `PLAY_STATE @ 0x0C:RW` |
+
+> ※ `main.c` では `gpio0` および `audio_ctrl0` を `/dev/mem`（`O_RDWR | O_SYNC`）経由でマップします。
+
+## 音声再生パイプライン・可視化
+- **C-Shim 仮想 ALSA**: 小数サンプル誤差を累積する `frac_rem` アキュムレータによりクロックドリフトを防止し、`open()` / `DROP` 時の `alsa_drain_fifo()` で前回再生残りを破棄します。
+- **ダッシュボード中継 (`server.js`)**: FIFO から `audio:pcm` バイナリと `.stats` サイドカー（`audio:stats`）を配信し、部分フレーム再結合（`alsaRemainders`）および `appl_ptr` 巻き戻しによる FW 再起動検知（`restarted: true`）を行います。
+- **ブラウザ `AudioWorklet` (`fbb-pcm-player`)**: `HDMI Output` の `Audio: OFF / ON`（既定 `OFF`、`_fbb_pane_state.hdmi.audio` 連動）で再生し、外部 DPPA ペイン向けに `lastRenderedAudioRef`（`renderTime` / `outputContextTime` 含む）および `audioPlayerStats`（`avail`, `primed`, `underruns`, `trims`, `drops`, `sampleRate`, `baseLatencyMs`, `outputLatencyMs`, `timestampDeltaMs`）を公開します。
+- **波形プレビュー**: `main.c` が `/tmp/hdmi_output.bmp` に波形を描画します（XRUN 発生時は赤色アラート表示）。
+
 ## 実行方法
 ```bash
-# バッチ実行
-./run.sh
+# バッチ実行（シナリオディレクトリ内で ./run.sh またはルートから fbb test）
+./tests/scenarios/25_alsa_audio_pcm/run.sh
 
-# 対話ラボ（HDMI Output の Audio: ON で 48kHz 再生、GPIO B0: 440/660Hz、GPIO B1: XRUN 再現）
-bin/fbb lab 25_alsa_audio_pcm
+# 対話ラボ（VFPGA_INTERACTIVE=1、HDMI Output の Audio: ON で 48kHz 再生、GPIO B0: 440/660Hz、GPIO B1: XRUN 再現）
+fbb lab 25_alsa_audio_pcm
 ```

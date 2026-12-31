@@ -269,7 +269,7 @@
   - **Decision:**
     1. C-Shim (`libfpgashim.c`) における、仮想ファイルディスクリプタのフラットな配列によるマジックナンバー判定（`-100`〜`-400`等）およびインクリメントオフセットを廃止し、`FbbDeviceType` 列挙型および `FbbDeviceContext` 構造体を用いた型安全な状態管理に移行。
     2. C-Shimにおいて、OSによるFD再利用時の状態不整合を防ぐため、`close` システムコールをフックして `fd_contexts[fd]` の情報を自動クリアするロジックを実装。
-    3. 設定ヘッダーを、F-BBシミュレーションインフラ層（C-Shim/シミュレータ）用の `vfpga_system_config.h`（`src/include/`に配置）と、シナリオ固有 of デバイスパス定義用の `vfpga_device_config.h`（各シナリオ直下に配置）に完全分離。
+    3. 設定ヘッダーを、F-BBシミュレーションインフラ層（C-Shim/シミュレータ）用の `vfpga_system_config.h`（`src/include/`に配置）と、シナリオ固有のデバイスパス定義用の `vfpga_device_config.h`（各シナリオ直下に配置）に完全分離。
     4. ファームウェア側のソースコード（`main.c`等）からは `"vfpga_device_config.h"` のみをインクルードするようにし、絶対パス（`PROJECT_ROOT`）等のホスト環境依存定数はヘッダーから完全排除してCMakeのコンパイル定義 `-DPROJECT_ROOT` として注入。
   - **Rationale:**
     1. 堅牢性と開発体験（DX）の向上: 暗黙の数値のやり取りによるデバッグ困難な「技術負債」を排除し、型安全かつメモリ再利用に強い高信頼なインターセプト基盤を再構築するため。
@@ -314,7 +314,7 @@
 - **2026-08-02: Zynq AXI CDMA 同期 `memcpy` エミュレーションと事前アライメント・境界エラー検証機構の導入 (Zynq AXI CDMA Emulation & Boundary Validation)**
   - **Decision:**
         1. Zynq SoC 標準の Xilinx AXI CDMA IP (`xlnx,axi-cdma-1.00.a`) の仕様に準拠し、`BTT` (`0x28`) レジスタ書き込みをトリガーとする高速同期的 DMA 転送エミュレーションを導入（※当初は FW/Test 1〜4 での `memcpy` + `CDMASR` 境界検証を整備し、後に `SimulatorGenerator` (`sim_main.cpp`) 側での Simple-mode ハードウェア `BTT` `memmove`＋`IOC_IrqEn` `eventfd` 通知と `20_dma_cdma` Test 5 へ拡張）。
-        2. 転送実行前の 32-bit アライメント事前チェックロジックを導入。非アライメント指定時は転送を即時拒否し、ステータスレジスタ `CDMASR`（Bit 6: `DMADecErr`）をセット。
+        2. 転送実行前の 32-bit アライメント事前チェックおよび未マップアドレス検証ロジックを導入。非アライメント指定時はステータスレジスタ `CDMASR`（Bit 4: `DMAIntErr`）、未マップアドレス時は `CDMASR`（Bit 6: `DMADecErr`）をセット（※当初の FW/Test 1〜4 同期実装は後に全 6 テストとも `SimulatorGenerator` の Simple-mode HW 機能モデル `process_simple_cdma()` へ統合）。
         3. 短小転送（バッファアンダーラン）時における領域外領域の非侵襲（Past Stale Data 残留）現象、およびバッファ容量超過時における溢れデータの切捨て破棄と `CDMASR`（Bit 5: `OVERRUN_ERR`）エラーフラグ判定をシナリオファームウェアで再現。
         4. C-Shim 内の全 MMIO デバイス (`uio`, `gpio`, `dma`) を物理ベースアドレス（`base_addr`）で昇順ソートし、`routes[0]` が常に最小物理アドレスを指すよう補正することで、負のオフセットによる `mmap` 失敗を構造的に防止。
         5. ダッシュボードの `Register Monitor` に `dma` デバイスのレジスタ変更をブロードキャストする Telemetry 送信フィルターを追加し、専用テストシナリオ [`20_dma_cdma`](../../tests/scenarios/20_dma_cdma/README.md) を整備。
@@ -338,7 +338,7 @@
         2. `src/peripherals/CMakeLists.txt` に Zero-Touch PPA 2.0 動的自動発見エンジンを統合し、`official_plugins/<vendor_model>/` 配下の `fbb-plugin.json` および `.cpp` をコンパイル時に自動検知・ターゲットビルド。
         3. `generator_rtl.py` および `vlogic_controller.py` に正規表現ベースのマルチ `compatible` 検索ロジック (`find_plugin_for_compat`) を導入し、`"adafruit,ht16k33-red", "holtek,ht16k33"` のようなカンマ区切り DTS 表記を自動マッチング。
         4. `generator_rtl.py` におけるマルチ UART デバイスの `port` プロパティ未指定時のフォールバック計算を `2000 + idx` へ修正し、同一ポート重複衝突を構造的に防止。
-        5. Web ダッシュボードの 7 セグメント LED レンダラー (`OledDisplay.jsx` / `GenericPeripheralPane.jsx`) を改修し、六角形セグメント G トポロジー、順傾斜 -6deg イタリックコロン、表示カラー動的連動 (`ledColor`: Red, Green, Yellow, Blue, White)、および Dockview 独立ペイン分割を完全実装。
+        5. Web ダッシュボードの 7 セグメント LED レンダラー（当時の `OledDisplay.jsx`、現行は `GenericPeripheralPane.jsx` に統合）を改修し、六角形セグメント G トポロジー、順傾斜 -6deg イタリックコロン、表示カラー動的連動 (`ledColor`: Red, Green, Yellow, Blue, White)、および Dockview 独立ペイン分割を完全実装。
         6. 専用テストシナリオ [`02e_ht16k33_7seg_i2c`](../../tests/scenarios/02e_ht16k33_7seg_i2c/README.md) を新設し、単一 I2C バス上での SSD1306 OLED ディスプレイと HT16K33 7 セグメント LED の並列リアルタイム制御および一括回帰テストを統合。
   - **Rationale:**
         1. リアルな表示器デバッグ体験の提供: 従来のグラフィック OLED に加え、数値・Hex 診断コード表示で汎用的に用いられる 7 セグメント LED モジュールを標準サポートし、1:1 ベクター基板と連動した実機同様の UI 体験を提供するため。
@@ -388,7 +388,8 @@
   - **Rationale:**
         1. 実機ファームウェアのコード透過性 100% の維持: 実機 FW に `#ifdef` プリプロセッサ分岐を一切挟まず、プロダクション水準の実務標準 UIO 割込駆動ドライバをそのままホスト環境で透過実行可能にするため。
 
-- **2026-08-29: ADR #009 Linux SocketCAN (`AF_CAN`) API の完全透過エミュレーションと車載 ECU 診断環境の導入 (Full Transparent SocketCAN API Emulation & Automotive Gateway Diagnostics)**
+- **2026-08-29: Linux SocketCAN (`AF_CAN`) API の完全透過エミュレーションと車載 ECU 診断環境の導入 (Full Transparent SocketCAN API Emulation & Automotive Gateway Diagnostics)**
+  *(注: 当初記載の `ADR #009` 番号は [ARCHITECTURE_MANIFEST.md](../../ARCHITECTURE_MANIFEST.md) 側の正準 `ADR #009`（統一 CLI ツールキット `fbb-cli` / PPA 拡張仕様）と衝突するため番号表記を整理)*
   - **Decision:**
         1. C-Shim に `socket(AF_CAN, SOCK_RAW, CAN_RAW)`, `bind()`, `setsockopt(CAN_RAW_FILTER)`, `ioctl(SIOCGIFINDEX)` 等のシステムコールインターセプトを実装。
         2. 外部ブローカーデーモンを排したサーバレス・マルチキャスト（`/tmp/fbb_can_p{bus_id}/`）とロックフリー共有メモリリングバッファ（`/dev/shm/fbb_can_ring{bus_id}`）によるゼロオーバーヘッド通信を実現。
@@ -447,7 +448,7 @@
         2. `config.dts` からすべての `registers = ...;` 独自プロパティを排除し、実機ボード（Yocto/PetaLinux等）と完全同一のファイル共有を実現。
         3. `config.gtr` において `/include/ "config.dts"` および `&label { registers = ...; };` 構文を採用し、Linux Device Tree の参照結合セマンティクスに完全準拠。
         4. `scripts/vfpga/parser.py`、CLI（`bin/fbb`）、Webダッシュボード（`server.js`、React コンポーネント）、ビルドインフラ（`start_lab.sh`、`scenario_runner.sh`）を `config.gtr` 優先（`config.dts` 透過フォールバック）に対応。
-        5. F-BB コア（当時 36 シナリオ、現行 39 シナリオ）、`RetroCoreTracer-FBB`、`SpaceGuidance-FBB`、`GridAligner-FBB` の全エコシステムにおいて GTR 分離を一括適用。
+        5. F-BB コア（当時 36 シナリオ、現行 42 シナリオ）、`RetroCoreTracer-FBB`、`SpaceGuidance-FBB`、`GridAligner-FBB`、`SoundLab-FBB` の全エコシステムにおいて GTR 分離を一貫適用（※`ADR #016〜#019` 以降の決定事項は [ARCHITECTURE_MANIFEST.md](../../ARCHITECTURE_MANIFEST.md) を参照）。
   - **Rationale:**
         1. 初学者の教育的純度の保護: Linux デバイスツリーの標準規約に反する独自拡張（DTSへのレジスタ直書き等）を排除し、初学者が本物のLinuxカーネル開発に通用する正しい知識を身につけられるようにするため。
         2. 実機への完全透過移行: `config.dts` を1行も修正することなくそのまま本番 Linux 環境へ投入・ビルド可能とするため。

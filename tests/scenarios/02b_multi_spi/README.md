@@ -7,7 +7,7 @@ SPIは **4本の線（CS, SCLK, MOSI, MISO）** を使い、**「送信しなが
 
 このシナリオでは、**「SPIフラッシュメモリ」** と **「SPI電圧センサー（ADC）」** の2つのデバイスを制御します。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.png)
+![FPGA-BoardlessBench (F-BB) Multi-SPI Dashboard](assets/dashboard.png)
 
 ---
 

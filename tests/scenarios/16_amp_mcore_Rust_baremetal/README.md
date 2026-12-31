@@ -42,7 +42,7 @@ flowchart LR
 [mcore.rs](mcore.rs) で行っていることは、以下の3ステップです。
 
 1. **周辺機器（レジスタ）のインスタンスを取得する**
-   - `let dp = fbb_pac::Peripherals::take().unwrap();`
+   - `let dp = fbb_pac::Peripherals::take().unwrap();`（※`fbb_pac.rs` はビルド時に `config.gtr` / `config.dts` から自動生成されます）
    - Rustのシングルトン機構により、同じレジスタを複数箇所から誤って二重に取得・初期化してしまうミスを防ぎます。
 2. **型安全にレジスタを読み書きする**
    - `dp.vfpga.cmd.read()` や `dp.vfpga.data_out.write(result)` のように、構造体のメソッドとして安全にアクセスします（[mcore.rs](mcore.rs#L14) では `let vfpga = dp.vfpga;` として参照しています）。

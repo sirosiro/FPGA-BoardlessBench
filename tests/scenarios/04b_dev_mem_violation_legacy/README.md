@@ -65,11 +65,11 @@ Select option (1-3):
 
 * **AddressSanitizerによるヒープエラー検出画面**
   ASanが有効な状態で Option 2 を実行すると、ダッシュボードターミナル上にクラッシュレポートが出力されます。
-![Fpga-BoardlessBench (F-BB) AroundView Dashboard](assets/error_message.png)
+![FPGA-BoardlessBench (F-BB) ASan Heap Error Output](assets/error_message.png)
 
 * **メモリガードページ違反検出時の警告ポップアップ（英語）**
   Option 1 を実行すると、ダッシュボードの最前面に以下の致命的エラーモーダルがポップアップ表示されます。
-![Fpga-BoardlessBench (F-BB) AroundView Dashboard](assets/error_popup.png)
+![FPGA-BoardlessBench (F-BB) Guard Page Violation Popup](assets/error_popup.png)
 
 ---
 

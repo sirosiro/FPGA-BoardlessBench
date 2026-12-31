@@ -80,4 +80,4 @@ SoC 全体の外部入出力ピンを模擬する 118 ピンの信号線セッ�
 * **ホストPCからのクロスビルド**:
   - 開発PC上でクロスコンパイラ（例: `aarch64-linux-gnu-gcc` や `arm-linux-gnueabihf-gcc`）を指定してビルドし、バイナリをボードへ転送。
 
-実機動作時には、デバイスツリーに `compatible = "generic-uio";` を指定して UIO ドライバをバインドします。
+本シナリオの `config.dts` では `compatible = "xlnx,xps-gpio-1.00.a";` を使用しています。実機 Linux で UIO ドライバへ直接バインドして動作させる場合は、デバイスツリーで `compatible = "generic-uio";` へ差し替える必要があります。

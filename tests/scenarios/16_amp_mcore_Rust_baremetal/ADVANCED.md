@@ -37,3 +37,12 @@ dp.vfpga.cmd.write(0x1);
 let status = dp.vfpga.status.read();
 ```
 GTR/DTS（`config.gtr` / `config.dts`）から自動生成された `fbb_pac.rs` により、アドレスの直打ちやポインタ演算ミスをコンパイル時に完全に排除します。
+
+---
+
+## 3. `MAP_FIXED_NOREPLACE` によるホスト MMIO エミュレーション
+
+`mcore.rs`（`no_std`）は `fbb_pac.rs` を通じて実機と同じ物理アドレス（例: `0x40000000`）へ直接アクセスします。ホスト Linux 上では `LD_PRELOAD=libfpgashim.so`（`FBB_MCORE=1`）のコンストラクタが `main` 実行前に `mmap(..., MAP_FIXED_NOREPLACE, ...)` を用いて共有メモリを当該仮想アドレスへ固定マッピングし、`host_bsp.rs` と組み合わせることで Rust 業務ロジック無修正のままセグメンテーション違反を回避します。
+
+- 既存マッピングと衝突（`EEXIST`）した場合は上書きせず安全に失敗します。
+- `MAP_FIXED_NOREPLACE` を無視して別アドレスを返す旧カーネル（`< 4.17`）の場合のみ、`MAP_FIXED` へフォールバックします。

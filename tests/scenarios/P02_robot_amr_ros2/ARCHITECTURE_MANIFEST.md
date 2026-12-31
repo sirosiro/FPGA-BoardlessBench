@@ -66,7 +66,7 @@ graph TD
     end
 
     subgraph "Web Dashboard (Node.js & React 19)"
-        Server["dashboard/server.js (amr:telemetry Broadcast)"]
+        Server["dashboard/server.js (scenario:telemetry Broadcast / 旧 amr:telemetry 互換)"]
         P1["ros2ControlStatus (Lifecycle & Jitter)"]
         P2["ros2JointWaveform (N-Joint Dynamic Recharts)"]
         P3["ros2TeleopConsole (Twist Joystick & E-STOP)"]
@@ -105,7 +105,7 @@ graph TD
 自動回帰テストスクリプト（`scenario_runner.sh`）実行時、以下の 6 項目が検証されます：
 
 1. **1kHz Real-time Deterministic Jitter**:
-   - 40制御ループを回し、平均ジッターが許容範囲内（シミュレーション環境で < 2500 $\mu$s）であることを検証。
+   - 40制御ループを回し、平均ジッターが許容範囲内（シミュレーション環境で < 20000.0 $\mu$s = 20ms）であることを検証。
 2. **Dual-wheel Closed-loop Symmetry & Kinematics**:
    - 直進指令（$v = 0.2\text{m/s}$）を与え、左右車輪が対称に正回転し、停止指令で正常に整定することを検証。
 3. **Pivot Turn & Curvature Kinematics**:

@@ -4,7 +4,7 @@
 本シナリオは、F-BB の**決定論的カオス・障害注入エンジン（Deterministic Chaos Engine）** の動作検証シナリオです。
 ハードウェアバス（I2C/SPI/UIO/CAN等）におけるパケットドロップ、I2C NACK、データビット反転といった実機特有の通信障害をシード値ベース（`xorshift128+` PRNG）で決定論的に再現し、ファームウェアのリトライ・耐障害性ロジックをテストします。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) Chaos & Fault Injection Dashboard](assets/dashboard.gif)
 
 ## 特徴
 1. **決定論的再現性 (Deterministic Reproduction)**:
@@ -19,8 +19,10 @@
 ### 1. 通常実行（カオス注入なし、100% 成功）
 ```bash
 ./run.sh
-# または
-bin/fbb test 01d
+# または（プロジェクトルートから）
+./fbb test 01d
+# Web ダッシュボード対話モード（プロジェクトルートから）
+./start_lab.sh tests/scenarios/01d_chaos_fault_injection/
 ```
 
 ### 2. カオスモード実行（ランダムシード）

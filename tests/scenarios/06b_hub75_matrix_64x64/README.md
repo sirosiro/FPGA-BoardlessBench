@@ -4,7 +4,7 @@ Stage 2（周辺機器と通信しよう）の締めくくりとして、街頭�
 
 4096個（64 $\times$ 64）のフルカラーLEDに、プラズマ波動やバウンスボール、スクロール文字などの鮮やかなアニメーションをリアルタイムに描画します！
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) HUB75 64x64 RGB LED Matrix Dashboard](assets/dashboard.gif)
 
 ---
 

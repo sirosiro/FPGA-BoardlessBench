@@ -15,7 +15,7 @@
 
 ## デフォルトペイン一覧＆操作リファレンス (Built-in Panes Reference)
 
-F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の役割と操作方法の一覧です。ヘッダーの **`+ Add Pane`** メニューから任意のペインを個別追加・復元できます。
+F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の役割と操作方法の一覧です。ヘッダーの **`+ Add Pane`** メニュー（検索フィルタ付き 2 階層アコーディオン：`Built-in` / `Local / Scenario` / `Plugins`、現在シナリオのプラグインに `ACTIVE` バッジ表示、展開状態は `_fbb_pane_state.addPaneMenu.expandedGroups` で永続化）から任意のペインを個別追加・復元できます。
 
 ### 1. 観測・制御系 (Observability & Control)
 
@@ -26,7 +26,7 @@ F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の�
 | **Tracer**<br>(`registerTracer`) | レジスタ値の変化履歴（最大500件）を追跡する正規化波形アナライザ。 | ・**波形クリック / なぞりドラッグ**: 該当スナップショットへタイムトラベル移動。全計器・3D画面が過去へ同期。<br>・**`SPAN` ボタン**: `50pt` / `100pt` / `250pt` / `All` でカーソル中心にオシロスコープ拡大。<br>・**モード切替**: `Zero-Center`（中央50%基準）/ `Signed`（符号付き自動レンジ）/ `Unsigned`。<br>・**`◄` / `►` キー**: 1フレーム単位で過去/未来へコマ送り・コマ戻し（`Shift` 同時押しで 10フレームジャンプ）。<br>・**`Esc` キー / `Return to LIVE` ボタン**: リアルタイム最新波形へ一発復帰。 |
 | **CAN Bus Analyzer**<br>(`canAnalyzer`) | 仮想 SocketCAN（CANopen / J1939等）の全パケット送受信ログをリアルタイム表示。 | ・**送信フォーム**: ID・DLC・Data を入力して `Send` で CAN フレームを即時インジェクション。<br>・**フィルタ**: ID による特定メッセージの絞り込み。 |
 | **Transaction Logger**<br>(`transactionLogger`) | C-Shim アクセストラッカーによるミリ秒単位のアクセス履歴およびプロトコル違反を監視。 | ・**自動検知**: Read-Only レジスタへの不正書き込み（`[PROTOCOL_VIOLATION]`）時に赤色アラートを表示。<br>・**Clear ボタン**: ログバッファをクリア。 |
-| **Chaos & Fault Injection**<br>(`chaosEngine`) | 決定論的カオス障害（I2C/SPI通信化け、DMAタイムアウト、AXIバス競合、Plant I/Oビット反転等）のリアルタイム注入とマルチコア管理。 | ・**マルチコア制御**: Aコア / Mコア / RTL シミュレータの稼働ステータス確認および個別 Start/Stop/Restart。<br>・**Seed 指定**: `Off` / `Random` / `Fixed`（シード値入力、未選択 RTL 再起動時の警告ガード付き）および `Strict Lockstep (Commit Sync)` 切替。<br>・**スライダー & 数値入力**: 障害発生率（0〜100%）、7種インターフェース有効化（I2C/SPI/UIO/CAN/CDMA/AXI/Plant Bitflip）、AXI 可変ストール範囲（Min〜Max サイクル）。<br>・**CLI 再現コマンドコピー**: `--chaos-rate` 等を含む現在の UI 設定を反映した CLI 実行コマンドをワンクリックコピー。 |
+| **Chaos & Fault Injection**<br>(`chaosEngine`) | 決定論的カオス障害（I2C/SPI通信化け、DMAタイムアウト、AXIバス競合、Plant I/Oビット反転等）のリアルタイム注入とマルチコア管理。 | ・**マルチコア制御**: Aコア / Mコア / RTL シミュレータの稼働ステータス確認および個別 Start/Stop/Restart。<br>・**Seed 指定**: `Off` / `Random` / `Fixed`（シード値入力、未選択 RTL 再起動時の警告ガード付き）および `Strict Lockstep (Commit Sync)` 切替。<br>・**スライダー & 数値入力**: 障害発生率（1〜100%、0% 相当は `Off` モード）、7種インターフェース有効化（I2C/SPI/UIO/CAN/CDMA/AXI/Plant Bitflip）、AXI 可変ストール範囲（Min〜Max サイクル）。<br>・**CLI 再現コマンドコピー**: `--chaos-rate` 等を含む現在の UI 設定を反映した CLI 実行コマンドをワンクリックコピー。<br>・**`Feed` トグル**: 右側の実行ログ・障害フィードは既定で折りたたみ、ヘッダーの `Feed` ボタンから開閉可能。 |
 | **DTS Visualizer & AI**<br>(`dtsVisualizer`) | 32-bit物理アドレス空間全体を一括俯瞰する一体型メモリマップ。DTS 構文エラーの AI 診断。 | ・**ブロッククリック**: デバイスのアラインメント、レジスタ構成、未割り当て空き空間（Unmapped Gap）を直下展開。<br>・**AI Smart DTS Check**: Ollama LLM と連動し、DTS コンパイルエラーの自然言語解説と Fix Diff を提示。 |
 
 ### 2. シリアル端末系 (Serial Terminals)
@@ -41,7 +41,7 @@ F-BB が標準で提供する 15 種類のペイン（`paneRegistry.jsx`）の�
 | :--- | :--- | :--- |
 | **Virtual Peripheral View**<br>(`genericPeripheralPane`) | PPA に基づく汎用ペリフェラル基板ビュー。ベクターグラフィック（`board.svg`）を高品質レンダリング。 | ・**マウス操作**: 50%〜400% ズーム、クリック＆ドラッグによる自由な視点移動（パンニング）。<br>・**制御スライダー**: 接続中のセンサー（ADC等）の入力電圧・物理値をリアルタイム操作。<br>・**スタンバイ画面**: プラグイン非接続時はシックなスタンバイ画面を表示。 |
 | **Virtual SD Card**<br>(`sdCard`) | 仮想 SD カードイメージのマウント状態とファイルシステム監視。 | ・**ファイル一覧**: SD カード内の保存ファイル一覧をツリー表示。<br>・**ファイルプレビュー**: `/api/sdcard/dump` を通じて選択ファイルの Text / HEX プレビューをリアルタイム表示。 |
-| **HDMI Output Preview**<br>(`hdmiOutput`) | 仮想 FPGA のフレームバッファから出力される映像信号（HDMI）のプレビュー。 | ・シミュレータが描画した画面フレームをリアルタイム表示。<br>・**`HDMI Target FPS` スライダー**: `0〜30 fps`（既定 `20`、`0 = Paused`）で環境に応じた配信頻度を調整、一時停止/再開トグル、実測 FPS 表示。<br>・**`Touch: OFF / ON` トグル（`evdev` 宣言時のみ表示）**: 有効時はレターボックス補正済みの画像内クリック／ドラッグ座標を `input:evdev` 経由で Linux 標準 `struct input_event` として仮想 `/dev/input/event*` へ配送し、FW が直接 `read()` / `poll()` できます（`_fbb_pane_state.hdmi.touch` でレイアウト保存・復元可）。<br>・**`Audio: OFF / ON` トグル（`alsa` デバイス宣言時または `_fbb_pane_state.hdmi.audio` 宣言時のみ表示）**: 既定 `OFF`（ミュート）。`alsa` 宣言時は `audio:pcm` バイナリストリームをインライン `AudioWorklet` で再生し、`useDashboard().hdmiAudioEnabled` / `audioStats` / `lastAudioPcmRef` を DPPA ペインへ公開（非対応シナリオでは `Touch` / `Audio` とも非表示に統一）。<br>・**ズーム**: `100%〜1600%`。 |
+| **HDMI Output Preview**<br>(`hdmiOutput`) | 仮想 FPGA のフレームバッファから出力される映像信号（HDMI）のプレビュー。 | ・シミュレータが描画した画面フレームをリアルタイム表示。<br>・**`HDMI Target FPS` スライダー**: `0〜30 fps`（既定 `20`、`0 = Paused`）で環境に応じた配信頻度を調整、一時停止/再開トグル、実測 FPS 表示。<br>・**`Touch: OFF / ON` トグル（`evdev` 宣言時のみ表示）**: 有効時はレターボックス補正済みの画像内クリック／ドラッグ座標を `input:evdev` 経由で Linux 標準 `struct input_event` として仮想 `/dev/input/event*` へ配送し、FW が直接 `read()` / `poll()` できます（`_fbb_pane_state.hdmi.touch` でレイアウト保存・復元可）。<br>・**`Audio: OFF / ON` トグル（`alsa` デバイス宣言時または `_fbb_pane_state.hdmi.audio` 宣言時のみ表示）**: 既定 `OFF`（ミュート）。`alsa` 宣言時は `audio:pcm` バイナリストリームをインライン `AudioWorklet`（ジッターバッファ＋FW 再起動 `restarted` 検知時の自動リセット付き）で再生し、`useDashboard()` 経由で `hdmiAudioEnabled` / `hdmiAudioDeclared` / `hasAlsa` / `audioPcmCount` / `audioStats` / `audioPlayerStats`（`avail`, `primed`, `underruns`, `trims`, `drops`, `sampleRate`, `baseLatencyMs`, `outputLatencyMs`, `timestampDeltaMs`） / `lastAudioPcmRef` / `lastRenderedAudioRef`（`renderTime`, `outputContextTime` 等の実 DAC 出力スナップショット）を DPPA ペインへ公開（非対応シナリオでは `Touch` / `Audio` とも非表示に統一）。<br>・**ズーム**: `100%〜1600%`。 |
 
 ### 4. 拡張・ロボティクス系 (Add-ons & Robotics)
 
@@ -115,8 +115,9 @@ graph TD
     - スクリーン別レイアウト永続化 API (`GET/POST /api/layout?screen=...`) を提供。
 - **`client/`**: フロントエンド（React 19）のソースコード。
     - **`src/panes/paneRegistry.jsx`**: DPPA (Dashboard Pane Plugin Architecture) の中核。全ペインのメタデータ、コンポーネント、Lucide アイコン、動的メニュー分類を一元管理。
-    - **`src/components/PopoutWindow.jsx`**: React 19 `createPortal` を利用したペイン切り離し（子ウィンドウ化）マネージャー。スタイルシートの完全同期と自動リドックを提供。
-    - **`src/components/DockHeaderActions.jsx`**: Dockview タブヘッダー拡張。各ペインのタブ右上にポップアウト切り離しボタンを配置。
+    - **`src/components/PersistentPanelHost.jsx`**: パネル ID ごとの永続 DOM ホストへ `createPortal` で 1 度だけマウントし、Dockview スロットと `PopoutWindow` 間の移動で React ツリーとローカル状態を保持するホストコンポーネント。
+    - **`src/components/PopoutWindow.jsx`**: React 19 `createPortal` によるペイン切り離し（子ウィンドウ化）マネージャー。スタイルシートの完全同期と自動リドックを提供。
+    - **`src/components/DockHeaderActions.jsx`**: Dockview タブヘッダー拡張。各ペインのタブ右上に同一ウィンドウ内最大化 / 復帰ボタン（`Esc` 復帰対応）およびポップアウト切り離しボタンを配置。
     - **`src/components/DashboardContext.jsx`**: WebSocket 受信状態および `BroadcastChannel` による画面間ステート同期プロバイダー。
     - **`src/App.jsx`**: ペインの詳細から切り離された純粋な Dockview ウィンドウマネージャー。
 - **`data/`**: 動的に生成されるマニフェストや UART マップファイルの格納場所。
@@ -150,7 +151,7 @@ flowchart TD
     subgraph UI["Web ダッシュボード (Chaos & Fault Injection ペイン)"]
         CORE_CTRL["マルチコア制御<br/>(Aコア test_bin / Mコア remoteproc)"]
         SEED_CTRL["決定論的 PRNG シード設定<br/>(Off / Random / Fixed Seed)"]
-        RATE_CTRL["障害注入率スライダー (0〜100%)"]
+        RATE_CTRL["障害注入率スライダー (1〜100%、0% は Off)"]
         TARGET_GRID["7種類の障害注入対象を選択<br/>(I2C / SPI / UIO / CAN / CDMA / AXI / Plant Bitflip)"]
         STALL_CTRL["AXI ストールサイクル範囲<br/>Min: 8 〜 Max: 32 cycles"]
         CLI_BTN["[Copy Reproduction CLI Command]<br/>ワンクリック CLI 再現コマンドコピー"]
@@ -238,13 +239,13 @@ node server.js
 - `GET /api/manifest`: 現在ロードされているボード構成情報（`board_manifest.json`）を返します。
 - `GET /api/layout`: 現在アクティブなシナリオのフォルダから UI レイアウト情報（`fbb_layout.json`、または `?screen=<id>` 指定時は `fbb_layout_<screen>.json`）を読み込みます。
 - `POST /api/layout`: 現在アクティブなシナリオのフォルダへ UI レイアウト情報（`fbb_layout.json`、または `?screen=<id>` 指定時は `fbb_layout_<screen>.json`）を保存します。
-- `GET /api/shm/read`: マニフェスト宣言済みの `uio` / `gpio` / `dma` SHM 領域から生バイト列を Pull 型で読み出します（`application/octet-stream`, `Cache-Control: no-store`, 上限 `1 MiB`, 領域境界チェック付き。`?deviceName=<name>&offset=<n>&length=<m>`）。ドメイン固有変換や定期配信への組み込み禁止等のガードレールは [dashboard/ARCHITECTURE_MANIFEST.md](ARCHITECTURE_MANIFEST.md#314-汎用-shm-バイナリ-io-api-境界ガードレール規約-generic-shm-binary-readwrite-boundary--guardrail-protocol) を参照してください。
-- `POST /api/shm/write`: マニフェスト宣言済みの `uio` / `gpio` / `dma` SHM 領域へ Base64 バイナリデータを書き込みます（上限 `1 MiB`、領域境界チェック付き。`{ deviceName, offset, data }`）。
+- `GET /api/shm/read`: マニフェスト宣言済みの `uio` / `gpio` / `dma` / `udmabuf` SHM 領域から生バイト列を Pull 型で読み出します（`application/octet-stream`, `Cache-Control: no-store`, 上限 `1 MiB`, 領域境界チェック付き。`?deviceName=<name>&offset=<n>&length=<m>`）。ドメイン固有変換や定期配信への組み込み禁止等のガードレールは [dashboard/ARCHITECTURE_MANIFEST.md](ARCHITECTURE_MANIFEST.md#314-汎用-shm-バイナリ-io-api-境界ガードレール規約-generic-shm-binary-readwrite-boundary--guardrail-protocol) を参照してください。
+- `POST /api/shm/write`: マニフェスト宣言済みの `uio` / `gpio` / `dma` / `udmabuf` SHM 領域へ Base64 バイナリデータを書き込みます（上限 `1 MiB`、領域境界チェック付き。`{ deviceName, offset, data }`）。
 - `GET /api/scenario/status`: 実行中のシナリオ内の各コアプロセス（Aコア/Mコア/RTLシミュレータ等）の PID および稼働状態を取得します。
 - `POST /api/scenario/start`: 停止中のシナリオ（または指定された個別コア）を起動します。
 - `POST /api/scenario/stop`: 実行中のシナリオ（または指定された個別コア）を停止します。
 - `POST /api/scenario/restart`: シナリオ（または指定された個別コア）を停止し、指定されたカオス設定を適用して再起動します。
-- `POST /api/chaos/config`: カオス障害注入設定（既定 `mode: 'off'`, `enabled: false`, `rate: 0.20`）の有効/無効、シード値、障害率、ターゲット、同期モードを更新・配信します。
+- `POST /api/chaos/config`: カオス障害注入設定（既定 `mode: 'off'`, `enabled: false`, `rate: 0.20`）の有効/無効、シード値、障害率、ターゲット、同期モードを更新・配信します（注: HTTP エンドポイントは `currentChaosConfig` へのトップレベル浅いマージ。`targets` を部分更新する場合は WebSocket `chaos:update_config` を使用）。
 - `GET /api/dts/tree`: 32-bit物理アドレス空間のメモリマップ割り当て、デバイス間/High/Low未割り当て空間（Unmapped Gap）サイズ、および重なり検知ステータスとDTSソースを取得します。
 - `POST /api/dts/diagnose`: DTSエラーメッセージをローカルLLM（Ollama 純正 `/api/chat`、`resolveOllamaModel()` により `qwen3:8b` 等を優先解決、`think: false` / `format: 'json'`）へ投入し、AIによる自然言語解説と推奨Fix Diffを取得します。
 - `GET /api/ai/status` / `POST /api/ai/chat`: ローカル Ollama 連携ステータス確認と対話型チャットプロキシを提供します。

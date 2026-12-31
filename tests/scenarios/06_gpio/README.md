@@ -5,7 +5,7 @@
 
 このシナリオでは、FPGAで最もよく使われる **「GPIO（General Purpose Input/Output: 汎用入出力）」** の制御を体験します。
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.png)
+![FPGA-BoardlessBench (F-BB) AXI GPIO Dashboard](assets/dashboard.png)
 
 ---
 
@@ -80,7 +80,15 @@ flowchart LR
 [App] Writing 0x00000002 to DATA (Channel 1)...
 ...
 [App] GPIO Test Complete.
+[App] SUCCESS: /dev/gpiochip0 ABI v1 & v2 ioctl tests passed!
 ```
+
+### `/dev/gpiochip0`（Linux GPIO chardev ABI v1 / v2）検証
+[main.c](main.c#L94-L197) では、UIO MMIO 検証の後に Linux 標準キャラクターデバイス `/dev/gpiochip0` の同期 `ioctl` 境界も自動検証しています。
+- **`GPIO_GET_CHIPINFO_IOCTL`**: `lines >= 64` のチップ情報取得
+- **ABI v1**: `GPIO_GET_LINEHANDLE_IOCTL`（出力要求・初期値 `1`）→ `GPIOHANDLE_GET_LINE_VALUES_IOCTL` / `SET_LINE_VALUES_IOCTL`（`1 → 0` 往復確認）
+- **ABI v2**: `GPIO_V2_GET_LINE_IOCTL`（2 ライン出力要求）→ `GPIO_V2_GET_LINEINFO_IOCTL`（`GPIO_V2_LINE_FLAG_USED` 確認）→ `GPIO_V2_LINE_GET_VALUES_IOCTL` / `SET_VALUES_IOCTL`
+- **未対応イベント**: 非同期エッジ検出（`GPIO_GET_LINEEVENT_IOCTL`）は同期スコープのため `ENOTSUP` を返すことを確認
 
 > **Webダッシュボードで見てみよう！**  
 > プロジェクトルートから `./start_lab.sh tests/scenarios/06_gpio/` を実行し、ブラウザ（http://localhost:8080）を開くと、画面上の **LEDがリアルタイムに点滅** します。また、画面上の **トグルスイッチをカチカチ動かす** と、プログラム側がその値を即座に読み取る様子を体験できます！

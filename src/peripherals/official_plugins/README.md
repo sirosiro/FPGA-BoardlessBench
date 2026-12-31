@@ -6,7 +6,7 @@
 
 ## 1. Zero Touch 開発コンセプト (PPA)
 
-PPA 仕様に基づき、ペリフェラルメーカーは **`fbb-plugin.json` (マニフェスト)** と必要に応じた **`board.svg` (基板外形図)** を用意するだけで、F-BB の Web ダッシュボード上に自作ペリフェラルの対話型 GUI 画面（リアルタイムフレームバッファ表示、7セグメントLED、アナログセンサースライダー等）を **ダッシュボード側のコードを1行も改変することなく (Zero Touch)** 自動レンダリングさせることができます。また、`fbb plugin install <url>` コマンド（`fbb-cli`）によるコマンド1つでのインストール・配布を標準サポートしています。
+PPA 仕様に基づき、ペリフェラルメーカーは **`fbb-plugin.json` (マニフェスト)** と必要に応じた **`board.svg` (基板外形図)** を用意するだけで、F-BB の Web ダッシュボード上に自作ペリフェラルの対話型 GUI 画面（リアルタイムフレームバッファ表示、7セグメントLED、アナログセンサースライダー等）を **ダッシュボード側のコードを1行も改変することなく (Zero Touch)** 自動レンダリングさせることができます。また、`fbb plugin install <url>` コマンド（`fbb-cli`）によるインストール・配布に加え、ローカル開発用の `fbb plugin link <path>` および `list` / `validate` / `remove` サブコマンドを標準サポートしています。
 
 ---
 
@@ -27,7 +27,7 @@ src/peripherals/official_plugins/
 ├── generic_hub75_matrix64x64/
 │   ├── fbb-plugin.json
 │   ├── board.svg
-│   ├── hub75_matrix.dtsi
+│   ├── hub75.dtsi
 │   └── hub75_matrix.cpp
 ├── microchip_at24c02c/
 │   ├── fbb-plugin.json
@@ -89,7 +89,7 @@ OLED ディスプレイ、RGB LED マトリクス、液晶パネル、カメラ�
   - `"rgb24"`: HUB75 などの 1ピクセル=3bytes (R,G,B) 形式
   - `"rgba32"`: カラー液晶などの 1ピクセル=4bytes (R,G,B,A) 形式
 - **`render_mode` パラメータ**:
-  - `"led_matrix"`: 個別の丸型LEDドットが発光するマトリクス描画
+  - `"led_matrix"`: 個別の丸型LEDドットが発光するマトリクス描画（`width`/`height` の代わりに `"grid_size": [64, 64]` 形式の指定も可能）
   - `"pixelated"`: 補間を行わないドットバイドット（ピクセル単位）描画
 
 #### 2. セグメント表示器型 (`type: "segment_array"`)
@@ -109,7 +109,9 @@ OLED ディスプレイ、RGB LED マトリクス、液晶パネル、カメラ�
 }
 ```
 
-- **`color`**: `"red"`, `"green"`, `"blue"`, `"yellow"`, `"white"`
+> 補足: 公式プラグインでは上記 3 型以外に、`hex_editor`（`microchip_at24c02c`）、`status`（`winbond_w25q128`）、`terminal`（`generic_uart_loopback`）、`7seg_display`（`adafruit_ht16k33`）も使用されています。
+
+- **`color`**: `"red"`, `"green"`, `"blue"`, `"yellow"`, `"white"`（公式プラグインでは互換表記の `type: "7seg_display"` も `GenericPeripheralPane` で正規化対応）
 
 #### 3. アナログセンサー・スライダー型 (`type: "slider"`)
 可変抵抗器、温度・照度センサー、ADC 電圧インジェクション等の入力を制御します。
@@ -134,6 +136,8 @@ OLED ディスプレイ、RGB LED マトリクス、液晶パネル、カメラ�
   ]
 }
 ```
+
+> 補足: 公式プラグインでは上記 3 型以外に、`hex_editor`（`microchip_at24c02c`）、`status`（`winbond_w25q128`）、`terminal`（`generic_uart_loopback`）、`7seg_display`（`adafruit_ht16k33`）も使用されています。
 
 - **`shm_file`**: 対象共有メモリファイル名（`/dev/shm/<shm_file>`）
 - **`shm_offset`**: バイトオフセット

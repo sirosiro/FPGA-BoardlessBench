@@ -27,7 +27,7 @@
 - **official_plugins/**: Microchip AT24C02C, Winbond W25Q128, MCP3208, Solomon SSD1306, HT16K33 7seg, HUB75 LED Matrix, UART Loopback 等、F-BB 公式で保守する標準プラグイン群です。各プラグイン内に標準マニフェスト (`fbb-plugin.json`) とノード定義 (`.dtsi`) を所有しています。
 
 ### 3. shim (C)
-- **libfpgashim.c**: アプリケーションの `open`, `mmap` / `mmap64`, `ioctl`, `read`/`write`, `poll`/`select`/`epoll`, SocketCAN (`AF_CAN`), `/dev/gpiochip*` v1/v2, `mount`/`umount` 等をフックして共有メモリや仮想デバイスへ透過ルーティングし、決定論的カオス・遅延注入（`axi_stall` 等）を実行します。また、仮想 remoteproc API (`/sys/class/remoteproc/...`) やファームウェアロードパス (`/lib/firmware/...`) へのアクセスを `/tmp/fbb/` 以下にリダイレクトします。
+- **libfpgashim.c**: アプリケーションの `open`, `mmap` / `mmap64`, `ioctl`, `read`/`write`, `poll`/`select`/`epoll`, SocketCAN (`AF_CAN`), `/dev/gpiochip*` v1/v2, **`u-dma-buf`** (`/dev/udmabuf*`, `/sys/class/u-dma-buf/*`), **仮想 `evdev`** (`/dev/input/event*`), **最小 `ALSA` PCM 再生** (`/dev/snd/pcmC*D*p`), `mount`/`umount` 等をフックして共有メモリや仮想デバイスへ透過ルーティングし、決定論的カオス・遅延注入（`axi_stall` 等）を実行します。また、仮想 remoteproc API (`/sys/class/remoteproc/...`) やファームウェアロードパス (`/lib/firmware/...`) へのアクセスを `/tmp/fbb/` 以下にリダイレクトします。
 - **注意**: このファイルはビルド時に `scripts/vfpga/` パッケージ（`scripts/gen_vfpga.py`）によって `libfpgashim.c.template` から自動生成・上書きされるため、直接編集しないでください。
 
 ### 4. sim (C++)
@@ -41,7 +41,7 @@
 
 ### 6. include (C / C++)
 - **vfpga_system_config.h**: F-BBシステムシミュレーション層（C-Shimおよびシミュレータ）で使用する共有メモリやレジスタサイズ、ソケットなどの共通定義が含まれます（シナリオ固有のデバイスパス定義は、各シナリオディレクトリ配下の `vfpga_device_config.h` に分離生成されます）。
-- **sim_traits.h**: 118 ピン標準 IO（`l_pins_i`）、AXI4 マスター、Plant-in-the-Loop 標準ポート、および Mコア割り込み（`mcore_irq_out`）等をコンパイル時に自動検出する C++17 SFINAE 特性定義ヘッダー（手書き）です。
+- **sim_traits.h**: 118 ピン標準 IO（`l_pins_i`）、`pl_spi_*`、`irq_out`、AXI4 マスター、AXI4-Stream（`s_axis_*` / `m_axis_*`）、Plant-in-the-Loop 標準ポート、および Mコア割り込み（`mcore_irq_out`）等をコンパイル時に自動検出する C++17 SFINAE 特性定義ヘッダー（手書き）です。
 
 ---
 [README.md](../README.md) へ戻る

@@ -101,7 +101,7 @@ cd tests/scenarios/23_amp_mcore_sfs
 
 Web ダッシュボードの `Register State Tracer` を使って、タイマー割り込みとスケジューラの振る舞いを時系列で観察するおすすめ手順です。
 
-1. **Trace 対象の選択**: `Register Monitor` で **`vfpga_timer`（`TIMER_HW_CNT`）** と **`amp_shared_mem`（`FRCC_TICKS`, `SM_STATE`, `FIFO_DEPTH`, `DATA_OUT`, `LAST_TRANSITION`）** の Trace チェックを確認します（Lab 起動時は Tracer の 200ms サンプリングに合わせ `TIMER_PERIOD = 1500` へ自動調整されています）。
+1. **Trace 対象の選択**: `Register Monitor` で **`vfpga_timer`（`TIMER_HW_CNT`）** と **`amp_shared_mem`（`FRCC_TICKS`, `SM_STATE`, `FIFO_DEPTH`, `DATA_OUT`, `LAST_TRANSITION`）** の Trace チェックを確認します（既定の `fbb_layout.json` では `TIMER_HW_CNT` / `FRCC_TICKS` は非表示のため、必要に応じて Trace を ON に切り替えてください。Lab 起動時は Tracer の 200ms サンプリングに合わせ `TIMER_PERIOD = 1500` へ自動調整されています）。
 2. **Pause → Burst 4x → Resume を実行**:
    - UART で `1`（Start）→ `2`（Pause）→ `7`（Burst Enqueue 4x Packets）を入力します。
    - `SUSPENDED` 状態では `SM_WORKER` が FIFO を取り出さないため、`FIFO_DEPTH` が `4` まで積み上がります。

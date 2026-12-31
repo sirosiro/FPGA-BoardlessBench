@@ -998,31 +998,31 @@ F-BBは、ハードウェア記述言語（RTL）から、低レイヤーのシ�
 
 ビルド成果物（`build`, `dist`, `obj_dir`）、外部パッケージ（`node_modules`）、自動生成ファイル（`src/rtl`, `src/shim`, `src/sim`）、および一時ファイルを除外し、`./tests/run_tests.sh --clean --cleanall` によって動的取得される外部 RTOS・スケジューラ（FreeRTOS, ThreadX, CMSIS_5, simple-functions-scheduler 等）を除外したリポジトリ全体の静的ソースコードを `cloc` (Count Lines of Code v1.90) にて計測した結果です。
 
-F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 64,734 行 (約 64.7k LOC)**、総行数 **80,684 行**（全 471 ファイル）で構成されています。
+F-BB 独自のプロジェクトコードのみ（`--cleanall` 時）で**実プログラムステップ数（Pure Code） 64,921 行 (約 64.9k LOC)**、総行数 **80,887 行**（全 471 ファイル）で構成されています。
 
 > **Project Scale Summary (`cloc` 計測値):**
-> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall`・生成物 `src/{rtl,shim,sim}` 除外時):** **64,734 Lines of Code** *(総行数 80,684行 / 471ファイル / コメント 5,295行 / 空行 10,655行)*
-> - **主要言語構成:** *(Markdown/Doc: ~15.4k LOC, C/C++: ~14.5k LOC (全シナリオFW/PPA/シミュレータ基盤), JSX: ~10.3k LOC, JSON: ~8.4k LOC, Python: ~7.5k LOC, JavaScript: ~3.9k LOC, Verilog: ~1.6k LOC)*
+> - **Pure F-BB Code (F-BB独自コードのみ / `--cleanall`・生成物 `src/{rtl,shim,sim}` 除外時):** **64,921 Lines of Code** *(総行数 80,887行 / 471ファイル / コメント 5,297行 / 空行 10,669行)*
+> - **主要言語構成:** *(Markdown/Doc: ~15.4k LOC, C/C++: ~14.5k LOC (全シナリオFW/PPA/シミュレータ基盤), JSX: ~10.5k LOC, JSON: ~8.4k LOC, Python: ~7.5k LOC, JavaScript: ~3.9k LOC, Verilog: ~1.6k LOC)*
 
 | 言語分類 (cloc) | 拡張子 | ファイル数 | 空行 (Blank) | コメント (Comment) | 実コード (Pure LOC) | 総行数 (Total Lines) | 主な構成要素と役割 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Markdown** | `.md` | 143 | 5,401 | 0 | **15,363行** | **20,764行** | システム仕様書、ADR、初学者学習ロードマップ、全42シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
-| **JSX** | `.jsx` | 23 | 789 | 328 | **10,338行** | **11,455行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx` 階層化 `+ Add Pane`, `PersistentPanelHost.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx` 同一ウィンドウ最大化, Recharts, AMR 4特化型コックピットペイン, `TransactionLoggerPane.jsx` 各種診断ペイン, HDMI `evdev` Touch 入力・`AudioWorklet` 再生トグル＆`audioPlayerStats` 公開） |
-| **C** | `.c` | 42 | 1,038 | 658 | **6,813行** | **8,509行** | 全シナリオ FW（SFS 連携 M コア・`20c`・`20d`・`24`・`25` 含む）、エミュレータデーモン |
+| **Markdown** | `.md` | 143 | 5,415 | 0 | **15,432行** | **20,847行** | システム仕様書、ADR、初学者学習ロードマップ、全42シナリオREADME/ADVANCED仕様書、PPA 開発ガイド |
+| **JSX** | `.jsx` | 23 | 789 | 330 | **10,456行** | **11,575行** | Vite + React 19 UI（Dockview, DPPA `paneRegistry.jsx` 階層化 `+ Add Pane`, `PersistentPanelHost.jsx`, `PopoutWindow.jsx`, `DockHeaderActions.jsx` 同一ウィンドウ最大化, Recharts, AMR 4特化型コックピットペイン, `TransactionLoggerPane.jsx` 各種診断ペイン, HDMI `evdev` Touch 入力・`AudioWorklet` 再生トグル＆`lastRenderedAudioRef` / `audioPlayerStats` レイテンシ計測公開） |
 | **JSON / Manifest** | `.json` | 40 | 0 | 0 | **8,412行** | **8,412行** | PPAペリフェラルマニフェスト (`fbb-plugin.json`)、ボード構造メタデータ、AMR ロボット定義 (`amr_manifest.json`)、全シナリオレイアウト契約 |
-| **C++** | `.cpp` | 24 | 939 | 976 | **5,909行** | **7,824行** | PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
 | **Python** | `.py` / CLI | 28 | 1,188 | 2,182 | **7,473行** | **10,843行** | 統合 CLI (`bin/fbb`), GTR/DTSパース・診断エンジン (`DTSParserError`)、Verilog逆生成 (`importer_verilog.py` / `emitter_gtr.py`)、コード自動生成（`u-dma-buf`・`evdev`・`ALSA` 対応含む）、GDB 拡張自動生成、PPA プラグイン自動起動、ローカル LLM 連携 (`fbb_ollama.py`)、Playwright UI 検証 |
+| **C** | `.c` | 42 | 1,038 | 658 | **6,813行** | **8,509行** | 全シナリオ FW（SFS 連携 M コア・`20c`・`20d`・`24`・`25` 含む）、エミュレータデーモン |
+| **C++** | `.cpp` | 24 | 939 | 976 | **5,909行** | **7,824行** | PPA ペリフェラルプラグイン実装、Scenario 22 & P02 AMR ros2_control ハードウェア層・運動学エンジン |
 | **JavaScript** | `.js` / `.mjs` | 5 | 359 | 144 | **3,855行** | **4,358行** | ダッシュボード WebSocket サーバー（`dashboard/server.js`）、汎用MMIO・SHM バイナリ I/O (`GET /api/shm/read`, `POST /api/shm/write`)・`input:evdev` 入力中継・`audio:pcm`/`audio:stats` 配信（FW 再起動検知含む）・プラグインメタデータ配信・トレース履歴 API、マルチコア/RTLライフサイクル管理、マルチスクリーンレイアウト永続化 API、Ollama MCP ブリッジ (`scripts/ollama_chat_mcp.mjs`) |
 | **C/C++ Header** | `.h` / `.hpp` | 46 | 241 | 350 | **1,776行** | **2,367行** | 統一 CLI パーサー (`cli_helper.hpp`)、デバイス共通ヘッダー、レジスタ定義、SFINAE特性 (`sim_traits.h`)、Shimマクロ、Mコア BSP、hardware_interface 互換層 |
 | **Verilog** | `.v` / `.sv` | 26 | 176 | 257 | **1,583行** | **2,016行** | シミュレーション対象の FPGA ハードウェア記述 (RTL: ハードウェアタイマーIP, AXI オーディオDMA, AXI4-Stream 画像フィルタ/幾何変換・XOR IP, タッチ/音声状態レジスタ IP, PWM/QEI/E-STOP回路含む) |
 | **Bourne Shell** | `.sh` | 45 | 223 | 212 | **1,280行** | **1,715行** | 自動検証ランナー（`run_tests.sh`）、シナリオ単体ランナー（`scenario_runner.sh`）、ラボ起動スクリプト（`start_lab.sh`）、プラグイン隔離検証 |
 | **CMake** | `CMakeLists.txt` / `.cmake` | 27 | 135 | 70 | **913行** | **1,118行** | マルチターゲットビルド設定（シナリオ・PPA・カーネル・ハードウェア抽象化層） |
 | **Other / Rust** | `.rs` / `.css` / 他 | 22 | 166 | 118 | **1,019行** | **1,303行** | UIスタイルシート (CSS), Mコア Rust FW, SVGアイコン, Dockerfile, 設定メタデータ |
-| **合計 (SUM Total)** | **-** | **471** | **10,655** | **5,295** | **64,734行** | **80,684行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
+| **合計 (SUM Total)** | **-** | **471** | **10,669** | **5,297** | **64,921行** | **80,887行** | **F-BB プラットフォーム全体の静的ソースコード総行数** |
 
 
 > **コード生成エンジンによる動的コード**
-> 上記の静的コードに加えて、GTR/DTSを読み込んだ際に Python スクリプトが、外部テンプレート `libfpgashim.c.template`（`u-dma-buf`・`evdev`・`ALSA` 含む約 3,890 行）を基にして **C言語 Shim (`src/shim/libfpgashim.c` / 約 3,890 行)** を動的生成するほか、**C++ シミュレーションラッパー (`src/sim/sim_main.cpp` / 約 1,470 行)**、**Verilog スケルトン (`src/rtl/vfpga_top.v` / 約 40 行)**、**Rust PAC (`fbb_pac.rs` / 約 80 行)**、**GDB 拡張スクリプト (`fbb_gdb.py` / 約 250 行)** および **`.gdbinit`** などをビルド・デバッグ時に自動生成します。
+> 上記の静的コードに加えて、GTR/DTSを読み込んだ際に Python スクリプトが、外部テンプレート `libfpgashim.c.template`（`u-dma-buf`・`evdev`・`ALSA` 含む約 3,890 行）を基にして **C言語 Shim (`src/shim/libfpgashim.c` / 約 3,890 行)** を動的生成するほか、**C++ シミュレーションラッパー (`src/sim/sim_main.cpp` / 約 1,470 行)**、**Verilog スケルトン (`src/rtl/vfpga_top.v` / シナリオ構成に応じ約 40〜150 行)**、**Rust PAC (`fbb_pac.rs` / 約 80 行)**、**GDB 拡張スクリプト (`fbb_gdb.py` / 約 250 行)** および **`.gdbinit`** などをビルド・デバッグ時に自動生成します。
 
 ### アーキテクチャにおける各言語の役割
 - **Verilog (RTL)**: テスト対象となるFPGA内の回路ロジック。

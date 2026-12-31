@@ -134,16 +134,16 @@ F-BB環境（PCシミュレーション）では、テストの利便性からTh
 
 ### 1. ポインタキャスト警告 (`-Wno-pointer-to-int-cast`, `-Wno-int-to-pointer-cast`)
 * **原因**: 
-  ARM CMSIS-RTOS2 API は、スレッドやタイマーなどのオブジェクトハンドル型（`osThreadId_t`, `osTimerId_t` 等）を `void *`（[cmsis_os2.h](CMSIS_5/CMSIS/RTOS2/Include/cmsis_os2.h#L251-L269)）として定義し、スレッド関数・タイマーコールバックへのユーザー引数も `void *argument`（64bit Linux 環境では 64bit ポインタ）として受け渡します。
-  一方、ThreadX の Linux/GNU ポート（[tx_port.h](threadx/ports/linux/gnu/inc/tx_port.h#L136-L138)）では `__x86_64__` 環境において `ULONG` が 32bit 符号なし整数（`unsigned int`）として定義されており、スレッド生成 API（`tx_thread_create`）やタイマー生成 API（`tx_timer_create`）の引数（`entry_input` / `expiration_input`）も `ULONG` 型です。
-  そのため、`stm32-mw-cmsis-rtos-tx` のラッパーコード（[cmsis_os2.c](stm32-mw-cmsis-rtos-tx/cmsis_os2.c#L791) / [L895](stm32-mw-cmsis-rtos-tx/cmsis_os2.c#L895) / [L1895](stm32-mw-cmsis-rtos-tx/cmsis_os2.c#L1895)）や ThreadX の Linux ポート（[tx_initialize_low_level.c](threadx/ports/linux/gnu/src/tx_initialize_low_level.c#L235)）において、64bit ポインタや `pthread_t` を 32bit の `ULONG` 型へキャストする箇所があり、GCC から `-Wpointer-to-int-cast` 警告が出力されていました。
+  ARM CMSIS-RTOS2 API は、スレッドやタイマーなどのオブジェクトハンドル型（`osThreadId_t`, `osTimerId_t` 等）を `void *`（`CMSIS_5/CMSIS/RTOS2/Include/cmsis_os2.h` L251–L269）として定義し、スレッド関数・タイマーコールバックへのユーザー引数も `void *argument`（64bit Linux 環境では 64bit ポインタ）として受け渡します。
+  一方、ThreadX の Linux/GNU ポート（`threadx/ports/linux/gnu/inc/tx_port.h` L136–L138）では `__x86_64__` 環境において `ULONG` が 32bit 符号なし整数（`unsigned int`）として定義されており、スレッド生成 API（`tx_thread_create`）やタイマー生成 API（`tx_timer_create`）の引数（`entry_input` / `expiration_input`）も `ULONG` 型です。
+  そのため、`stm32-mw-cmsis-rtos-tx` のラッパーコード（`stm32-mw-cmsis-rtos-tx/cmsis_os2.c` L791 / L895 / L1895）や ThreadX の Linux ポート（`threadx/ports/linux/gnu/src/tx_initialize_low_level.c` L235）において、64bit ポインタや `pthread_t` を 32bit の `ULONG` 型へキャストする箇所があり、GCC から `-Wpointer-to-int-cast` 警告が出力されていました。
 * **抑制目的**: 
   本シナリオではポインタ値自体ではなくテスト用の引数（`NULL` 等）や乱数シードとして扱っており、実動作上問題はないため、ビルドログをクリーンに保つ目的で `-Wno-pointer-to-int-cast`（およびシナリオ12と共通の 64bit シミュレーション向け警告抑制セットである `-Wno-int-to-pointer-cast`）を指定しています。なお、実機（Cortex-M 等の 32bit マイコン）向けビルドでは、ポインタも `ULONG` も共に 32bit となるため、サイズ不一致による警告は元々発生しません。
 
 ### 2. データ変換オーバーフロー警告の抑制 (`-Wno-overflow`)
 * **設定理由**: 
   [CMakeLists.txt](CMakeLists.txt#L138) では、シナリオ12（CMSIS-RTOS2 FreeRTOS 版）と共通の 64bit Linux シミュレーション向けコンパイルオプションとして `-Wno-overflow` も併せて指定しています。
-  （※ シナリオ12で使用している `ARM-software/CMSIS-FreeRTOS` の `cmsis_os2.c` では `osThreadFlags*` 等のエラー処理における `(uintptr_t)` キャストに伴って `-Woverflow` 警告が発生していましたが、本シナリオの `stm32-mw-cmsis-rtos-tx` 版 [cmsis_os2.c](stm32-mw-cmsis-rtos-tx/cmsis_os2.c#L1777-L1780) では `osThreadFlags*` 関数群は未実装であり、`(uintptr_t)` キャストも行われていません。サードパーティ製 RTOS / ラッパーコードを無改造のまま 64bit ホスト環境でクリーンにビルドするための共通オプションとして維持しています）
+  （※ シナリオ12で使用している `ARM-software/CMSIS-FreeRTOS` の `cmsis_os2.c` では `osThreadFlags*` 等のエラー処理における `(uintptr_t)` キャストに伴って `-Woverflow` 警告が発生していましたが、本シナリオの `stm32-mw-cmsis-rtos-tx` 版 `stm32-mw-cmsis-rtos-tx/cmsis_os2.c`（L1777–L1780 ※上記外部ソース群はビルド時にクローン生成されます）では `osThreadFlags*` 関数群は未実装であり、`(uintptr_t)` キャストも行われていません。サードパーティ製 RTOS / ラッパーコードを無改造のまま 64bit ホスト環境でクリーンにビルドするための共通オプションとして維持しています）
 
 ---
 

@@ -6,7 +6,7 @@
 
 このシナリオでは、Linuxの標準的なネットワーク機能（SocketCAN）を使って、車載ECUと診断テスターの通信を体験します！
 
-![FPGA-BoardlessBench (F-BB) AroundView Dashboard](assets/dashboard.gif)
+![FPGA-BoardlessBench (F-BB) SocketCAN ECU Dashboard](assets/dashboard.gif)
 
 ---
 

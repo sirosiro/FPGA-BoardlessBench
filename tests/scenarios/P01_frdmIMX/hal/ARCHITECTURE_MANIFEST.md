@@ -69,7 +69,6 @@ GPIOの入力/出力の方向（`IGpioController::Direction`）を実行時のAP
 
 ```mermaid
 classDiagram
-classInterface
     class ISerialPort {
         <<interface>>
         +open(device_path : string) bool*
@@ -121,6 +120,7 @@ classInterface
     class IDisplaySink {
         <<interface>>
         +initialize() bool*
+        +getBackBuffer() VideoFrame*
         +outputFrame(frame : const VideoFrame&) bool*
         +terminate() void*
     }
@@ -493,7 +493,7 @@ GPIO制御のようなハードウェア低レイヤのHAL設計において、*
 * **ウォッチドッグタイマ (WDT) 生存ハートビート**:
   `watchLoop` スレッドがハングアップしていないことを外部/シミュレータに証明するため、ポーリングループの先頭で生存キー（`0x5555` と `0xAAAA`）を交互に `wdog_heartbeat_` 疑似レジスタに書き込みます。スレッドのフリーズはWDTタイムアウトに直結し、ハードウェアが安全にリセットされます。
 * **レジスタ書き込み確認 (Write Verification)**:
-  `writePin` / `writePinIL` の引数 `verify` を `true` に指定すると、書き込み直後に物理レジスタから値を読み戻して照合します。バスの異常や電気的な不一致が生じた場合は即座にアボートします。
+  `writePin` / `writePinIL` の引数 `verify` を `Verification::Enable` に指定すると、書き込み直後に物理レジスタから値を読み戻して照合します。バスの異常や電気的な不一致が生じた場合は即座にアボートします。
 * **デジタルノイズフィルタ (Glitch Filter) 選択**:
   割り込み登録 `registerInterrupt` の `use_filter` 引数を `true` にすると、5msサンプリングで4回連続（20ms）して状態が安定した場合のみ変化を検知します。`false` に指定した場合は、即時応答モードとなり、オーバーヘッドとレイテンシが排除されます。
 * **ビットマスクによるインターロック対象ピンの誤操作防止**:
@@ -508,7 +508,7 @@ GPIO制御のようなハードウェア低レイヤのHAL設計において、*
 * **実機におけるゼロコピー経路（パイプライン）の維持**:  
   API設計上 `VideoFrame` を渡す形式にしており、本番用の `ImxDisplaySink` 等のハードウェア具象実装においては、CPUへのメモリコピーバック（`glReadPixels`）やピクセルコピーを必要とせず、直接 GPU バッファハンドル（DMA-BUF等）をディスプレイエンジン（DRM/KMS）へ直接ゼロコピーパスで紐付ける構造にするため、追加の処理遅延は発生しません。
 * **ホストファイルI/Oの非同期スレッド分離**:  
-  ホスト（F-BB）上でのみ実行される `/tmp/hdmi_output.bmp` へのBMPファイル書き込み処理は、メインの処理・制御ループをブロックしないよう、専用のバックグラウンドスレッド（`hdmi_thread_`）内で非同期的に実行されます。これにより、メインループの制御ジッタを防止しています。
+  ホスト（F-BB）上でのみ実行される `/tmp/hdmi_output.bmp` へのBMPファイル書き込み処理は、メインの処理・制御ループをブロックしないよう、専用のバックグラウンドスレッド（`writer_thread_`）内で非同期的に実行されます。これにより、メインループの制御ジッタを防止しています。
 
 
 ---
@@ -520,7 +520,7 @@ i.MX 95 および i.MX 8M Plus のような高性能SoC評価ボードでは、�
 F-BB環境では、実機GPU（MaliやVivante）の代わりにホスト環境の Mesa ソフトウェアレンダリングライブラリを利用し、**「透過的」**かつ**「無修正のアプリケーションファームウェア」**でOpenGL ES処理をシミュレートする機構を備えています。
 
 * **`FORCE_MESA_FALLBACK` 環境変数による制御**:
-  SoCタイプの自動検出（compatible 判定）により実機ボードではないと判定された場合、あるいは環境変数 `FORCE_MESA_FALLBACK=1` が明示されている場合、HALファクトリは本番機用クラスではなく、透過的に **Mesa Surfaceless EGL** をバインドするエミュレーションクラス（`HostGlesProcessor`）のインスタンスを生成してアプリへ返却します。
+  環境変数 `FORCE_MESA_FALLBACK=1`（または `true`）が明示されている場合のみ、HALファクトリ（`HalFactory::createVideoProcessor()`）は本番機用クラスではなく、透過的に **Mesa Surfaceless EGL** をバインドするエミュレーションクラス（`HostGlesProcessor`）のインスタンスを生成してアプリへ返却します（未指定時は `soc_type` に応じて `Imx8mpGlesProcessor` または `Imx95GlesProcessor` を返却）。
 
 ### 8.2. マルチテクスチャによる4画面合成 (Stitching) と幾何・色調補正のGLSL実装
 `HostGlesProcessor` の `processFrame` では、4台の入力カメラに対応する 4 つのテクスチャをマルチテクスチャユニット（`GL_TEXTURE0` 〜 `3`）にバインドし、GLSL（フラグメントシェーダー）内で同時にサンプリングして 2x2 Layout に配置（田の字型合成）します。

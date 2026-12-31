@@ -20,9 +20,13 @@ F-BB が「プリリクエスト」として要求する主要ツールとのラ
 ## 3. 実装上のライセンス構成
 
 ### A. 外部ライブラリ (npm)
-ダッシュボード（Node.js / React）で使用している主要ライブラリ（`express`, `socket.io`, `react` 等）は、すべて MIT または互換ライセンス（ISC, BSD 等）であり、MIT ライセンスでの配布に支障はありません。
+ダッシュボード（Node.js / React）で使用している主要ライブラリ（`express`, `socket.io`, `chokidar`, `cors`, `react`, `dockview-react`, `recharts`, `three` [MIT]、`lucide-react` [ISC] 等）は、すべて MIT または互換ライセンス（ISC, BSD 等）であり、MIT ライセンスでの配布に支障はありません（※ `dashboard/package.json` 自体の `"license"` フィールドは `"ISC"`）。
 
-### B. Shim 層 (LD_PRELOAD) の扱い
+### B. ビルド時に動的取得されるシナリオ別外部 OSS 依存
+一部の RTOS / マルチコア検証シナリオの `CMakeLists.txt` は、ビルド時に以下の外部リポジトリを動的取得（`git clone` / Cargo 依存等）します。これら外部ソースは Git 管理対象外であり、`./tests/run_tests.sh --clean --cleanall` で削除できます。
+- `FreeRTOS-Kernel`, `eclipse-threadx/threadx`, `ARM-software/CMSIS_5`, `ARM-software/CMSIS-FreeRTOS`, `STMicroelectronics/stm32-mw-cmsis-rtos-tx`, `sirosiro/simple-functions-scheduler`, OpenAMP / Rust クレート群
+
+### C. Shim 層 (LD_PRELOAD) の扱い
 F-BB の Shim ライブラリ (`libfpgashim.so`) は、ターゲットアプリケーションと実行時に動的リンクされます。MIT ライセンスを適用することで、ユーザーのアプリケーションがどのようなライセンス（商用・GPL 等）であっても、その利用を制限することはありません。
 
 ## 4. ユーザー利用上の注意点（免責事項）

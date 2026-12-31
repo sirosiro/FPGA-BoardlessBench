@@ -48,7 +48,7 @@ DTS の `compatible` 属性の記述を変更するだけで、実在する Adaf
 
 ## 4. 構成ファイル
 
-- **`fbb-plugin.json`**: プラグイン定義マニフェスト（`compatible` マッピング、`7seg_display` コントロール宣言）。
+- **`fbb-plugin.json`**: プラグイン定義マニフェスト（`compatible` マッピング、`segment_array`（red / holtek）および `7seg_display`（他 4 色、`GenericPeripheralPane` で正規化）コントロール宣言）。
 - **`board.svg`**: 1:1 ピクセルパーフェクト基板ベクターアセット（黒色PCB、表示窓枠、ピンアサイン `CLK`, `DAT`, `VCC`, `GND`）。
-- **`ht16k33.cpp`**: C++ エミュレータ（`I2cSlave` を継承。オシレータ `0x21`、点滅 `0x81`~`0x87`、輝度 `0xE0`~`0xEF`、表示RAM `0x00`~`0x0F` エミュレーション）。
+- **`ht16k33.cpp`**: C++ エミュレータ（`I2cSlave` を継承。オシレータ `0x21`、表示/点滅制御 `0x80`〜`0x8F`（`0x80` OFF / `0x81`〜`0x87` ON・点滅レート設定）、輝度 `0xE0`〜`0xEF`、表示RAM `0x00`〜`0x0F` エミュレーション）。
 - **`ht16k33.dtsi`**: 標準デバイスツリーインクルードファイル。

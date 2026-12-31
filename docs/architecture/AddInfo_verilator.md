@@ -1,5 +1,5 @@
 # Verilator とは
-[Verilator](https://www.veripool.org/verilator/)（ベリレータ）は一言で言えば **「世界最速級のオープンソース・オープンソース HDL（ハードウェア記述言語）シミュレータ」** です。
+[Verilator](https://www.veripool.org/verilator/)（ベリレータ）は一言で言えば **「世界最速級のオープンソース HDL（ハードウェア記述言語）シミュレータ」** です。
 
 特に、C++やSystemCに変換してシミュレーションを行う「サイクル精度（Cycle-accurate）」のシミュレータとして、半導体設計や組込みシステム開発の現場で非常に高く評価されています。
 

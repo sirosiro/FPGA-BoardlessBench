@@ -132,7 +132,7 @@
 * **背景と課題**:
   実機 FPGA/SoC で FW が Read-Only レジスタや未定義アドレスへ誤って Write を行った際、ハードウェアが暗黙に無視（Silent Failure）するため、波形アナライザ等での原因究明に長時間を要していました。
 * **決定事項**:
-  1. **DTS レジスタアクセスマスク拡張とデフォルト `RW` 補完**: `config.dts` 内で `"STATUS @ 0x04 : RO"` や `"TRIG @ 0x08 : WO"` の属性指定をサポート。属性省略時は自動で `: RW` として処理し、全 32 テストシナリオ（当時、現行 39 シナリオ）に対する 100% 完全上位互換性を保証。
+  1. **DTS レジスタアクセスマスク拡張とデフォルト `RW` 補完**: `config.dts` 内で `"STATUS @ 0x04 : RO"` や `"TRIG @ 0x08 : WO"` の属性指定をサポート。属性省略時は自動で `: RW` として処理し、全 32 テストシナリオ（当時、現行 42 シナリオ）に対する 100% 完全上位互換性を保証。
   2. **C-Shim 内アクセス違反のアサーション検出**: `libfpgashim.so` にて Read-Only レジスタへの Write や Write-Only レジスタからの Read 試行をリアルタイム捕捉。標準エラー出力へ赤字アサートメッセージを即時出力するとともに、`/tmp/fbb_protocol_violations.log` へ構造化ログを追記。
   3. **DTS 括弧付き論理名記法 `NAME(LOGICAL)` と ASan / ガードページとの完全共存**: 括弧付き論理名パースに干渉せず、AddressSanitizer や `PROT_NONE` ガードページと合わせて多層防御を形成。
   4. **実機透過性100%とアサーションエンジンのトレードオフ境界の明確化**: ホスト環境での超高速な生のポインタ直叩き（例: `*(volatile uint32_t*)ptr = val`）は実機透過性100%を優先し、シミュレータ専用ロジックを持ち込まずオーバーヘッドゼロでネイティブ動作します。Transaction Logger やリアルタイムアクセス違反チェック機能は、C-Shim トラッカー関数（`fbb_write_reg` / `fbb_read_reg`）や HAL API を介したアクセスにおいて発動します。これによりFWコードの実機透過性とデバッグログ解析性の双方が両立されます。
@@ -195,18 +195,18 @@
   2. **パーサーの後方互換性とフォールバック**:
      `scripts/vfpga/parser.py` において `/include/` および `#include` 構文の再帰的展開と `&label` ノード参照マージ（ノード名フォールバックを含む）をサポート。テストランナーおよび CLI（`bin/fbb`）は `config.gtr` を最優先で探索し、存在しない場合は既存の `config.dts` へ透過的にフォールバック。
   3. **エコシステム全体への一括展開**:
-     F-BB コア（現行 39 シナリオ：うちレジスタ定義を持つ 32 シナリオを `config.gtr` 分離、残り 7 シナリオは純粋な `config.dts` のみ）、`RetroCoreTracer-FBB`、`SpaceGuidance-FBB`、`GridAligner-FBB` の全プロジェクトにおいて、一貫して `config.dts` と `config.gtr` の分離を推進・適用。
+     F-BB コア（現行 42 シナリオ：うちレジスタ定義を持つ 35 シナリオを `config.gtr` 分離、残り 7 シナリオは純粋な `config.dts` のみ）、`RetroCoreTracer-FBB`、`SpaceGuidance-FBB`、`GridAligner-FBB` の全プロジェクトにおいて、一貫して `config.dts` と `config.gtr` の分離を推進・適用。
 * **設計根拠**:
   初学者がプロフェッショナルな組み込み Linux 開発への第一歩を踏み出す際、誤ったアンチパターンを植え付けることなく、Linux 標準の正しいデバイスツリーを体得させると同時に、F-BB の強みであるアジャイルな仮想ハードウェアプロトタイピングの利便性を完璧に両立させるための最重要の倫理的・技術的決定です。
 
-#### **ADR #016: 外部ハードウェア仕様からの `config.dts` / `config.gtr` 抽出・生成パイプライン (`v2gtr` / `fbb import`) の導入**
+#### **ADR #016: 外部ハードウェア仕様からの `config.dts` / `config.gtr` 抽出・生成パイプライン (`fbb import` / `convert`) の導入**
 * **背景と課題**:
   既存の FPGA IP や Verilog HDL 回路を F-BB へ持ち込む際、レジスタマップを手作業で DTS/GTR へ書き起こす作業は転記ミスを誘発し、実機 FPGA 資産の導入における負担となっていました。
 * **決定事項**:
   1. **HDL 静的解析エンジン (`VerilogImporter`)**:
      Verilog ソースコードから `case (addr)` や `if (addr == ...)` によるアドレスデコード、`assign r_data = ... ? ... : ...` による三項演算子での読み出し、パラメータ定数、およびインラインコメント注記を抽出し、メモリマップドレジスタ仕様を自動特定。
   2. **標準 DTS / GTR ペア出力 (`GtrEmitter`)**:
-     解析結果から、upstream Linux 完全準拠の `config.dts` とノード参照結合形式の `config.gtr` を自動出力する CLI コマンド `fbb import`（別名 `v2gtr`）を統合。
+     解析結果から、upstream Linux 完全準拠の `config.dts` とノード参照結合形式の `config.gtr` を自動出力する CLI コマンド `fbb import`（別名 `convert`、内部抽出モジュールは `scripts/v2gtr.py`）を統合。
 * **設計根拠**:
   手動記述コストと人的エラーをゼロにし、既存の Verilog/SystemVerilog 資産をワンコマンドで F-BB 上の仮想ベンチへと即座に移行可能にするため。
 

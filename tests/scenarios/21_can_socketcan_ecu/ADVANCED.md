@@ -19,7 +19,7 @@ graph TD
 
     subgraph "Interception & Emulation"
         Shim["libfpgashim.so (Socket Intercept)"]
-        SHM["Shared Memory / UNIX Socket (/tmp/fbb_can_0)"]
+        SHM["Shared Memory Ring (/dev/shm/fbb_can_ring0)\n+ UNIX Socket (/tmp/fbb_can_p0/)"]
     end
 
     subgraph "Dashboard (Port 8080)"

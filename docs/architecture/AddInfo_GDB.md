@@ -111,7 +111,7 @@ F-BB では、Verilog RTL (`vfpga_top.v`) も Verilator によって C++ クラ�
 gdb ./vfpga_sim
 
 (gdb) break main              # シミュレーションメインループ前後にブレークを設定
-(gdb) run tests/scenarios/01b_uio_irq_interrupt/config.gtr
+(gdb) run                     # ※config.gtr/SHM 定義はビルド時に vfpga_sim へ反映済み（変更時は再ビルド）
 (gdb) print top->clk          # RTLクロック信号の状態を表示（※信号名は対象シナリオの vfpga_top.v に依存）
 ```
 
@@ -129,12 +129,12 @@ make -j$(nproc)
 ```
 
 ### ② Guard Page による `SIGSEGV` 発動時の捕捉
-F-BB では、DTS 未定義のアドレスへ誤アクセスした際、C-Shim がガードページ (`mprotect(PROT_NONE)`) を発動させて `SIGSEGV` を発生させます。GDB 配下で実行しておくことで、不正アクセスが発生した瞬間に正確なソースコード行とスタックトレースを補獲できます。
+F-BB では、DTS 未定義のアドレスへ誤アクセスした際、C-Shim が配置した 4KB ガードページ (`mmap(..., PROT_NONE, ...)`) により `SIGSEGV` を発生させます。GDB 配下で実行しておくことで、不正アクセスが発生した瞬間に正確なソースコード行とスタックトレースを捕捉できます。
 
 ```bash
 (gdb) run
 # Program received signal SIGSEGV, Segmentation fault.
-# 0x00007ffff7f12345 in main () at app_main.c:42
+# 0x00007ffff7f12345 in main () at main.c:42
 (gdb) backtrace               # スタックトレースの表示
 ```
 

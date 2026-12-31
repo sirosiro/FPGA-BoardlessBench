@@ -231,6 +231,7 @@ endmodule
 
 ---
 
+<a id="timing-and-handshake"></a>
 ### 5. タイミング制約とハンドシェイク同期設計 {#timing-and-handshake}
 
 F-BB環境におけるHW/FW協調動作のタイミング特性と、タイミング問題を回避するためのベストプラクティスを解説します。
@@ -278,7 +279,11 @@ F-BBのアーキテクチャが「既存コードの改変が不要（透過的�
 3. **DTS と GTR 分離による実機互換性**:
     `config.dts` を upstream Linux 準拠のまま維持し、仮想レジスタ定義（`registers = ...;`）を `config.gtr` へ分離しているため、実機 PetaLinux / Yocto 環境へ `config.dts` を1行も修正せずそのまま投入・ビルドできます。
 4. **実行・検証コマンド**:
-    全 38 シナリオ（`01`〜`23`, `P01`, `P02`, `S01`）の一括回帰テストには統合 CLI の `fbb test` を使用してください（※`./tests/run_tests.sh` は `[0-9]*` シナリオのみを対象とし、`P*` / `S*` シナリオはスキップします）。
+    全 42 シナリオ（`01`〜`25`, `P01`, `P02`, `S01`）の一括回帰テストには統合 CLI の `fbb test` を使用してください（※`./tests/run_tests.sh` は `[0-9]*` シナリオ 39 件のみを対象とし、`P*` / `S*` シナリオはスキップします）。
+    - 単体ランナー `tests/scenario_runner.sh` の主要オプション: `--build-only` (`-b`), `--skip-build` (`-s`), `--clean` (`-c`), `--distclean`, `--chaos`, `--seed`, `--chaos-rate`, `--chaos-targets`, `--stall-min`, `--stall-max`, `--plant-sync`, `--plant-sync-reg`, `--plant-start-gate`。
+    - 新規仮想デバイス種別の参考シナリオ: `u-dma-buf`（[20d_udmabuf_dma_stream](scenarios/20d_udmabuf_dma_stream/README.md)）、`evdev` タッチ入力（[24_hdmi_evdev_touch](scenarios/24_hdmi_evdev_touch/README.md)）、最小 `ALSA` PCM 再生（[25_alsa_audio_pcm](scenarios/25_alsa_audio_pcm/README.md)）。
+5. **Playwright UI スモークテスト（任意導入）**:
+    ダッシュボードや DPPA ペイン変更時の回帰検証用に、[tests/ui_smoke/check_dashboard.py](ui_smoke/check_dashboard.py)（依存: `tests/ui_smoke/requirements-ui.txt`）を提供しています。`tests/regression_test.py` からは `--ui` / `--ui-only` / `--ui-strict` / `--ui-url` / `--ui-scenario` / `--ui-lab` オプションで連携し、各シナリオ `README.md` 内の `<!-- fbb-ui-expect {...} -->` ディレクティブで期待要素を検証できます（標準回帰テストには必須化されていません）。
 
 ---
 

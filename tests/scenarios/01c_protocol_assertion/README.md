@@ -76,9 +76,9 @@ flowchart LR
 ./start_lab.sh tests/scenarios/01c_protocol_assertion/
 ```
 
-ブラウザ（http://localhost:8080）を開くと、`fbb_layout.json` により **「GPIO / Pin Array」**（`vfpga_gpio`: `/dev/uio1`）、**「UART Console」**（`vfpga_uart`: `/dev/ttyUL0`）、**「Transaction Logger」** などのペインが表示されます。以下の操作で正常アクセスとプロトコル違反をリアルタイムに発生させ、**「Transaction Logger」** に警告アラートが流れる様子を確認できます。
+ブラウザ（http://localhost:8080）を開くと、`fbb_layout.json` により **「GPIO / Pin Array」**（`vfpga_gpio`: `/dev/uio1`）、**「UART: vfpga_uart」**（`vfpga_uart`: `/dev/ttyUL0`）、**「Transaction Logger」** などのペインが表示されます。以下の操作で正常アクセスとプロトコル違反をリアルタイムに発生させ、**「Transaction Logger」** に警告アラートが流れる様子を確認できます。
 
-| GPIO Pin (`GPIO / Pin Array`) | UART キー (`UART Console`) | 実行される操作 | 結果 |
+| GPIO Pin (`GPIO / Pin Array`) | UART キー (`UART: vfpga_uart`) | 実行される操作 | 結果 |
 | :--- | :--- | :--- | :--- |
 | **Pin 0** (Bit 0) | **`1`** | `CTRL` (`0x00`) への正常書き込み | `[OK] WRITE` |
 | **Pin 1** (Bit 1) | **`2`** | `STATUS` (`0x04`) からの正常読み出し | `[OK] READ` |

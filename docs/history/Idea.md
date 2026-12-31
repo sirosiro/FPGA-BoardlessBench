@@ -19,7 +19,7 @@
 ### 構成イメージ
 1.  **FW（Linuxアプリ）:** 修正なし、あるいは再コンパイルのみ。
 2.  **Wrapperライブラリ:** `mmap` や `ioctl` をフックするスタブ。
-3.  **回路ロジック:** Verilogから `[Verilator](../architecture/AddInfo_verilator.md)` 等でC++モデルに変換したもの。
+3.  **回路ロジック:** Verilogから [Verilator](../architecture/AddInfo_verilator.md) 等でC++モデルに変換したもの。
 4.  **通信層:** アプリと回路モデルの間を共有メモリ（Shared Memory）やUnixドメインソケットで接続。
 
 

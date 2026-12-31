@@ -1,7 +1,7 @@
 # FPGA-BoardlessBench (F-BB) ロードマップ
 
 本ドキュメントは、FPGA-BoardlessBench (F-BB) の今後の進化に向けた開発ロードマップです。  
-すでに実現・統合された機能（AXI GPIO, UART, I2C, SPI, SocketCAN, 仮想 SD カード, PPA/DPPA プラグイン, UIO 非同期 IRQ, プロトコル・アサーション, 決定論的カオス障害注入 / AxiStallEngine, Plant-in-the-Loop (`FbbPlantBridge`), GTR 分離, Linux + RTOS/ベアメタル/Rust AMP 等）については [README.md](../../README.md)、[ARCHITECTURE_MANIFEST.md](../../ARCHITECTURE_MANIFEST.md) および [AddInfo_history.md](./AddInfo_history.md) を参照してください。
+すでに実現・統合された機能（AXI GPIO, UART, I2C, SPI, SocketCAN, 仮想 SD カード, PPA/DPPA プラグイン, UIO 非同期 IRQ, プロトコル・アサーション, 決定論的カオス障害注入 / AxiStallEngine, Plant-in-the-Loop (`FbbPlantBridge`), GTR 分離, Linux + RTOS/ベアメタル/Rust AMP 等）および `plugins/` 配下の外部エコシステムプラグイン（`RetroCoreTracer-FBB` / `SpaceGuidance-FBB` / `GridAligner-FBB` / `SoundLab-FBB`）については [README.md](../../README.md)、[ARCHITECTURE_MANIFEST.md](../../ARCHITECTURE_MANIFEST.md) および [AddInfo_history.md](./AddInfo_history.md) を参照してください。
 
 ---
 
