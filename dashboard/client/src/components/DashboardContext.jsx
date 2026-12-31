@@ -153,12 +153,17 @@ export const DashboardProvider = ({ children }) => {
     trims: 0,
     drops: 0,
     sampleRate: 48000,
+    baseLatencyMs: null,
+    outputLatencyMs: null,
+    timestampDeltaMs: null,
   });
   const [audioPcmCount, setAudioPcmCount] = useState(0);
   const audioCtxRef = useRef(null);
   const audioNodeRef = useRef(null);
   const audioEnabledRef = useRef(false);
   const lastAudioPcmRef = useRef(null);
+  const lastRenderedAudioRef = useRef(null);
+  const renderedAudioSeqRef = useRef(0);
   const lastAlsaApplPtrRef = useRef(null);
   const hdmiBlobUrlsRef = useRef([]);
   const hasAlsa = Boolean(manifest?.devices?.some((d) => d.type === 'alsa'));
@@ -195,6 +200,13 @@ export const DashboardProvider = ({ children }) => {
                     this.trims = 0;
                     this.drops = 0;
                     this.statTick = 0;
+                    // Fixed-size DAC output tap ring (zero allocation in process()) for speaker-synced visualization
+                    this.tapCap = 1024;
+                    this.tapL = new Float32Array(this.tapCap);
+                    this.tapR = new Float32Array(this.tapCap);
+                    this.tapPos = 0;
+                    this.tapTick = 0;
+                    this.tapDirty = false;
                     this.port.onmessage = (e) => {
                       const d = e.data;
                       if (!d) return;
@@ -210,6 +222,11 @@ export const DashboardProvider = ({ children }) => {
                         this.trims = 0;
                         this.drops = 0;
                         this.statTick = 0;
+                        this.tapL.fill(0);
+                        this.tapR.fill(0);
+                        this.tapPos = 0;
+                        this.tapTick = 0;
+                        this.tapDirty = false;
                         this.port.postMessage({
                           type: 'stats',
                           avail: 0,
@@ -280,6 +297,40 @@ export const DashboardProvider = ({ children }) => {
                         outL[i] = this.lastL;
                         if (outR) outR[i] = this.lastR;
                       }
+                      const curL = outL[i];
+                      const curR = outR ? outR[i] : curL;
+                      this.tapL[this.tapPos] = curL;
+                      this.tapR[this.tapPos] = curR;
+                      this.tapPos = (this.tapPos + 1) % this.tapCap;
+                      if (this.primed || curL !== 0 || curR !== 0) {
+                        this.tapDirty = true;
+                      }
+                    }
+                    this.tapTick += outL.length;
+                    if (this.tapTick >= 1600) {
+                      this.tapTick = 0;
+                      if (this.tapDirty) {
+                        const outTapL = new Float32Array(this.tapCap);
+                        const outTapR = new Float32Array(this.tapCap);
+                        const first = this.tapCap - this.tapPos;
+                        outTapL.set(this.tapL.subarray(this.tapPos), 0);
+                        outTapL.set(this.tapL.subarray(0, this.tapPos), first);
+                        outTapR.set(this.tapR.subarray(this.tapPos), 0);
+                        outTapR.set(this.tapR.subarray(0, this.tapPos), first);
+                        this.port.postMessage(
+                          {
+                            type: 'tap',
+                            left: outTapL,
+                            right: outTapR,
+                            sampleRate,
+                            contextTime: (typeof currentTime === 'number' ? currentTime : 0) + (outL.length / sampleRate),
+                          },
+                          [outTapL.buffer, outTapR.buffer]
+                        );
+                        if (!this.primed && this.lastL === 0 && this.lastR === 0) {
+                          this.tapDirty = false;
+                        }
+                      }
                     }
                     this.statTick += outL.length;
                     if (this.statTick >= 24000) {
@@ -291,7 +342,8 @@ export const DashboardProvider = ({ children }) => {
                         underruns: this.underruns,
                         trims: this.trims,
                         drops: this.drops,
-                        sampleRate
+                        sampleRate,
+                        contextTime: (typeof currentTime === 'number' ? currentTime : 0) + (outL.length / sampleRate),
                       });
                     }
                     return true;
@@ -302,17 +354,69 @@ export const DashboardProvider = ({ children }) => {
               const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: 'application/javascript' }));
               await ctx.audioWorklet.addModule(blobUrl);
               URL.revokeObjectURL(blobUrl);
+              const readAudioLatency = (audioCtx, workletTime) => {
+                if (!audioCtx) {
+                  return { baseLatencyMs: null, outputLatencyMs: null, timestampDeltaMs: null, outputContextTime: null };
+                }
+                const baseLatencyMs = Number.isFinite(audioCtx.baseLatency)
+                  ? Math.round(audioCtx.baseLatency * 10000) / 10
+                  : null;
+                const outputLatencyMs = Number.isFinite(audioCtx.outputLatency)
+                  ? Math.round(audioCtx.outputLatency * 10000) / 10
+                  : null;
+                let outputContextTime = null;
+                let timestampDeltaMs = null;
+                if (typeof audioCtx.getOutputTimestamp === 'function') {
+                  try {
+                    const ots = audioCtx.getOutputTimestamp();
+                    if (ots && typeof ots.contextTime === 'number' && ots.contextTime > 0) {
+                      outputContextTime = ots.contextTime;
+                      const refTime = (typeof workletTime === 'number' && workletTime > 0) ? workletTime : audioCtx.currentTime;
+                      if (Number.isFinite(refTime) && refTime >= ots.contextTime) {
+                        timestampDeltaMs = Math.round((refTime - ots.contextTime) * 10000) / 10;
+                      }
+                    }
+                  } catch { /* ignore unsupported getOutputTimestamp */ }
+                }
+                return { baseLatencyMs, outputLatencyMs, timestampDeltaMs, outputContextTime };
+              };
               const node = new AudioWorkletNode(ctx, 'fbb-pcm-player', { outputChannelCount: [2] });
               node.port.onmessage = (ev) => {
                 const st = ev.data;
-                if (!st || st.type !== 'stats') return;
+                if (!st) return;
+                const lat = readAudioLatency(audioCtxRef.current, st.contextTime);
+                if (st.type === 'tap') {
+                  // Ref-only write: zero React re-renders for non-visualizing scenarios/panes
+                  const renderTime = (typeof st.contextTime === 'number' && st.contextTime > 0)
+                    ? st.contextTime
+                    : (audioCtxRef.current ? audioCtxRef.current.currentTime : 0);
+                  renderedAudioSeqRef.current += 1;
+                  lastRenderedAudioRef.current = {
+                    left: st.left,
+                    right: st.right,
+                    sampleRate: st.sampleRate || 48000,
+                    channels: 2,
+                    seq: renderedAudioSeqRef.current,
+                    ts: Date.now(),
+                    renderTime,
+                    outputContextTime: lat.outputContextTime,
+                    baseLatencyMs: lat.baseLatencyMs,
+                    outputLatencyMs: lat.outputLatencyMs,
+                    timestampDeltaMs: lat.timestampDeltaMs,
+                  };
+                  return;
+                }
+                if (st.type !== 'stats') return;
                 setAudioPlayerStats(prev => (
                   prev.avail === st.avail &&
                   prev.primed === st.primed &&
                   prev.underruns === st.underruns &&
                   prev.trims === st.trims &&
                   prev.drops === st.drops &&
-                  prev.sampleRate === st.sampleRate
+                  prev.sampleRate === st.sampleRate &&
+                  prev.baseLatencyMs === lat.baseLatencyMs &&
+                  prev.outputLatencyMs === lat.outputLatencyMs &&
+                  prev.timestampDeltaMs === lat.timestampDeltaMs
                 ) ? prev : {
                   avail: st.avail,
                   primed: st.primed,
@@ -320,6 +424,9 @@ export const DashboardProvider = ({ children }) => {
                   trims: st.trims,
                   drops: st.drops,
                   sampleRate: st.sampleRate || 48000,
+                  baseLatencyMs: lat.baseLatencyMs,
+                  outputLatencyMs: lat.outputLatencyMs,
+                  timestampDeltaMs: lat.timestampDeltaMs,
                 });
               };
               node.connect(ctx.destination);
@@ -340,9 +447,15 @@ export const DashboardProvider = ({ children }) => {
       if (audioNodeRef.current) {
         audioNodeRef.current.port.postMessage({ cmd: 'reset' });
       }
+      lastRenderedAudioRef.current = null;
       setAudioPlayerStats(prev => (
-        prev.avail === 0 && !prev.primed && prev.underruns === 0 && prev.trims === 0 && prev.drops === 0
-      ) ? prev : { avail: 0, primed: false, underruns: 0, trims: 0, drops: 0, sampleRate: prev.sampleRate || 48000 });
+        prev.avail === 0 && !prev.primed && prev.underruns === 0 && prev.trims === 0 && prev.drops === 0 &&
+        prev.baseLatencyMs === null && prev.outputLatencyMs === null && prev.timestampDeltaMs === null
+      ) ? prev : {
+        avail: 0, primed: false, underruns: 0, trims: 0, drops: 0,
+        sampleRate: prev.sampleRate || 48000,
+        baseLatencyMs: null, outputLatencyMs: null, timestampDeltaMs: null,
+      });
       audioCtxRef.current.suspend().catch(() => {});
     }
   }, [hdmiAudioEnabled, hasAlsa]);
@@ -461,12 +574,18 @@ export const DashboardProvider = ({ children }) => {
       if (restarted) {
         // Clear stale PCM residue from previous FW session inside AudioWorklet and scope ref
         lastAudioPcmRef.current = null;
+        lastRenderedAudioRef.current = null;
         if (audioNodeRef.current) {
           audioNodeRef.current.port.postMessage({ cmd: 'reset' });
         }
         setAudioPlayerStats(prev => (
-          prev.avail === 0 && !prev.primed && prev.underruns === 0 && prev.trims === 0 && prev.drops === 0
-        ) ? prev : { avail: 0, primed: false, underruns: 0, trims: 0, drops: 0, sampleRate: prev.sampleRate || 48000 });
+          prev.avail === 0 && !prev.primed && prev.underruns === 0 && prev.trims === 0 && prev.drops === 0 &&
+          prev.baseLatencyMs === null && prev.outputLatencyMs === null && prev.timestampDeltaMs === null
+        ) ? prev : {
+          avail: 0, primed: false, underruns: 0, trims: 0, drops: 0,
+          sampleRate: prev.sampleRate || 48000,
+          baseLatencyMs: null, outputLatencyMs: null, timestampDeltaMs: null,
+        });
       }
       setAudioStats(st);
     };
@@ -823,6 +942,7 @@ export const DashboardProvider = ({ children }) => {
     audioPlayerStats,
     audioPcmCount,
     lastAudioPcmRef,
+    lastRenderedAudioRef,
     updateHdmiAudioDeclared,
     updateHdmiAudioEnabled,
     restoreHdmiAudioEnabled,
